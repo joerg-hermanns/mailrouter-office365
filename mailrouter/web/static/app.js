@@ -790,6 +790,180 @@ const MR = (() => {
     }
   }
 
+  /* ---- form layout (2.21) ---------------------------------------------------------------------------------- */
+
+  /* section navigation on the left: built from every element with data-nav="Label" and an id, marks the current one */
+  function formNav() {
+    const nav = document.querySelector('.form-nav');
+    if (!nav) return;
+    const items = [...document.querySelectorAll('[data-nav][id]')];
+    if (!items.length) return;
+    nav.innerHTML = '<div class="nav-title">On this page</div>' +
+      items.map((el) => `<a href="#${esc(el.id)}" data-for="${esc(el.id)}">${esc(el.dataset.nav)}</a>`).join('');
+    const links = [...nav.querySelectorAll('a')];
+    let queued = false;
+    const mark = () => {
+      queued = false;
+      const visible = items.filter((el) => el.offsetParent !== null);
+      let cur = visible[0];
+      for (const el of visible) if (el.getBoundingClientRect().top <= 140) cur = el;
+      if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4) cur = visible[visible.length - 1];
+      links.forEach((a) => {
+        a.classList.toggle('current', !!cur && a.dataset.for === cur.id);
+        a.classList.toggle('hidden', !items.find((el) => el.id === a.dataset.for).offsetParent);
+      });
+    };
+    window.addEventListener('scroll', () => { if (!queued) { queued = true; requestAnimationFrame(mark); } }, { passive: true });
+    window.addEventListener('resize', mark);
+    nav.addEventListener('click', () => setTimeout(mark, 400));
+    mark();
+  }
+
+  /* sticky save bar: "Unsaved changes" as soon as the form differs from how it was loaded, warning before leaving */
+  function stickySave() {
+    document.querySelectorAll('form .sticky-bar').forEach((bar) => {
+      const form = bar.closest('form');
+      const note = bar.querySelector('.dirty-note');
+      const snap = () => new URLSearchParams(new FormData(form)).toString();
+      let initial = snap();
+      let submitting = false;
+      const check = () => {
+        const dirty = snap() !== initial;
+        bar.classList.toggle('dirty', dirty);
+        if (note) note.textContent = dirty ? 'Unsaved changes' : 'No unsaved changes';
+        return dirty;
+      };
+      // other scripts (folder pickers, condition editor …) fill fields right after loading – take that as the start
+      setTimeout(() => { initial = snap(); check(); }, 1500);
+      ['input', 'change', 'click'].forEach((t) => form.addEventListener(t, () => setTimeout(check, 0)));
+      form.addEventListener('submit', () => { submitting = true; });
+      window.addEventListener('beforeunload', (ev) => {
+        if (!submitting && !form.querySelector('fieldset[disabled]') && check()) { ev.preventDefault(); ev.returnValue = ''; }
+      });
+      check();
+    });
+  }
+
+  /* a required field inside a closed <details> or a hidden tab: open it, so the browser can show the message */
+  document.addEventListener('invalid', (ev) => {
+    const d = ev.target.closest && ev.target.closest('details');
+    if (d && !d.open) d.open = true;
+    const panel = ev.target.closest && ev.target.closest('[data-tab]');
+    if (panel && !panel.classList.contains('tab-on') && window.MR_showTab) window.MR_showTab(panel.dataset.tab.split(' ')[0]);
+  }, true);
+
+  /* tabs: <nav class="tabs"> with links href="#key", panels anywhere with data-tab="key" (several keys: space-separated) */
+  function tabs() {
+    const root = document.querySelector('[data-tabs]');
+    if (!root) return;
+    const links = [...root.querySelectorAll('.tabs a[href^="#"]')];
+    const keys = links.map((a) => a.getAttribute('href').slice(1));
+    const store = 'mr-tab-' + location.pathname;
+    const show = (key, scrollTo) => {
+      if (!keys.includes(key)) key = keys[0];
+      root.querySelectorAll('[data-tab]').forEach((el) => el.classList.toggle('tab-on', el.dataset.tab.split(' ').includes(key)));
+      links.forEach((a) => a.classList.toggle('current', a.getAttribute('href') === '#' + key));
+      try { sessionStorage.setItem(store, key); } catch (e) { /* private mode */ }
+      if (scrollTo) setTimeout(() => scrollTo.scrollIntoView({ block: 'start' }), 0);
+    };
+    window.MR_showTab = (key) => show(key);
+    const fromHash = () => {
+      const h = decodeURIComponent(location.hash.slice(1));
+      if (keys.includes(h)) { show(h); return true; }
+      const el = h && document.getElementById(h);
+      const panel = el && el.closest('[data-tab]');
+      if (panel) { show(panel.dataset.tab.split(' ')[0], el); return true; }
+      return false;
+    };
+    links.forEach((a) => a.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      const key = a.getAttribute('href').slice(1);
+      show(key);
+      history.replaceState(null, '', '#' + key);
+    }));
+    window.addEventListener('hashchange', fromHash);
+    root.classList.add('has-tabs');
+    if (!fromHash()) {
+      let saved = null;
+      try { saved = sessionStorage.getItem(store); } catch (e) { /* private mode */ }
+      show(saved || keys[0]);
+    }
+  }
+
+  /* rule form: one readable summary of what the rule does, updated while typing */
+  function ruleSummary() {
+    const box = document.getElementById('summary');
+    const form = document.getElementById('ruleform');
+    if (!box || !form) return;
+    const val = (n) => (form.querySelector(`[name="${n}"]`) || {}).value || '';
+    const lines = (n) => val(n).split(/\r?\n|;/).map((s) => s.trim()).filter(Boolean);
+    const optText = (n) => { const s = form.querySelector(`select[name="${n}"]`); return s && s.selectedIndex >= 0 ? s.options[s.selectedIndex].text : ''; };
+    const checked = (n) => [...form.querySelectorAll(`input[name="${n}"]:checked`)].map((i) => i.value);
+    const b = (s) => `<b>${esc(s)}</b>`;
+    const list = (arr, word) => arr.map(b).join(` ${word} `);
+    const render = () => {
+      const out = [];
+      if (!form.querySelector('input[name=active]').checked) out.push('<div class="sum-line sum-off">The rule is switched off – it is not applied.</div>');
+      // condition
+      let cond = [];
+      if ((checked('mode')[0] || 'simple') === 'detailed') {
+        const f = (document.getElementById('cond-formula') || {}).textContent || '–';
+        cond.push(`the detailed condition ${b(f)} matches`);
+      } else {
+        const snd = lines('senders');
+        cond.push(snd.length && !(snd.length === 1 && snd[0] === '*') ? `the sender is ${list(snd, 'or')}` : 'a mail from <b>any sender</b>');
+        const kw = lines('keywords');
+        if (kw.length) {
+          const where = { subject: 'the subject', body: 'the body' }[val('search_in')] || 'subject or body';
+          cond.push(`${where} contains ${list(kw, val('keyword_logic') === 'ALL' ? 'and' : 'or')}`);
+        }
+        if (val('attachment') && val('attachment') !== 'any') cond.push(esc(optText('attachment')));
+        if (val('attachment_names')) cond.push(`an attachment is named ${list(lines('attachment_names'), 'or')}`);
+      }
+      const days = checked('days');
+      if (days.length && days.length < 7) cond.push('it arrives on ' + days.map((d) => b(d[0].toUpperCase() + d.slice(1))).join(', '));
+      if (val('time_from') || val('time_to')) cond.push(`it arrives between ${b(val('time_from') || '00:00')} and ${b(val('time_to') || '24:00')}`);
+      if (val('inbox_tab') && val('inbox_tab') !== 'any') cond.push(`it is in ${b(optText('inbox_tab'))}`);
+      if (form.querySelector('input[name=newsletter_only]').checked) cond.push('it is a <b>newsletter</b>');
+      out.push(`<div class="sum-line"><span class="sum-key">If</span> ${cond.join(' <span class="muted">and</span> ')}</div>`);
+      // actions
+      const acts = checked('actions');
+      const shown = acts.filter((a) => a !== 'delete' && a !== 'move').map((a) => {
+        if (['forward', 'send_mail'].includes(a) && val('recipients')) return `${b(a)} to ${esc(val('recipients'))}`;
+        if (a === 'teams' && val('teams_webhook')) return `${b('teams')} → ${esc(val('teams_webhook'))}`;
+        if (a === 'webhook' && val('webhook_url')) return `${b('webhook')} → ${esc(val('webhook_url'))}`;
+        return b(a);
+      });
+      if (shown.length) out.push(`<div class="sum-line"><span class="sum-key">Then</span> ${shown.join(', ')}</div>`);
+      // where the mail ends up
+      let fin;
+      if (acts.includes('delete')) fin = `<b>delete</b> the mail (${esc(optText('delete_mode'))})`;
+      else {
+        const t = val('target_folder');
+        fin = t ? `move to ${b(t)}` : '<span class="err-text">choose a target folder</span>';
+        const extra = [];
+        if (form.querySelector('input[name=mark_read]').checked) extra.push('mark as read');
+        if (val('categories')) extra.push('category ' + list(lines('categories'), '+'));
+        if (val('flag')) extra.push(esc(optText('flag')) + (val('flag') === 'due' ? ` (+${esc(val('flag_days') || '0')} d)` : ''));
+        if (val('importance')) extra.push('importance ' + esc(val('importance')));
+        if (extra.length) fin += ', ' + extra.join(', ');
+      }
+      out.push(`<div class="sum-line"><span class="sum-key">Finally</span> ${fin}</div>`);
+      out.push(`<div class="sum-line small muted"><span class="sum-key">On error</span> move to ${esc(val('error_folder') || 'the default error folder')}</div>`);
+      box.querySelector('.sum-body').innerHTML = out.join('');
+    };
+    ['input', 'change', 'click'].forEach((t) => form.addEventListener(t, () => setTimeout(render, 0)));
+    const f = document.getElementById('cond-formula');
+    if (f) new MutationObserver(render).observe(f, { childList: true, characterData: true, subtree: true });
+    setTimeout(render, 0);
+    setTimeout(render, 1500);   // after the folder pickers have loaded
+  }
+
+  formNav();
+  stickySave();
+  tabs();
+  ruleSummary();
+
   /* light / dark / automatic: the topbar button cycles and stores the choice with the user */
   function themeToggle() {
     const form = document.getElementById('theme-form');

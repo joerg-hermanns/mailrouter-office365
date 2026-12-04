@@ -6,6 +6,10 @@
   <a class="btn ghost" href="{{ url_for('rules_list') }}">← Back</a>
 </div>
 
+<div class="form-layout">
+<nav class="form-nav" aria-label="Sections of this form"></nav>
+<div class="form-main">
+
 {% if problems %}
 <div class="flash err">
   <strong>Please check:</strong>
@@ -15,38 +19,37 @@
 
 {% if readonly %}<div class="flash warn">Read-only – your user may view this rule but not change it.</div>{% endif %}
 
+<section class="card rule-summary" id="summary" data-nav="Summary" aria-live="polite">
+  <h2>What this rule does</h2>
+  <div class="sum-body"><p class="muted small">The summary appears here as soon as the page has loaded.</p></div>
+</section>
+
 <form method="post" class="rule-form" id="ruleform">
   <input type="hidden" name="_csrf" value="{{ csrf }}">
   <fieldset class="plain" {{ 'disabled' if readonly }}>
 
-  <section class="card">
+  <section class="card" id="general" data-nav="General">
     <h2>General</h2>
+    {% set choices = all_mailboxes if readonly else edit_mailboxes %}
+    {% set known = choices|map('lower')|list %}
     <div class="grid cols3">
       <label class="span2">Rule name <input name="name" value="{{ e.name }}" required placeholder="e.g. Invoices from supplier X"></label>
       <label>Priority <input name="priority" type="number" value="{{ e.priority }}" min="0" step="1">
         <small>lower = evaluated first</small></label>
     </div>
+    <label class="mt"><span>Mailbox <span class="muted">– the rule is only applied to mails in this mailbox</span></span>
+      <select name="mailbox" id="mailbox-select" required>
+        <option value="">– choose a mailbox –</option>
+        {% for m in choices %}<option value="{{ m|lower }}" {{ 'selected' if m|lower == e.mailbox }}>{{ m }}</option>{% endfor %}
+        {% if e.mailbox and e.mailbox not in known %}<option value="{{ e.mailbox }}" selected>{{ e.mailbox }} (not configured)</option>{% endif %}
+      </select>
+      <small>The folders below are taken from this mailbox. Need the same rule for another mailbox? Save it and use ⧉ duplicate in the rule list.</small>
+    </label>
+    {% if not choices %}<div class="err-text small">{% if is_admin %}No mailbox configured yet – add one under <a href="{{ url_for('settings') }}">Settings</a>.{% else %}No mailbox is assigned to your user – ask an administrator.{% endif %}</div>{% endif %}
     <label class="check"><input type="checkbox" name="active" {{ 'checked' if e.active }}> Rule is active</label>
   </section>
 
-  <section class="card">
-    <h2>Mailbox <span class="muted small">(required)</span></h2>
-    {% set choices = all_mailboxes if readonly else edit_mailboxes %}
-    {% set known = choices|map('lower')|list %}
-    <div class="grid cols2">
-      <label>The rule is only applied to mails in this mailbox
-        <select name="mailbox" id="mailbox-select" required>
-          <option value="">– choose a mailbox –</option>
-          {% for m in choices %}<option value="{{ m|lower }}" {{ 'selected' if m|lower == e.mailbox }}>{{ m }}</option>{% endfor %}
-          {% if e.mailbox and e.mailbox not in known %}<option value="{{ e.mailbox }}" selected>{{ e.mailbox }} (not configured)</option>{% endif %}
-        </select>
-        <small>The folders below are taken from this mailbox. Need the same rule for another mailbox? Save it and use ⧉ duplicate in the rule list.</small>
-      </label>
-      {% if not choices %}<div class="err-text small">{% if is_admin %}No mailbox configured yet – add one under <a href="{{ url_for('settings') }}">Settings</a>.{% else %}No mailbox is assigned to your user – ask an administrator.{% endif %}</div>{% endif %}
-    </div>
-  </section>
-
-  <section class="card full" id="condition-card">
+  <section class="card" id="condition-card" data-nav="Condition">
     <div class="section-head">
       <h2>Condition</h2>
       <div class="mode-switch" role="radiogroup" aria-label="Rule type">
@@ -55,26 +58,26 @@
         {% endfor %}
       </div>
     </div>
-    <div id="cond-simple" class="{{ 'hidden' if e.mode == 'detailed' }}">
-    <div class="grid cols2">
-      <label>Senders <textarea name="senders" rows="4" placeholder="one pattern per line">{{ e.senders|join('\n') }}</textarea>
-        <small><code>max@company.com</code> · <code>*@company.com</code> · <code>@company.com</code> (incl. subdomains) · <code>re:^invoice.*@</code> · <code>name:*Backup*</code> (display name) · <code>*</code> = everyone · empty = any</small></label>
-      <label>Keywords <textarea name="keywords" rows="4" placeholder="one keyword per line">{{ e.keywords|join('\n') }}</textarea>
-        <small>case-insensitive · <code>re:Invoice\s+\d+</code> for regular expressions · empty = any</small></label>
-    </div>
-    <div class="grid cols2">
-      <label>Search keywords in
-        <select name="search_in">{% for k, v in search_in.items() %}<option value="{{ k }}" {{ 'selected' if e.search_in == k }}>{{ v }}</option>{% endfor %}</select></label>
-      <label>Keyword logic
-        <select name="keyword_logic">{% for k, v in keyword_logic.items() %}<option value="{{ k }}" {{ 'selected' if e.keyword_logic == k }}>{{ v }}</option>{% endfor %}</select></label>
-    </div>
-    <div class="grid cols2">
-      <label>Attachments
-        <select name="attachment">{% for k, v in attachment_modes.items() %}<option value="{{ k }}" {{ 'selected' if e.attachment == k }}>{{ v }}</option>{% endfor %}</select></label>
-      <label>Attachment file names <span class="muted">(optional)</span>
-        <input name="attachment_names" value="{{ e.attachment_names|join('; ') }}" placeholder="*.pdf; Rechnung*.xlsx; re:^INV-\d+">
-        <small>At least one attachment must match one pattern (implies “with attachments”). Inline images do not count.</small></label>
-    </div>
+    <div id="cond-simple" class="stack {{ 'hidden' if e.mode == 'detailed' }}">
+      <div class="grid cols2">
+        <label>Senders <textarea name="senders" rows="4" placeholder="one pattern per line">{{ e.senders|join('\n') }}</textarea>
+          <small><code>max@company.com</code> · <code>*@company.com</code> · <code>@company.com</code> (incl. subdomains) · <code>re:^invoice.*@</code> · <code>name:*Backup*</code> (display name) · <code>*</code> = everyone · empty = any</small></label>
+        <label>Keywords <textarea name="keywords" rows="4" placeholder="one keyword per line">{{ e.keywords|join('\n') }}</textarea>
+          <small>case-insensitive · <code>re:Invoice\s+\d+</code> for regular expressions · empty = any</small></label>
+      </div>
+      <div class="grid cols2">
+        <label>Search keywords in
+          <select name="search_in">{% for k, v in search_in.items() %}<option value="{{ k }}" {{ 'selected' if e.search_in == k }}>{{ v }}</option>{% endfor %}</select></label>
+        <label>Keyword logic
+          <select name="keyword_logic">{% for k, v in keyword_logic.items() %}<option value="{{ k }}" {{ 'selected' if e.keyword_logic == k }}>{{ v }}</option>{% endfor %}</select></label>
+      </div>
+      <div class="grid cols2">
+        <label>Attachments
+          <select name="attachment">{% for k, v in attachment_modes.items() %}<option value="{{ k }}" {{ 'selected' if e.attachment == k }}>{{ v }}</option>{% endfor %}</select></label>
+        <label><span>Attachment file names <span class="muted">(optional)</span></span>
+          <input name="attachment_names" value="{{ e.attachment_names|join('; ') }}" placeholder="*.pdf; Rechnung*.xlsx; re:^INV-\d+">
+          <small>At least one attachment must match one pattern (implies “with attachments”). Inline images do not count.</small></label>
+      </div>
     </div>
 
     <div id="cond-detailed" class="{{ '' if e.mode == 'detailed' else 'hidden' }}">
@@ -89,31 +92,35 @@
       <small class="muted">Sender patterns and keywords work exactly as in a simple rule; an empty field means “any”.</small>
     </div>
 
-    <div class="grid cols3 mt">
-      <label>Inbox tab (Focused Inbox)
-        <select name="inbox_tab">{% for k, v in inbox_tabs.items() %}<option value="{{ k }}" {{ 'selected' if e.inbox_tab == k }}>{{ v }}</option>{% endfor %}</select>
-        <small>Only relevant if Focused Inbox is enabled in the mailbox.</small></label>
-      <div class="span2">
-        <span class="field-label">Only for mails received on <span class="muted">(none ticked = every day)</span></span>
-        <div class="chips">
-          {% for k, v in weekdays.items() %}<label class="chip-toggle"><input type="checkbox" name="days" value="{{ k }}" {{ 'checked' if k in e.days }}> {{ v }}</label>{% endfor %}
+    <details class="more" {{ 'open' if e.days or e.time_from or e.time_to or (e.inbox_tab and e.inbox_tab != 'any') or e.newsletter_only }}>
+      <summary>Weekdays, time, inbox tab and newsletter filter <span class="muted">– optional, for the whole rule</span></summary>
+      <div class="stack">
+        <div>
+          <span class="field-label">Only for mails received on <span class="muted">(none ticked = every day)</span></span>
+          <div class="chips">
+            {% for k, v in weekdays.items() %}<label class="chip-toggle"><input type="checkbox" name="days" value="{{ k }}" {{ 'checked' if k in e.days }}> {{ v }}</label>{% endfor %}
+          </div>
+          <span class="inline-field mt">between <input type="time" name="time_from" value="{{ e.time_from }}" step="60" aria-label="from">
+            and <input type="time" name="time_to" value="{{ e.time_to }}" step="60" aria-label="to"></span>
+          <small class="muted">Received time, local time ({{ tz }}). Empty = whole day. If “to” is earlier than “from”, the
+            window runs over midnight (e.g. 18:00 – 07:00 for out-of-hours mails).</small>
         </div>
-        <span class="inline-field mt">between <input type="time" name="time_from" value="{{ e.time_from }}" step="60" aria-label="from">
-          and <input type="time" name="time_to" value="{{ e.time_to }}" step="60" aria-label="to"></span>
-        <small class="muted">Received time, local time ({{ tz }}). Empty = whole day. If “to” is earlier than “from”, the
-          window runs over midnight (e.g. 18:00 – 07:00 for out-of-hours mails).</small>
+        <label style="max-width:320px">Inbox tab (Focused Inbox)
+          <select name="inbox_tab">{% for k, v in inbox_tabs.items() %}<option value="{{ k }}" {{ 'selected' if e.inbox_tab == k }}>{{ v }}</option>{% endfor %}</select>
+          <small>Only relevant if Focused Inbox is enabled in the mailbox.</small></label>
+        <div>
+          <label class="check" style="margin-top:0"><input type="checkbox" name="newsletter_only" {{ 'checked' if e.newsletter_only }}>
+            <span><strong>Only process if newsletter detected</strong></span></label>
+          <small class="muted">The rule only applies if the mail headers show a newsletter or bulk mail – e.g.
+            <code>List-Unsubscribe</code> (unsubscribe link), <code>List-Id</code>, <code>Precedence: bulk</code> or the headers of
+            mailing tools such as Mailchimp, SendGrid, CleverReach. The condition above still has to match too
+            (sender <code>*</code> = any newsletter). The other rules are not affected.</small>
+        </div>
       </div>
-    </div>
-    <label class="check mt"><input type="checkbox" name="newsletter_only" {{ 'checked' if e.newsletter_only }}>
-      <span><strong>Only process if newsletter detected</strong></span></label>
-    <small class="muted">The rule only applies if the mail headers show a newsletter or bulk mail – e.g.
-      <code>List-Unsubscribe</code> (unsubscribe link), <code>List-Id</code>, <code>Precedence: bulk</code> or the headers of
-      mailing tools such as Mailchimp, SendGrid, CleverReach. The condition above still has to match too
-      (sender <code>*</code> = any newsletter). The other rules are not affected. Inbox tab and this check apply to the
-      whole rule – also to detailed rules.</small>
+    </details>
   </section>
 
-  <section class="card">
+  <section class="card" id="actions-card" data-nav="Actions">
     <h2>Actions</h2>
     <p class="muted small">Several actions run one after the other. Only if <strong>all</strong> succeed does the mail go to the target folder – otherwise to the error folder.</p>
     <div class="action-grid">
@@ -125,7 +132,7 @@
       {% endfor %}
     </div>
 
-    <div class="grid cols2 action-fields">
+    <div class="grid cols2 action-fields mt">
       <label data-field="recipients">Recipients <input name="recipients" value="{{ e.recipients|join('; ') }}" placeholder="a@company.com; b@company.com"></label>
       <label data-field="teams_webhook">Teams channel
         <input name="teams_webhook" value="{{ e.teams_webhook }}" list="teams-names" placeholder="name from settings or URL">
@@ -144,12 +151,12 @@
     <p class="small muted">Placeholders: {% for p in placeholders %}<code>{{ '{' ~ p ~ '}' }}</code> {% endfor %}</p>
   </section>
 
-  <section class="card">
+  <section class="card" id="folders-card" data-nav="Folders">
     <div class="section-head">
       <h2>Folders</h2>
       <button type="button" class="btn small ghost" id="reload-folders" title="Read the folders of this mailbox again, e.g. after creating a new folder in Outlook">↻ Reload folders</button>
     </div>
-    <div class="grid cols2">
+    <div class="stack">
       <div id="target-wrap" class="folder-picker" data-name="target_folder" data-value="{{ e.target_folder }}" data-required="1">
         <span class="field-label">Target folder on success</span>
         <select class="fp-select"><option value="">– choose a mailbox first –</option></select>
@@ -158,19 +165,24 @@
         <small class="fp-status muted">Folders of the selected mailbox. “New folder …” creates it on first use; separate subfolders with <code>/</code>.</small>
         <label class="check mt"><input type="checkbox" name="mark_read" {{ 'checked' if e.mark_read }}>
           Mark as read when moving</label>
-        <div class="grid cols2 mt">
-          <label>Outlook categories <input name="categories" value="{{ e.categories|join('; ') }}" placeholder="e.g. Invoice; Supplier X">
-            <small>added to the mail – existing categories stay</small></label>
-          <label>Importance
-            <select name="importance">{% for k, v in importance.items() %}<option value="{{ k }}" {{ 'selected' if e.importance == k }}>{{ v }}</option>{% endfor %}</select></label>
-          <label>Flag
-            <select name="flag" id="flag-select">{% for k, v in flags.items() %}<option value="{{ k }}" {{ 'selected' if e.flag == k }}>{{ v }}</option>{% endfor %}</select></label>
-          <label id="flag-days-wrap" class="{{ '' if e.flag == 'due' else 'hidden' }}">Due in
-            <span class="inline-field"><input type="number" name="flag_days" min="0" max="365" value="{{ e.flag_days }}" class="inline-num"> days (0 = today)</span></label>
-        </div>
-        <small class="muted">Read state, categories, flag and importance are set right before the mail is moved to the
-          target folder – not when it goes to the error folder. A category that does not exist in Outlook yet is shown
-          without colour.</small>
+        <details class="more" {{ 'open' if e.categories or e.importance or e.flag }}>
+          <summary>Categories, flag and importance <span class="muted">– optional</span></summary>
+          <div class="grid cols3">
+            <label>Outlook categories <input name="categories" value="{{ e.categories|join('; ') }}" placeholder="e.g. Invoice; Supplier X">
+              <small>added – existing categories stay</small></label>
+            <label>Importance
+              <select name="importance">{% for k, v in importance.items() %}<option value="{{ k }}" {{ 'selected' if e.importance == k }}>{{ v }}</option>{% endfor %}</select></label>
+            <div>
+              <label>Flag
+                <select name="flag" id="flag-select">{% for k, v in flags.items() %}<option value="{{ k }}" {{ 'selected' if e.flag == k }}>{{ v }}</option>{% endfor %}</select></label>
+              <label id="flag-days-wrap" class="mt {{ '' if e.flag == 'due' else 'hidden' }}">Due in
+                <span class="inline-field"><input type="number" name="flag_days" min="0" max="365" value="{{ e.flag_days }}" class="inline-num"> days (0 = today)</span></label>
+            </div>
+          </div>
+          <small class="muted">Read state, categories, flag and importance are set right before the mail is moved to the
+            target folder – not when it goes to the error folder. A category that does not exist in Outlook yet is shown
+            without colour.</small>
+        </details>
       </div>
       <div id="delete-note" class="result none hidden">🗑 On success the mail is <strong>deleted</strong> instead of moved.</div>
       <div class="folder-picker" data-name="error_folder" data-value="{{ e.error_folder }}" data-empty="default error folder from the settings">
@@ -183,17 +195,18 @@
     </div>
   </section>
 
-  <details class="card">
+  <details class="card" id="advanced" data-nav="Advanced" {{ 'open' if e.extra }}>
     <summary><strong>Advanced</strong> <span class="muted small">– additional parameters as JSON</span></summary>
     <label>Extra JSON <textarea name="extra" rows="3" class="mono" placeholder='{"cc": ["boss@company.com"], "html": true}'>{{ (e.extra|tojson if e.extra is mapping and e.extra else (e.extra if e.extra is string else '')) }}</textarea>
       <small>send_mail: <code>cc</code>, <code>html</code>, <code>from</code> · reply: <code>reply_all</code> · teams: <code>show_link</code> · webhook: <code>method</code>, <code>headers</code></small></label>
   </details>
 
   </fieldset>
-  <div class="form-actions">
+  <div class="form-actions sticky-bar">
     {% if readonly %}
     <a class="btn ghost" href="{{ url_for('rules_list') }}">Back</a>
     {% else %}
+    <span class="dirty-note"></span>
     {% if problems %}<label class="check"><input type="checkbox" name="force" value="1"> save anyway (the rule is skipped until fixed)</label>{% endif %}
     <a class="btn ghost" href="{{ url_for('rules_list') }}">Cancel</a>
     <button class="btn primary">Save</button>
@@ -202,11 +215,13 @@
 </form>
 
 {% if not is_new %}
-<section class="card flush" id="history">
+<section class="card flush" id="history" data-nav="History">
   <div class="group-head"><h2>History <span class="muted group-count">last {{ history|length }} change{{ '' if history|length == 1 else 's' }}</span></h2>
     <a class="btn small ghost" href="{{ url_for('rules_history', rule=e.id) }}">All changes of this rule</a></div>
   {% include "_rule_history_rows.html" %}
 </section>
 {% endif %}
+</div>
+</div>
 {% endblock %}
 {% block scripts %}<script>MR.ruleForm(); MR.folderPickers(); MR.conditionEditor();</script>{% endblock %}

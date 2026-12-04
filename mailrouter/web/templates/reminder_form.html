@@ -6,6 +6,10 @@
   <a class="btn ghost" href="{{ url_for('reminders_page') }}">← Back</a>
 </div>
 
+<div class="form-layout">
+<nav class="form-nav" aria-label="Sections of this form"></nav>
+<div class="form-main">
+
 {% if problems %}
 <div class="flash err">
   <strong>Please check:</strong>
@@ -17,7 +21,7 @@
 <form method="post" class="rule-form" id="reminderform">
   <input type="hidden" name="_csrf" value="{{ csrf }}">
   <fieldset class="plain" {{ 'disabled' if readonly }}>
-  <section class="card">
+  <section class="card" id="reminder-main" data-nav="Reminder">
     <h2>Reminder</h2>
     {% set choices = all_mailboxes if readonly else edit_mailboxes %}
     {% set known = choices|map('lower')|list %}
@@ -47,9 +51,10 @@
         <small class="muted">Set automatically, not editable.</small>
       </div>
     </div>
+    <label class="check"><input type="checkbox" name="active" {{ 'checked' if e.active }}> active (mails are sent)</label>
   </section>
 
-  <section class="card">
+  <section class="card" id="due" data-nav="Due date">
     <h2>Due date</h2>
     <div class="grid cols2" data-today="{{ today }}" id="due-fields">
       <label>Due date
@@ -69,7 +74,7 @@
     <p class="muted small" id="due-info"></p>
   </section>
 
-  <section class="card" id="schedule">
+  <section class="card" id="schedule" data-nav="Sending">
     <h2>When mails are sent</h2>
     <label class="inline-select">Start sending
       <span class="inline-field"><input type="number" name="start" id="sched-start" min="1" max="{{ span_max }}" value="{{ e.start }}" required class="inline-num"> days before the due date</span>
@@ -90,8 +95,10 @@
     <small class="muted">Each row must have fewer days than the row above, and the first row may not be earlier than
       “start sending”. From “start sending” until the first row, the first row's interval applies; after the due date
       the last row's. Empty rows are ignored. At most one mail per day.</small>
+  </section>
 
-    <h3 class="mt">Escalation</h3>
+  <details class="card" id="escalation" data-nav="Escalation" {{ 'open' if e.escalate_after }}>
+    <summary><strong>Escalation</strong> <span class="muted small">– {{ ('after %d days' % e.escalate_after) if e.escalate_after else 'off' }} · optional</span></summary>
     <label class="inline-select">Escalate
       <span class="inline-field"><input type="number" name="escalate_after" min="0" max="{{ escalate_max }}" value="{{ e.escalate_after }}" class="inline-num"> days after the due date <span class="muted">(0 = off)</span></span>
     </label>
@@ -108,9 +115,9 @@
     </div>
     <small class="muted">If the reminder is still not done this many days after the due date, every further reminder mail
       also goes to the recipients ticked here (e.g. the team lead), with “{{ escalation_prefix }}” in front of the subject.</small>
-  </section>
+  </details>
 
-  <section class="card full">
+  <section class="card" id="message" data-nav="Message">
     <h2>Message</h2>
     <div class="rcpt-picker" id="rcpt-picker">
       <div class="section-head">
@@ -162,6 +169,8 @@
     <small class="muted ph-help">Click a placeholder to insert it at the cursor; point at it to see what it stands for.
       {% if not readonly %}· <a href="#" id="reset-body">restore the default text</a>{% endif %}</small>
     {% if not readonly %}
+    <details class="more">
+    <summary>Use a template <span class="muted">– replaces the text above</span></summary>
     <div class="tpl-picker" id="tpl-picker">
       <span class="field-label">Template</span>
       {% if templates %}
@@ -176,14 +185,15 @@
       {% endif %}
       <a class="small" href="{{ url_for('tpl_list') }}">Manage templates</a>
     </div>
+    </details>
     <script type="application/json" id="tpl-data">{{ templates|tojson }}</script>
     {% endif %}
     {% set t = none %}{% include "_markdown_help.html" %}
-    <label class="check"><input type="checkbox" name="active" {{ 'checked' if e.active }}> active (mails are sent)</label>
   </section>
   </fieldset>
 
-  <div class="form-actions">
+  <div class="form-actions sticky-bar">
+    {% if not readonly %}<span class="dirty-note"></span>{% endif %}
     <a class="btn ghost" href="{{ url_for('reminders_page') }}">{{ 'Back' if readonly else 'Cancel' }}</a>
     {% if not readonly %}<button class="btn primary">Save</button>{% endif %}
   </div>
@@ -193,15 +203,19 @@
 {% include "_preview_dialog.html" %}
 
 {% if not is_new %}
-<form method="post" action="{{ url_for('reminder_op', entry_id=e.id, op='done') }}" class="form-actions"
-      data-confirm="Mark “{{ e.name }}” as done? The new due date will be today + {{ e.span }} days.">
-  <input type="hidden" name="_csrf" value="{{ csrf }}">
-  <span class="muted small">{% if e.done_at %}Last done {{ e.done_at|dt }}{{ ' by ' ~ e.done_by if e.done_by }}.{% endif %}
-    {% if e.last_sent %}Last mail {{ e.last_sent }} ({{ e.sent_count }} sent).{% endif %}</span>
-  <button class="btn primary">✓ Done</button>
-</form>
+<section class="card" id="done" data-nav="Done">
+  <form method="post" action="{{ url_for('reminder_op', entry_id=e.id, op='done') }}" class="section-head" style="margin:0"
+        data-confirm="Mark “{{ e.name }}” as done? The new due date will be today + {{ e.span }} days.">
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+    <div><h2 style="margin:0 0 4px">Done</h2>
+      <span class="muted small">Sets the next due date to today + {{ e.span }} days.
+      {% if e.done_at %}Last done {{ e.done_at|dt }}{{ ' by ' ~ e.done_by if e.done_by }}.{% endif %}
+      {% if e.last_sent %}Last mail {{ e.last_sent }} ({{ e.sent_count }} sent).{% endif %}</span></div>
+    <button class="btn">✓ Done</button>
+  </form>
+</section>
 
-<section class="card flush" id="history">
+<section class="card flush" id="history" data-nav="History">
   <div class="group-head"><h2>History <span class="muted group-count">{{ e.history|length }} entr{{ 'y' if e.history|length == 1 else 'ies' }}</span></h2></div>
   {% if e.history %}
   <table class="table compact">
@@ -217,5 +231,7 @@
   {% else %}<p class="muted" style="padding:0 16px 14px">Nothing recorded yet (the history exists since version 2.20).</p>{% endif %}
 </section>
 {% endif %}
+</div>
+</div>
 {% endblock %}
 {% block scripts %}<script>MR.reminderForm();</script>{% endblock %}

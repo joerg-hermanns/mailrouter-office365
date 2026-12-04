@@ -216,13 +216,8 @@ input.inline-num { width: 80px; display: inline-block; padding: 3px 6px; margin:
 .table td.main { min-width: 320px; }
 .table td.cond { min-width: 260px; }
 .table td.target { white-space: nowrap; }
-/* forms: on wide screens the sections sit side by side instead of stretching every field */
-@media (min-width: 1400px) {
-  .rule-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
-  .rule-form > .card { margin-bottom: 0; }
-  .rule-form > .form-actions, .rule-form > .full { grid-column: 1 / -1; }
-  .rule-form > .form-actions { margin-top: 0; }
-}
+/* forms (2.21): one column in reading order, never wider than is comfortable to read */
+.rule-form, .form-main { max-width: 940px; }
 .actions.row-actions { flex-wrap: nowrap; justify-content: flex-end; }
 /* wrapper that can disable a whole form (read-only users) without changing the layout */
 .login-card details form { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
@@ -261,3 +256,75 @@ input.inline-num { width: 80px; display: inline-block; padding: 3px 6px; margin:
 fieldset.plain { display: contents; border: 0; margin: 0; padding: 0; min-width: 0; }
 .mbx-checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 0 16px; }
 .mbx-checks label.check { margin-top: 6px; }
+
+/* ---- form layout (2.21): section navigation, sticky save bar, collapsible extras, tabs, label-left rows ---- */
+.form-layout { display: grid; grid-template-columns: minmax(0, 940px); gap: 28px; align-items: start; }
+.form-nav { display: none; }
+@media (min-width: 1200px) {
+  .form-layout { grid-template-columns: 190px minmax(0, 940px); }
+  .form-nav { display: flex; flex-direction: column; gap: 2px; position: sticky; top: 80px; padding-top: 4px; }
+}
+.form-nav a { padding: 6px 12px; border-left: 2px solid var(--line); color: var(--muted); font-size: 13px; }
+.form-nav a:hover { color: var(--text); text-decoration: none; background: color-mix(in srgb, var(--muted) 8%, transparent); }
+.form-nav a.current { color: var(--primary); border-left-color: var(--primary); font-weight: 500; }
+.form-nav .nav-title { font-size: 11.5px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); padding: 0 12px 6px; }
+[data-nav] { scroll-margin-top: 76px; }
+.card > h2:first-child, .card > .section-head:first-child { margin-top: 0; }
+.card h2 { font-size: 16px; }
+
+/* stacked fields inside a card: a little air between them */
+.stack { display: flex; flex-direction: column; gap: 14px; }
+
+/* collapsible extras inside a card */
+details.more { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 12px; }
+details.more > summary { cursor: pointer; font-weight: 500; font-size: 13px; color: var(--primary); list-style: none; }
+details.more > summary::-webkit-details-marker { display: none; }
+details.more > summary::before { content: "▸"; display: inline-block; width: 14px; transition: transform .15s; }
+details.more[open] > summary::before { transform: rotate(90deg); }
+details.more > summary .muted { font-weight: 400; }
+details.more[open] > summary { margin-bottom: 12px; }
+
+/* sticky save bar */
+.form-actions.sticky-bar { position: sticky; bottom: 0; z-index: 5; margin: 0 0 24px; padding: 10px 16px;
+  background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+  box-shadow: 0 -6px 18px rgba(0,0,0,.06); }
+.sticky-bar .dirty-note { margin-right: auto; color: var(--muted); font-size: 12.5px; }
+.sticky-bar.dirty .dirty-note { color: var(--warn, #b45309); font-weight: 500; }
+.sticky-bar .dirty-note::before { content: "● "; opacity: 0; }
+.sticky-bar.dirty .dirty-note::before { opacity: 1; }
+
+/* rule summary ("If … → …") */
+.rule-summary { border-left: 4px solid var(--primary); background: color-mix(in srgb, var(--primary) 5%, var(--card)); }
+.rule-summary .sum-line { margin: 2px 0; line-height: 1.6; }
+.rule-summary .sum-key { display: inline-block; min-width: 54px; font-size: 11.5px; text-transform: uppercase;
+  letter-spacing: .05em; color: var(--muted); font-weight: 600; }
+.rule-summary b { font-weight: 600; }
+.rule-summary .sum-off { color: var(--muted); font-style: italic; }
+
+/* tabs (settings) – without JS every panel is shown */
+.tabs { display: none; }
+.has-tabs .tabs { display: flex; gap: 2px; flex-wrap: wrap; border-bottom: 1px solid var(--line); margin-bottom: 18px; }
+.tabs a { padding: 9px 14px; color: var(--muted); font-weight: 500; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.tabs a:hover { color: var(--text); text-decoration: none; }
+.tabs a.current { color: var(--primary); border-bottom-color: var(--primary); }
+.has-tabs [data-tab]:not(.tab-on) { display: none !important; }
+
+/* label left, field right – for settings and short fields on wide screens */
+@media (min-width: 900px) {
+  .form-rows label:not(.check):not(.radio):not(.chip-toggle):not(.action-opt):not(.inline-select) {
+    display: grid; grid-template-columns: 230px minmax(0, 1fr); column-gap: 18px; row-gap: 4px; align-items: center; }
+  .form-rows label:not(.check):not(.radio):not(.chip-toggle):not(.action-opt):not(.inline-select) > * { grid-column: 2; }
+  .form-rows label:not(.check):not(.radio):not(.chip-toggle):not(.action-opt):not(.inline-select) > span:first-child:not(.inline-field) { grid-column: 1; }
+  .form-rows .grid.cols2, .form-rows .grid.cols3 { grid-template-columns: minmax(0, 1fr); }
+  .form-rows .span2 { grid-column: auto; }
+  .form-rows .row-indent { margin-left: 248px; }
+  .form-rows input[type=number], .form-rows input[type=time] { max-width: 180px; }
+  .form-rows .inline-field input[type=number] { max-width: 80px; }
+}
+[data-tabs] > section, [data-tabs] > form { max-width: 940px; }
+@media (min-width: 900px) {
+  .form-rows > label.check { margin-left: 248px; }
+  /* on/off switches that head a group of fields (notifications) stay at the left, with a line above */
+  .form-rows .grid > div > label.check:first-child, .form-rows .status-mail > label.check:first-child {
+    margin-top: 6px; padding-top: 12px; border-top: 1px solid var(--line); }
+}

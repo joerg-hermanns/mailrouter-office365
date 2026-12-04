@@ -4,7 +4,12 @@
 <div class="page-head"><h1>Settings</h1></div>
 
 {% if c %}
-<section class="card">
+<div data-tabs>
+<nav class="tabs" aria-label="Settings sections">
+  <a href="#connection">Connection &amp; mailboxes</a><a href="#processing">Processing</a><a href="#notifications">Notifications</a><a href="#reminders">Reminder text</a><a href="#monitoring">Monitoring</a><a href="#backup">Backup</a>
+</nav>
+
+<section class="card" data-tab="connection">
   <h2>Connection</h2>
   <p class="muted small">These values come from <code>{{ config_path }}</code> and environment variables and are read when the container starts.</p>
   <dl class="kv">
@@ -21,7 +26,7 @@
 
 <form method="post" class="rule-form" id="settingsform">
   <input type="hidden" name="_csrf" value="{{ csrf }}">
-  <section class="card full">
+  <section class="card" data-tab="connection">
     <h2>Mailboxes</h2>
     <p class="muted small">All mailboxes are checked one after the other in every run. Empty folder fields = default folders (below).
       The app registration needs access to every mailbox (see README).</p>
@@ -39,7 +44,7 @@
     <button type="button" class="btn small" data-add="mbx">+ Mailbox</button>
   </section>
 
-  <section class="card">
+  <section class="card form-rows" data-tab="processing">
     <h2>Processing</h2>
     <div class="grid cols3">
       <label>Default source folder <input name="source" value="{{ c.source_folder }}" list="folders" required>
@@ -71,7 +76,7 @@
     <datalist id="folders"></datalist>
   </section>
 
-  <section class="card">
+  <section class="card form-rows" data-tab="processing" id="history-settings">
     <h2>Processing history</h2>
     <div class="grid cols3">
       <label>Keep history (days)
@@ -92,7 +97,7 @@
     </div>
   </section>
 
-  <section class="card">
+  <section class="card form-rows" data-tab="notifications">
     <h2>Teams channels</h2>
     <p class="muted small">Workflows webhook URL: in the Teams channel ••• → <em>Workflows</em> → “Post to a channel when a webhook request is received”. Rules only use the name.</p>
     <div class="kvrows" id="teams-rows">
@@ -107,7 +112,7 @@
     <datalist id="teams-names">{% for n in c.teams_webhooks %}<option value="{{ n }}">{% endfor %}</datalist>
   </section>
 
-  <section class="card" id="notifications">
+  <section class="card form-rows" id="notify-mail" data-tab="notifications">
     <h2>Notifications by e-mail</h2>
     <p class="muted small">Sent via Microsoft Graph from the sender mailbox below – the app registration needs <em>Mail.Send</em> for it (already needed for rules).
       Several recipients: separate with commas. Events are collected briefly and sent as one mail, so attacks or recurring errors do not flood the inbox.</p>
@@ -159,7 +164,7 @@
       “<strong>{{ instance }}</strong>” (from <code>MAILROUTER_BASE_URL</code>; set <code>MAILROUTER_INSTANCE_NAME</code> for another name).</p>
   </section>
 
-  <section class="card">
+  <section class="card" data-tab="notifications">
     <h2>Other webhooks</h2>
     <div class="kvrows" id="hook-rows">
       {% for name, url in c.webhooks.items() %}
@@ -170,11 +175,13 @@
     <button type="button" class="btn small" data-add="hook">+ Webhook</button>
   </section>
 
-  <div class="form-actions"><button class="btn primary">Save settings</button></div>
+  <div class="form-actions sticky-bar" data-tab="connection processing notifications">
+    <span class="dirty-note"></span>
+    <span class="muted small">Stored in <code>settings.json</code> – overrides config.yaml.</span>
+    <button class="btn primary">Save settings</button></div>
 </form>
-<p class="muted small">Stored in <code>settings.json</code> next to config.yaml; overrides the values from config.yaml.</p>
 
-<form method="post" action="{{ url_for('settings_reminder_text') }}" id="reminderdefaultform" class="mt">
+<form method="post" action="{{ url_for('settings_reminder_text') }}" id="reminderdefaultform" data-tab="reminders">
   <input type="hidden" name="_csrf" value="{{ csrf }}">
   {# example values for the preview only #}
   <input type="hidden" name="name" value="Example reminder">
@@ -212,13 +219,13 @@
   </section>
 </form>
 {% include "_preview_dialog.html" %}
-<form method="post" action="{{ url_for('cleanup_now') }}" class="mt"
+<form method="post" action="{{ url_for('cleanup_now') }}" class="mt" data-tab="processing" style="margin-bottom:16px"
       onsubmit="return confirm('Remove all history entries older than {{ c.retention_days }} days now?')">
   <input type="hidden" name="_csrf" value="{{ csrf }}">
   <button class="btn ghost small">Clean up history now</button>
 </form>
 
-<section class="card mt" id="monitoring">
+<section class="card form-rows" id="monitoring-card" data-tab="monitoring">
   <div class="section-head">
     <h2>Monitoring (PRTG)</h2>
     {% if mon.token or mon.push_enabled %}<span class="pill ok">on</span>{% else %}<span class="pill muted">off</span>{% endif %}
@@ -273,7 +280,7 @@
   </div>
 </section>
 
-<section class="card mt" id="backup">
+<section class="card" id="backup-card" data-tab="backup">
   <h2>Backup &amp; restore</h2>
   <p class="muted small">One ZIP file with all settings and lists: settings, rules and their history, reminders, templates,
     customers, mail recipients, clean-up folders, users and the access list. Not included: <code>config.yaml</code> /
@@ -291,6 +298,7 @@
       as long as their account exists in the backup.</small>
   </form>
 </section>
+</div>
 {% else %}
 <div class="card"><p>The configuration could not be loaded. Please check config.yaml and the environment variables and restart the container.</p></div>
 {% endif %}

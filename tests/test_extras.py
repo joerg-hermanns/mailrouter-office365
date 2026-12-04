@@ -333,7 +333,7 @@ def test_prtg_endpoint_and_settings(app, tmp_path):
     h = anon.get(f"/api/health?token={token}")
     assert h.status_code == 503 and h.get_json()["status"] == "error"
     page = c.get("/settings").get_data(as_text=True)
-    assert f"/api/prtg?token={token}" in page and 'id="backup"' in page
+    assert f"/api/prtg?token={token}" in page and 'id="backup-card"' in page
     r = c.post("/settings/monitoring", data={"_csrf": c.csrf, "op": "save", "push_enabled": "on",
                                              "push_url": "http://probe:5050/ABC", "push_interval": "120"},
                follow_redirects=True)

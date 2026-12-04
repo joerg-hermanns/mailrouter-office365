@@ -2,6 +2,21 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 2.21.0 – 2026-12-04
+**Clearer forms for rules, reminders and settings**
+- Rule and reminder forms: **one column** in reading order instead of cards side by side in two columns, at most
+  940 px wide. On wide screens a **section navigation** on the left stays visible and marks the current section.
+- Rule form: **summary at the top** that updates while typing – *If* (condition) · *Then* (actions) · *Finally*
+  (target folder, read state, categories …) · *On error*. General and mailbox are now one section.
+- Rarely used options are **collapsed** and open by themselves when something is set: weekdays / time / inbox tab /
+  newsletter filter, categories / flag / importance, escalation, template picker, advanced JSON.
+- **Save bar** at the bottom of the window that stays visible, with “Unsaved changes”, and a warning before leaving
+  the page with unsaved changes.
+- Settings: **tabs** – Connection & mailboxes, Processing, Notifications, Reminder text, Monitoring, Backup. Fields with
+  the label on the left. Links such as `/settings#monitoring` open the right tab; after saving the same tab is shown
+  again. A required field in a hidden tab or a closed section opens it.
+- Reminder form: *Done* is its own section above the history.
+
 ## 2.20.5 – 2026-12-04
 - Project is now a Git repository: `.gitignore` keeps runtime data (`data/`), `.env` and real configuration out;
   `.gitattributes` forces LF line endings (a CRLF `docker-entrypoint.sh` would break the container start).
