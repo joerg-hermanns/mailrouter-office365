@@ -1,0 +1,32 @@
+{% if history %}
+<table class="table compact">
+  <thead><tr><th class="fit">When</th>{% if show_rule %}<th>Rule</th>{% endif %}<th class="fit">What</th><th>Changed</th>
+    <th class="fit">By</th><th class="right fit"></th></tr></thead>
+  <tbody>
+  {% for h in history %}{% set snap = h.after or h.before %}
+    <tr>
+      <td class="fit small">{{ h.ts|dt }}</td>
+      {% if show_rule %}<td><a href="{{ url_for('rules_history', rule=h.rule_id) }}"><strong>{{ h.name or '(unnamed)' }}</strong></a>
+        <div class="muted small">{{ h.mailbox or '–' }}</div></td>{% endif %}
+      <td class="fit"><span class="pill {{ {'created': 'ok', 'deleted': 'err'}.get(h.action, 'muted') }}">{{ h.action }}</span>
+        {% if h.note and h.note not in ('toggle',) %}<div class="muted small">{{ h.note }}</div>{% endif %}</td>
+      <td class="small">{% if h.action == 'changed' %}
+          {% for f in h.changed %}<span class="tag" title="{{ (h.before or {}).get(f)|tojson|truncate(200) }} → {{ (h.after or {}).get(f)|tojson|truncate(200) }}">{{ field_labels.get(f, f) }}</span>{% endfor %}
+        {% elif h.action == 'deleted' %}<span class="muted">rule removed – the version before deleting can be restored</span>
+        {% else %}<span class="muted">–</span>{% endif %}</td>
+      <td class="fit small">{{ h.user }}</td>
+      <td class="right fit">
+        {% if snap and can_edit(snap.mailbox) %}
+        <form method="post" action="{{ url_for('rules_history_restore', hid=h.hid) }}" class="inline"
+              data-confirm="Restore “{{ snap.name }}” as it was {{ 'before it was deleted' if h.action == 'deleted' else 'after this change' }} ({{ h.ts|dt }})? The current version stays in the history.">
+          <input type="hidden" name="_csrf" value="{{ csrf }}">
+          <button class="btn small" title="Restore this version">↺ Restore</button></form>
+        {% endif %}
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="muted" style="padding:0 16px 14px">No changes recorded yet (the history exists since version 2.20).</p>
+{% endif %}

@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Rule history{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>{% if rule_id %}History: {{ rule_name or 'rule' }}{% else %}Rule history{% endif %}</h1>
+  <div class="actions">
+    {% if rule_id %}
+      {% if rule_id in current %}<a class="btn ghost" href="{{ url_for('rule_edit', rule_id=rule_id) }}">Open rule</a>{% endif %}
+      <a class="btn ghost" href="{{ url_for('rules_history') }}">All changes</a>
+    {% endif %}
+    <a class="btn ghost" href="{{ url_for('rules_list') }}">← Rules</a>
+  </div>
+</div>
+<p class="muted">Every change to a rule – in the form, with the On/Off, duplicate and delete buttons and by import – is
+  recorded with the complete rule. <strong>↺ Restore</strong> brings back the rule as it was after that change (for a
+  deleted rule: as it was before deleting it); the current version stays in the history. Point at a changed field to
+  see old → new.</p>
+
+{% if not rule_id %}
+<form class="card rule-filter" method="get">
+  <div class="filter-row">
+    <select name="action" onchange="this.form.submit()">
+      <option value="">all changes</option>
+      {% for a in ('created', 'changed', 'deleted') %}<option value="{{ a }}" {{ 'selected' if filter_action == a }}>{{ a }}</option>{% endfor %}
+    </select>
+    <select name="user" onchange="this.form.submit()">
+      <option value="">all users</option>
+      {% for u in users %}<option value="{{ u }}" {{ 'selected' if filter_user == u }}>{{ u }}</option>{% endfor %}
+    </select>
+    <span class="muted small">{{ history|length }} change{{ '' if history|length == 1 else 's' }} shown (newest first, at most 300)</span>
+  </div>
+</form>
+{% endif %}
+
+<section class="card flush">
+  {% include "_rule_history_rows.html" %}
+</section>
+{% endblock %}

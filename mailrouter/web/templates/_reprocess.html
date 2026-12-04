@@ -1,0 +1,43 @@
+{# "Reprocess inbox" – shared by the dashboard and the rules page (administrators only).
+   Needs: reprocess_boxes (active mailbox addresses), full_scans, max_per_run, back (URL to return to). #}
+{% macro button() %}
+<button type="button" class="btn ghost" onclick="document.getElementById('reprocess-dialog').showModal()"
+        title="Check all mails in the source folder against the rules again">⟳ Reprocess inbox …</button>
+{% endmacro %}
+
+{% macro banner() %}
+{% if full_scans %}
+<div class="flash warn banner">
+  <span>⟳ <strong>Full scan in progress</strong> for {{ full_scans|join(', ') }} – the whole source folder is being
+  reprocessed (possibly over several runs of {{ max_per_run }} mails).</span>
+  <form method="post" action="{{ url_for('full_scan_cancel') }}">
+    <input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="next" value="{{ back }}">
+    <button class="btn small">Stop full scan</button>
+  </form>
+</div>
+{% endif %}
+{% endmacro %}
+
+{% macro dialog() %}
+<dialog id="reprocess-dialog" class="card">
+  <form method="post" action="{{ url_for('full_scan_start') }}">
+    <input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="next" value="{{ back }}">
+    <h2>Reprocess inbox</h2>
+    <p class="small">Checks <strong>all mails currently in the source folder</strong> against the rules again – including older ones,
+      mails without a matching rule and mails received before the start date – and runs the actions of the matching rules
+      (sending mails, Teams messages, deleting …). Large folders are processed over several runs; you can stop it at any time.</p>
+    <label>Mailbox
+      <select name="mailbox">
+        <option value="">all active mailboxes</option>
+        {% for m in reprocess_boxes %}<option value="{{ m }}">{{ m }}</option>{% endfor %}
+      </select></label>
+    <p class="muted small mt">Tip: start with <em>Preview</em> – it shows under “Last run” on the <a href="{{ url_for('dashboard') }}">dashboard</a> what would happen, without changing anything.</p>
+    <div class="actions right">
+      <button type="button" class="btn ghost" onclick="this.closest('dialog').close()">Cancel</button>
+      <button class="btn" name="dry_run" value="1">Preview (dry run)</button>
+      <button class="btn primary" name="dry_run" value="0"
+              onclick="return confirm('Really reprocess all mails in the source folder? The actions of matching rules will be executed.')">Start</button>
+    </div>
+  </form>
+</dialog>
+{% endmacro %}

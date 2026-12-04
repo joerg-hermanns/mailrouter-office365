@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Log in{% endblock %}
+{% block mainclass %}login-wrap{% endblock %}
+{% block content %}
+{% if sso %}
+<div class="card login-card">
+  <div class="brand big"><span class="logo">✉</span> MailRouter</div>
+  <a class="btn primary wide" href="{{ url_for('sso_login', next=request.args.get('next', '')) }}">Sign in with Microsoft</a>
+  <details class="small" {{ 'open' if emergency }}>
+    <summary class="muted">Emergency login (administrator from the .env file)</summary>
+    <form method="post">
+      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      <label>Username <input name="username" autocomplete="username" required></label>
+      <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+      <button class="btn ghost wide">Log in</button>
+    </form>
+  </details>
+</div>
+{% else %}
+<form method="post" class="card login-card">
+  <div class="brand big"><span class="logo">✉</span> MailRouter</div>
+  <input type="hidden" name="_csrf" value="{{ csrf }}">
+  <label>Username <input name="username" autocomplete="username" required autofocus></label>
+  <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+  <button class="btn primary wide">Log in</button>
+</form>
+{% endif %}
+{% endblock %}

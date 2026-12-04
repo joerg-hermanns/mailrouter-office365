@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Link test{% endblock %}
+{% block content %}
+<div class="page-head"><h1>“Open mail” – link test</h1></div>
+<p class="muted">The links MailRouter can build for this mail in <strong>{{ mailbox }}</strong>. Open each one (it opens
+  in a new tab) and check which one shows the mail. Then choose the variant MailRouter should use for all
+  “Open mail” buttons and <code>{link}</code>. Every user who clicks a link needs access to the mailbox in Outlook.</p>
+{% if not base_url %}<div class="flash warn">MAILROUTER_BASE_URL is not set – Teams cards and <code>{link}</code> then
+  always contain the Outlook deeplink with the immutable ID (the default variant), the choice made here does not
+  apply to them. Set it in <code>.env</code> (e.g. <code>MAILROUTER_BASE_URL=https://mailrouter.your-company.com</code>)
+  and rebuild, so the links go through MailRouter and use the variant chosen here.</div>{% endif %}
+<p class="muted small">Tip: test in the browser in which you normally use Outlook on the web, signed in as a user who
+  should be able to open the mail.</p>
+<section class="card flush">
+  <table class="table">
+    <thead><tr><th>Variant</th><th>Link</th><th class="right fit"></th></tr></thead>
+    <tbody>
+    {% for v in variants %}
+      <tr><td><strong>{{ v.label }}</strong>{% if v.mode and v.mode == mode %} <span class="pill ok">in use</span>{% endif %}</td>
+        <td class="small">{% if v.error %}<span class="err-text">{{ v.error }}</span>{% else %}<a href="{{ v.url }}" target="_blank" rel="noopener">{{ v.url|truncate(90) }}</a>{% endif %}</td>
+        <td class="right fit">{% if v.mode and v.mode != mode %}
+          <form method="post" action="{{ url_for('settings_open_link') }}">
+            <input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="mode" value="{{ v.mode }}">
+            <input type="hidden" name="back" value="{{ request.full_path }}">
+            <button class="btn small">Use this variant</button></form>{% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+<p class="muted small">Variants with the <em>immutable ID</em> survive later moves of the mail in Outlook; the others
+  are looked up freshly on every click. An error in a row means Microsoft 365 could not give that ID or link.</p>
+{% endblock %}

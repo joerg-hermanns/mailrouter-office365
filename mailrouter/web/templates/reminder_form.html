@@ -1,0 +1,221 @@
+{% extends "base.html" %}
+{% block title %}{{ 'New reminder' if is_new else e.name }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>{{ 'New reminder' if is_new else ('Reminder' if readonly else 'Edit reminder') }}</h1>
+  <a class="btn ghost" href="{{ url_for('reminders_page') }}">← Back</a>
+</div>
+
+{% if problems %}
+<div class="flash err">
+  <strong>Please check:</strong>
+  <ul>{% for p in problems %}<li>{{ p }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+{% if readonly %}<div class="flash warn">Read-only – your user may view this reminder and mark it as done, but not change it.</div>{% endif %}
+
+<form method="post" class="rule-form" id="reminderform">
+  <input type="hidden" name="_csrf" value="{{ csrf }}">
+  <fieldset class="plain" {{ 'disabled' if readonly }}>
+  <section class="card">
+    <h2>Reminder</h2>
+    {% set choices = all_mailboxes if readonly else edit_mailboxes %}
+    {% set known = choices|map('lower')|list %}
+    <div class="grid cols2">
+      <label>Name
+        <input name="name" value="{{ e.name }}" required maxlength="200" placeholder="e.g. Renew SSL certificate">
+        <small>Used as subject unless you enter an own subject below (under Message).</small>
+      </label>
+      <label>Mailbox (sender)
+        <select name="mailbox" required>
+          <option value="">– choose a mailbox –</option>
+          {% for m in choices %}<option value="{{ m|lower }}" {{ 'selected' if m|lower == e.mailbox }}>{{ m }}</option>{% endfor %}
+          {% if e.mailbox and e.mailbox not in known %}<option value="{{ e.mailbox }}" selected>{{ e.mailbox }} (not available)</option>{% endif %}
+        </select>
+        <small>The mail is sent from this mailbox.</small>
+      </label>
+      <label>Customer
+        <input name="customer" value="{{ e.customer }}" list="customer-list" maxlength="200" autocomplete="off"
+               placeholder="type a name or pick one from the list">
+        <datalist id="customer-list">{% for c in customers %}<option value="{{ c.name }}">{{ c.note }}</option>{% endfor %}</datalist>
+        <small>Optional. Pick from the customer list{% if is_admin %} (<a href="{{ url_for('cust_list') }}">manage</a>){% endif %} or type any name.
+          Use it in the text with <code>{customer}</code>.</small>
+      </label>
+      <div>
+        <span class="field-label">Created by</span>
+        <div class="readonly-value">{% if creator %}{{ creator_name }}{% if creator_name != creator %} <span class="muted small">({{ creator }})</span>{% endif %}{% else %}<span class="muted">unknown – set when the reminder is saved next time</span>{% endif %}</div>
+        <small class="muted">Set automatically, not editable.</small>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Due date</h2>
+    <div class="grid cols2" data-today="{{ today }}" id="due-fields">
+      <label>Due date
+        <input type="date" name="target" id="target" value="{{ e.target }}" {% if is_new or e.target >= today %}min="{{ today }}"{% endif %} required>
+        <small>Changing it recalculates the time span (days from today).</small>
+      </label>
+      <label>Time span
+        <span class="inline-field"><input type="number" name="span" id="span" min="{{ span_min }}" max="{{ span_max }}" value="{{ e.span }}" required class="inline-num"> days</span>
+        <small><strong>Done</strong> sets the next due date to today + time span.
+          Changing it recalculates the due date (today + time span).</small>
+      </label>
+    </div>
+    <label class="mt" style="max-width:220px">Send time
+      <input type="time" name="send_time" value="{{ e.send_time }}" required step="60">
+      <small>Time of day the mail goes out ({{ tz }}).</small>
+    </label>
+    <p class="muted small" id="due-info"></p>
+  </section>
+
+  <section class="card" id="schedule">
+    <h2>When mails are sent</h2>
+    <label class="inline-select">Start sending
+      <span class="inline-field"><input type="number" name="start" id="sched-start" min="1" max="{{ span_max }}" value="{{ e.start }}" required class="inline-num"> days before the due date</span>
+    </label>
+    <table class="table compact sched-table mt">
+      <thead><tr><th class="fit">#</th><th>From … days before the due date</th><th>send a mail every … days</th></tr></thead>
+      <tbody>
+      {% for i in range(max_steps) %}{% set s = e.steps[i] if i < e.steps|length else none %}
+        <tr data-step="{{ i + 1 }}">
+          <td class="fit muted">{{ i + 1 }}</td>
+          <td><span class="inline-field"><input type="number" name="step_before" min="0" max="{{ span_max }}" value="{{ s.before if s else '' }}" class="inline-num" aria-label="Interval {{ i + 1 }}: days before the due date"> days before</span></td>
+          <td><span class="inline-field">every <input type="number" name="step_every" min="1" max="{{ every_max }}" value="{{ s.every if s else '' }}" class="inline-num" aria-label="Interval {{ i + 1 }}: every how many days"> days</span></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    <p class="small err-text hidden" id="sched-problems"></p>
+    <small class="muted">Each row must have fewer days than the row above, and the first row may not be earlier than
+      “start sending”. From “start sending” until the first row, the first row's interval applies; after the due date
+      the last row's. Empty rows are ignored. At most one mail per day.</small>
+
+    <h3 class="mt">Escalation</h3>
+    <label class="inline-select">Escalate
+      <span class="inline-field"><input type="number" name="escalate_after" min="0" max="{{ escalate_max }}" value="{{ e.escalate_after }}" class="inline-num"> days after the due date <span class="muted">(0 = off)</span></span>
+    </label>
+    <div class="rcpt-list compact mt" id="esc-list">
+      {% for r in esc_rcpts %}
+        <label class="check {{ 'locked' if not r.usable }}">
+          <input type="checkbox" name="escalate_ids" value="{{ r.id }}" {{ 'checked' if r.id in e.escalate_ids }} {{ 'disabled' if not r.usable }}>
+          <span><strong>{{ r.name }}</strong> <span class="muted">&lt;{{ r.email }}&gt;</span>
+            {% if not r.active %}<span class="pill muted">inactive</span>{% elif not r.usable %}<span class="pill muted">not available to you – stays</span>{% endif %}</span>
+        </label>
+      {% else %}
+        <p class="muted small">No recipients available.</p>
+      {% endfor %}
+    </div>
+    <small class="muted">If the reminder is still not done this many days after the due date, every further reminder mail
+      also goes to the recipients ticked here (e.g. the team lead), with “{{ escalation_prefix }}” in front of the subject.</small>
+  </section>
+
+  <section class="card full">
+    <h2>Message</h2>
+    <div class="rcpt-picker" id="rcpt-picker">
+      <div class="section-head">
+        <span class="field-label">Recipients <span class="muted small" id="rcpt-count"></span></span>
+        {% if is_admin %}<a class="small" href="{{ url_for('rcpt_list') }}">Manage recipients</a>{% endif %}
+      </div>
+      {% if rcpts or e.recipients %}
+      {% if rcpts|length > 6 %}<input type="search" id="rcpt-search" placeholder="Find recipient by name or address …" autocomplete="off">{% endif %}
+      <div class="rcpt-list" id="rcpt-list">
+        {% for r in rcpts %}
+          <label class="check {{ 'locked' if not r.usable }}" data-search="{{ (r.name ~ ' ' ~ r.email)|lower }}">
+            <input type="checkbox" name="recipient_ids" value="{{ r.id }}" {{ 'checked' if r.selected }} {{ 'disabled' if not r.usable }}>
+            <span><strong>{{ r.name }}</strong> <span class="muted">&lt;{{ r.email }}&gt;</span>
+              {% if not r.active %}<span class="pill muted">inactive – gets no mails</span>
+              {% elif not r.usable %}<span class="pill muted">not available to you – stays</span>{% endif %}</span>
+          </label>
+        {% endfor %}
+        {% for a in e.recipients %}
+          <label class="check" data-search="{{ a|lower }}">
+            <input type="checkbox" name="legacy_recipients" value="{{ a }}" checked>
+            <span>{{ a }} <span class="pill warn" title="typed in before the recipient list existed – an administrator can take it over into the list">not in the list</span></span>
+          </label>
+        {% endfor %}
+      </div>
+      {% else %}
+      <p class="muted small">No recipients are available to you yet –
+        {% if is_admin %}<a href="{{ url_for('rcpt_edit') }}">add one</a>{% else %}ask an administrator to add you to the recipient list{% endif %}.</p>
+      {% endif %}
+      <small class="muted">Every recipient gets an own mail; <code>{username}</code> becomes their display name.</small>
+    </div>
+    <label class="mt">Subject
+      <input name="subject" id="subject-input" value="{{ e.subject }}" maxlength="255"
+             placeholder="empty = {name} [Noch N Tage]" autocomplete="off">
+    </label>
+    {% with ph_field="subject", ph_items=subject_placeholders %}{% include "_placeholder_chips.html" %}{% endwith %}
+    <small class="muted">Will be: <code id="subject-preview">{{ preview_subject or 'Name [Noch 30 Tage]' }}</code></small>
+    <div class="section-head mt">
+      <label class="inline-select">Text format
+        <select name="format" id="body-format">
+          {% for k, v in formats.items() %}<option value="{{ k }}" {{ 'selected' if e.format == k }}>{{ v }}</option>{% endfor %}
+        </select>
+      </label>
+      <button type="button" class="btn small" id="preview-btn" data-url="{{ url_for('reminder_preview') }}" data-id="{{ '' if is_new else e.id }}">👁 Preview</button>
+    </div>
+    <label>Text
+      <textarea name="body" rows="11" required>{{ e.body }}</textarea>
+    </label>
+    {% with ph_field="body", ph_items=placeholders %}{% include "_placeholder_chips.html" %}{% endwith %}
+    <small class="muted ph-help">Click a placeholder to insert it at the cursor; point at it to see what it stands for.
+      {% if not readonly %}· <a href="#" id="reset-body">restore the default text</a>{% endif %}</small>
+    {% if not readonly %}
+    <div class="tpl-picker" id="tpl-picker">
+      <span class="field-label">Template</span>
+      {% if templates %}
+      <div class="tpl-picker-row">
+        <input type="search" id="tpl-search" placeholder="Search templates by name or text …" autocomplete="off">
+        <button type="button" class="btn" id="tpl-use" disabled>Use template</button>
+      </div>
+      <select id="tpl-select" size="{{ [templates|length, 6]|min if templates|length > 1 else 2 }}" aria-label="Templates"></select>
+      <small class="muted" id="tpl-info">Choose a template – “Use template” replaces the text and the text format above.</small>
+      {% else %}
+      <small class="muted">No templates available yet – <a href="{{ url_for('tpl_edit') }}">create one</a>.</small>
+      {% endif %}
+      <a class="small" href="{{ url_for('tpl_list') }}">Manage templates</a>
+    </div>
+    <script type="application/json" id="tpl-data">{{ templates|tojson }}</script>
+    {% endif %}
+    {% set t = none %}{% include "_markdown_help.html" %}
+    <label class="check"><input type="checkbox" name="active" {{ 'checked' if e.active }}> active (mails are sent)</label>
+  </section>
+  </fieldset>
+
+  <div class="form-actions">
+    <a class="btn ghost" href="{{ url_for('reminders_page') }}">{{ 'Back' if readonly else 'Cancel' }}</a>
+    {% if not readonly %}<button class="btn primary">Save</button>{% endif %}
+  </div>
+</form>
+<template id="default-body" data-format="{{ default_format }}">{{ default_body }}</template>
+
+{% include "_preview_dialog.html" %}
+
+{% if not is_new %}
+<form method="post" action="{{ url_for('reminder_op', entry_id=e.id, op='done') }}" class="form-actions"
+      data-confirm="Mark “{{ e.name }}” as done? The new due date will be today + {{ e.span }} days.">
+  <input type="hidden" name="_csrf" value="{{ csrf }}">
+  <span class="muted small">{% if e.done_at %}Last done {{ e.done_at|dt }}{{ ' by ' ~ e.done_by if e.done_by }}.{% endif %}
+    {% if e.last_sent %}Last mail {{ e.last_sent }} ({{ e.sent_count }} sent).{% endif %}</span>
+  <button class="btn primary">✓ Done</button>
+</form>
+
+<section class="card flush" id="history">
+  <div class="group-head"><h2>History <span class="muted group-count">{{ e.history|length }} entr{{ 'y' if e.history|length == 1 else 'ies' }}</span></h2></div>
+  {% if e.history %}
+  <table class="table compact">
+    <thead><tr><th class="fit">When</th><th class="fit">What</th><th>Details</th><th class="fit">By</th></tr></thead>
+    <tbody>
+    {% for h in e.history %}
+      <tr><td class="fit small">{{ h.ts|dt }}</td>
+        <td class="fit"><span class="pill {{ {'sent': 'ok', 'done': 'ok', 'escalated': 'warn', 'partly': 'warn', 'failed': 'err'}.get(h.event, 'muted') }}">{{ history_labels.get(h.event, h.event) }}</span></td>
+        <td class="small">{{ h.text }}</td><td class="fit small">{{ h.by or 'automatic' }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted" style="padding:0 16px 14px">Nothing recorded yet (the history exists since version 2.20).</p>{% endif %}
+</section>
+{% endif %}
+{% endblock %}
+{% block scripts %}<script>MR.reminderForm();</script>{% endblock %}

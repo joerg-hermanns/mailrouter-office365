@@ -1,0 +1,2119 @@
+"""Web UI: manage rules, control runs, view processed mails, inbox diagnostics, logs and settings."""
+from __future__ import annotations
+
+import hmac
+import io
+import json
+import logging
+import os
+import re
+import secrets
+import tempfile
+import threading
+import time
+from collections import defaultdict, deque
+from datetime import datetime, timedelta, timezone
+from functools import wraps
+from pathlib import Path
+from types import SimpleNamespace
+from zoneinfo import ZoneInfo
+
+from flask import (Flask, abort, flash, g, jsonify, redirect, render_template, request, send_file,
+                   session, url_for)
+from markupsafe import escape
+from werkzeug.security import check_password_hash
+
+from .. import __version__
+from .. import cleanup as fc
+from .. import state as st
+from ..actions import get_actions
+from ..config import (_EMAIL, CATCH_UP_DAYS_MAX, parse_addresses, CATCH_UP_DAYS_MIN, CATCH_UP_MODES, FOLDER_DEPTH_MAX,
+                      FOLDER_DEPTH_MIN, RETENTION_MAX, RETENTION_MIN, Config, ConfigError)
+from ..rules import (ATTACHMENT, COND_MAX_DEPTH, COND_MAX_LEAVES, DELETE_MODES, FLAGS, IMPORTANCE, INBOX_TABS,
+                     KEYWORD_LOGIC, RULE_MODES, SEARCH_IN_LABELS, WEEKDAYS, MailView, build_ruleset,
+                     condition_leaves, describe_condition, describe_time, new_entry, normalize_entry, read_entries,
+                     read_table_entries, save_entries)
+from .. import rule_history as rh
+from ..templating import PLACEHOLDERS
+from .. import access as acc
+from .. import notify as nt
+from ..sso import SsoClient, SsoError, SsoSettings
+from .. import reminders as rm
+from .. import reminder_templates as rt
+from .. import customers as cu_store
+from .. import recipients as rc
+from .. import status_report as sr
+from .. import monitoring as mon
+from ..users import (ADMIN, FILE_NAME as USERS_FILE, POWERUSER, ROLE_HINTS, ROLES, THEMES, UserStore,
+                     validate_password, validate_username)
+from .logs import LEVELS, read_entries as read_log_entries
+from .proxy import TrustedProxyMiddleware
+
+log = logging.getLogger(__name__)
+
+STATUS_LABELS = {
+    st.DONE: ("Done", "ok"),
+    st.DELETED: ("Deleted", "ok"),
+    st.FAILED_MOVED: ("Error", "err"),
+    st.NO_MATCH: ("No rule", "muted"),
+    st.ACTION_OK: ("Move pending", "warn"),
+    st.ACTION_FAILED: ("Error, move pending", "err"),
+    st.ERROR: ("Could not be read", "err"),
+}
+# extra states shown only on the inbox diagnostics page
+INSPECT_LABELS = {
+    **STATUS_LABELS,
+    "not_yet_processed": ("Not processed yet", "warn"),
+    "before_start": ("Ignored – received before start date", "muted"),
+    "pending_full_scan": ("Waiting for full scan", "warn"),
+}
+TAB_LABELS = {"focused": "Focused", "other": "Other"}
+RULE_STATS_DAYS = 30
+# reminder fields shown in the history when they were changed in the form
+REMINDER_FIELDS = {"name": "name", "mailbox": "mailbox", "customer": "customer", "subject": "subject",
+                   "target": "due date", "span": "time span", "start": "start sending", "steps": "intervals",
+                   "send_time": "send time", "recipient_ids": "recipients", "recipients": "recipients (typed in)",
+                   "body": "text", "format": "format", "active": "active", "escalate_after": "escalation",
+                   "escalate_ids": "escalation recipients"}
+REMINDER_EVENTS = {"created": "created", "changed": "changed", "sent": "sent", "partly": "partly sent",
+                   "failed": "failed", "escalated": "escalated", "done": "done", "enabled": "enabled",
+                   "disabled": "disabled", "imported": "imported"}
+
+
+def sender_label(address: str | None, name: str | None = None) -> str:
+    """'Name <address>' – or whatever part is known."""
+    address, name = (address or "").strip(), (name or "").strip()
+    if address and name and name.lower() != address.lower():
+        return f"{name} <{address}>"
+    if address:
+        return address
+    if name:
+        return f"{name} (no address)"
+    return "(no sender)"
+
+
+def target_label(target: str | None) -> str:
+    if not target:
+        return "–"
+    return "🗑 " + target.lstrip(":") if target.startswith("::") else target
+
+
+def _tz() -> ZoneInfo:
+    try:
+        return ZoneInfo(os.environ.get("TZ", "Europe/Berlin"))
+    except Exception:
+        return ZoneInfo("UTC")
+
+
+def _secret_key(data_dir: Path) -> str:
+    if os.environ.get("MAILROUTER_SECRET_KEY"):
+        return os.environ["MAILROUTER_SECRET_KEY"]
+    f = data_dir / ".secret_key"
+    if not f.exists():
+        f.write_text(secrets.token_hex(32))
+        f.chmod(0o600)
+    return f.read_text().strip()
+
+
+def create_app(config_path: str | Path, worker=None, config_error: str | None = None,
+               sso: SsoClient | None = None, access: "acc.AccessList | None" = None,
+               notifier: "nt.Notifier | None" = None) -> Flask:
+    config_path = Path(config_path).resolve()
+    data_dir = config_path.parent
+    app = Flask(__name__)
+    app.wsgi_app = TrustedProxyMiddleware(app.wsgi_app)   # real client IP from X-Forwarded-For of trusted proxies
+    app.secret_key = _secret_key(data_dir)
+    app.config.update(
+        SESSION_COOKIE_HTTPONLY=True,
+        SESSION_COOKIE_SAMESITE="Lax",
+        SESSION_COOKIE_SECURE=os.environ.get("MAILROUTER_COOKIE_SECURE", "0") == "1",
+        PERMANENT_SESSION_LIFETIME=timedelta(hours=12),
+        MAX_CONTENT_LENGTH=5 * 1024 * 1024,
+    )
+    rules_lock = threading.Lock()
+    failed_logins: dict[str, deque] = defaultdict(deque)
+    folder_cache: dict[str, tuple[float, list[str]]] = {}
+
+    web_user = os.environ.get("MAILROUTER_WEB_USER", "admin")
+    pw_hash = os.environ.get("MAILROUTER_WEB_PASSWORD_HASH")
+    pw_plain = os.environ.get("MAILROUTER_WEB_PASSWORD")
+    if not pw_hash and not pw_plain:
+        pw_plain = secrets.token_urlsafe(12)
+        log.warning("MAILROUTER_WEB_PASSWORD is not set – temporary password for '%s': %s", web_user, pw_plain)
+
+    # ------------------------------------------------------------- helpers
+    def cfg() -> Config | None:
+        if worker is not None:
+            return worker.config
+        try:
+            return Config.load(config_path)
+        except ConfigError:
+            return None
+
+    def rules_path() -> Path:
+        c = cfg()
+        return c.rules_file if c else data_dir / "rules.json"
+
+    def load_entries() -> list[dict]:
+        p = rules_path()
+        return read_entries(p) if p.exists() else []
+
+    def snapshot(entries: list[dict]) -> list[dict]:
+        return json.loads(json.dumps(entries))
+
+    def save_rules(before: list[dict], after: list[dict], note: str = "") -> None:
+        """Save the rules and write the change history (one entry per created / changed / deleted rule)."""
+        save_entries(rules_path(), after)
+        try:
+            rh.record_diff(rh.history_path(rules_path()), before, after, current_user()["username"], note=note)
+        except Exception as exc:          # the history must never block saving
+            log.warning("Rule history could not be written: %s", exc)
+
+    def store() -> st.StateStore | None:
+        c = cfg()
+        if not c:
+            return None
+        if "store" not in g:
+            g.store = st.StateStore(c.state_db)
+        return g.store
+
+    def mailbox_addresses() -> list[str]:
+        c = cfg()
+        return [m.address for m in c.mailboxes] if c else []
+
+    def ruleset(entries=None):
+        entries = load_entries() if entries is None else entries
+        return build_ruleset(entries, get_actions(), label="position", offset=1, known_mailboxes=mailbox_addresses())
+
+    def check_password(user: str, pw: str) -> bool:
+        ok_user = hmac.compare_digest(user.encode(), web_user.encode())
+        if pw_hash:
+            ok_pw = check_password_hash(pw_hash, pw)
+        else:
+            ok_pw = hmac.compare_digest(pw.encode(), pw_plain.encode())
+        return ok_user and ok_pw
+
+    users = UserStore(data_dir / USERS_FILE)
+
+    # single sign-on with Entra ID: then only Microsoft accounts (+ the built-in emergency admin) can log in
+    if sso is None:
+        settings_ = SsoSettings.from_env()
+        if settings_:
+            for p in settings_.problems():
+                log.error("Single sign-on: %s – Microsoft logins are refused until this is fixed", p)
+            sso = SsoClient(settings_)
+    if sso:
+        log.info("Single sign-on with Entra ID enabled (login group %s%s)", sso.settings.login_group or "NOT SET",
+                 f", admin group {sso.settings.admin_group}" if sso.settings.admin_group else "")
+
+    @app.teardown_appcontext
+    def _close(_exc):
+        s = g.pop("store", None)
+        if s:
+            s.conn.close()
+
+    def client_ip() -> str:
+        """Client address – the proxy middleware already replaced it with X-Forwarded-For of trusted proxies."""
+        return request.remote_addr or "?"
+
+    # ------------------------------------------- e-mail notifications
+    def _send_notification(sender: str, to: list, subject: str, body: str) -> None:
+        if worker is None:
+            raise RuntimeError("background service not running")
+        worker.graph.send_mail(list(to), subject, body, sender=sender)
+
+    if notifier is None:
+        notifier = nt.Notifier(lambda: nt.Settings.from_config(cfg()), _send_notification)
+    app.extensions["mailrouter_notifier"] = notifier     # __main__ attaches its log handler (error mails)
+
+    # ------------------------------------------------------ users / roles
+    def current_user() -> dict | None:
+        """The logged-in user, read again on every request – role and mailbox changes apply immediately."""
+        if "cu" in g:
+            return g.cu
+        cu, name = None, session.get("user")
+        if name and session.get("builtin"):
+            if name == web_user:
+                cu = {"username": web_user, "role": ADMIN, "mailboxes": [], "builtin": True, "sso": False,
+                      "theme": users.builtin_theme()}
+        elif name and session.get("oid"):
+            u = users.get_by_oid(session["oid"]) if sso else None       # SSO switched off -> session ends
+            if u and u["active"]:
+                cu = {"username": u["username"], "role": users.effective_role(u), "mailboxes": u["mailboxes"],
+                      "builtin": False, "sso": True, "theme": u["theme"]}
+        elif name and not sso:                                           # local users only without SSO
+            u = users.get(name)
+            if u and u["active"] and not u["sso"] and u["password_hash"][-12:] == session.get("pwv"):
+                cu = {"username": u["username"], "role": u["role"], "mailboxes": u["mailboxes"], "builtin": False,
+                      "sso": False, "theme": u["theme"]}
+        g.cu = cu
+        return cu
+
+    def is_admin() -> bool:
+        cu = current_user()
+        return bool(cu and cu["role"] == ADMIN)
+
+    def can_write() -> bool:
+        cu = current_user()
+        return bool(cu and cu["role"] in (ADMIN, POWERUSER))
+
+    def can_see(mailbox: str | None) -> bool:
+        """May the user see rules, mails and logs of this mailbox?"""
+        if is_admin():
+            return True
+        cu = current_user()
+        return bool(cu and mailbox and mailbox.lower() in cu["mailboxes"])
+
+    def can_edit(mailbox: str | None) -> bool:
+        """May the user create/change rules (and requeue mails) for this mailbox?"""
+        return is_admin() or (can_write() and can_see(mailbox))
+
+    def visible_mailboxes() -> list[str]:
+        """Configured mailboxes the user may see (all for administrators)."""
+        boxes = mailbox_addresses()
+        return boxes if is_admin() else [m for m in boxes if can_see(m)]
+
+    def editable_mailboxes() -> list[str]:
+        return [m for m in visible_mailboxes() if can_edit(m)]
+
+    # -------------------------------------------------------- login / CSRF
+    def _guard(view, check):
+        @wraps(view)
+        def wrapped(*a, **kw):
+            if not current_user():
+                session.pop("user", None)
+                if request.path.startswith("/api/"):
+                    return jsonify(error="not logged in"), 401
+                return redirect(url_for("login", next=request.path))
+            if check and not check():
+                abort(403)
+            return view(*a, **kw)
+        return wrapped
+
+    def login_required(view):
+        return _guard(view, None)
+
+    def writer_required(view):
+        """Administrators and power users."""
+        return _guard(view, can_write)
+
+    def admin_required(view):
+        return _guard(view, is_admin)
+
+    @app.errorhandler(403)
+    def _forbidden(_exc):
+        if request.path.startswith("/api/") or request.path == "/rules/test":
+            return jsonify(error="not allowed for your user"), 403
+        return render_template("error.html", title="Not allowed",
+                               message="Your user is not allowed to do this – ask an administrator."), 403
+
+    # ------------------------------------------------------- access list
+    access = access or acc.AccessList(data_dir / acc.FILE_NAME)
+    denied_logged: dict[str, float] = {}
+
+    @app.before_request
+    def _access_list():
+        """Only addresses from data/access.txt may use the UI (registered first: runs before login and CSRF)."""
+        if request.path == "/healthz":                      # Docker health check inside the container
+            return None
+        ip = client_ip()
+        ok, _entry = access.check(ip)
+        if ok:
+            return None
+        now = time.time()
+        if now - denied_logged.get(ip, 0) > 600:            # don't flood the log
+            denied_logged[ip] = now
+            log.warning("Access denied for %s – address is not in the access list (%s)", ip, access.path.name)
+        return (f"<!doctype html><title>Access denied</title><h1>Access denied</h1>"
+                f"<p>MailRouter cannot be used from your address ({escape(ip)}).</p>", 403,
+                {"Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
+
+    @app.before_request
+    def _csrf():
+        if "csrf" not in session:
+            session["csrf"] = secrets.token_hex(16)
+        if request.method == "POST":
+            token = request.form.get("_csrf") or request.headers.get("X-CSRF-Token", "")
+            if not hmac.compare_digest(token, session["csrf"]):
+                abort(400, "Invalid form token – please reload the page.")
+
+    @app.context_processor
+    def _ctx():
+        cu = current_user()
+        return {"csrf": session.get("csrf", ""), "version": __version__, "user": cu["username"] if cu else None,
+                "cu": cu, "is_admin": is_admin(), "can_write": can_write(), "can_edit": can_edit, "ROLES": ROLES,
+                "config_error": config_error if is_admin() else None, "STATUS_LABELS": STATUS_LABELS,
+                "target_label": target_label, "sender_label": sender_label,
+                # only the mailboxes this user may see – every mailbox dropdown is built from this
+                "all_mailboxes": visible_mailboxes() if cu else [], "TAB_LABELS": TAB_LABELS,
+                "theme": cu["theme"] if cu else "auto", "THEMES": THEMES}
+
+    @app.template_filter("dt")
+    def _fmt_dt(value):
+        if not value:
+            return "–"
+        if isinstance(value, str):
+            try:
+                value = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            except ValueError:
+                return value
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+        return value.astimezone(_tz()).strftime("%Y-%m-%d %H:%M:%S")
+
+    @app.route("/healthz")
+    def healthz():
+        ok = config_error is None and (worker is None or worker.status.running)
+        return jsonify(ok=ok), 200 if ok else 503
+
+    @app.route("/login", methods=["GET", "POST"])
+    def login():
+        if request.method == "POST":
+            ip = client_ip()
+            q = failed_logins[ip]
+            while q and q[0] < time.time() - 600:
+                q.popleft()
+            name, pw = request.form.get("username", "").strip(), request.form.get("password", "")
+            method = "emergency login" if sso else "password"
+            if len(q) >= 10:
+                notifier.login(False, name, ip, method, "blocked – too many failed attempts")
+                flash("Too many failed attempts – please wait 10 minutes.", "err")
+                return render_template("login.html", sso=bool(sso), emergency=True), 429
+            builtin = check_password(name, pw)
+            u = None if builtin or sso else users.check(name, pw)    # with SSO: only the emergency admin
+            if builtin or u:
+                session.clear()
+                session["user"] = web_user if builtin else u["username"]
+                session["builtin"] = builtin
+                if u:
+                    session["pwv"] = u["password_hash"][-12:]
+                session["csrf"] = secrets.token_hex(16)
+                session.permanent = True
+                log.info("Web UI login: %s (%s)", session["user"], ip)
+                notifier.login(True, session["user"], ip, method, "built-in administrator" if builtin else "")
+                nxt = request.args.get("next", "")
+                return redirect(nxt if nxt.startswith("/") and not nxt.startswith("//") else url_for("dashboard"))
+            q.append(time.time())
+            log.warning("Failed login from %s", ip)
+            notifier.login(False, name, ip, method, "wrong user name or password")
+            time.sleep(1)
+            flash("Wrong username or password.", "err")
+        return render_template("login.html", sso=bool(sso), emergency=bool(request.args.get("local")))
+
+    def _next_url() -> str:
+        nxt = session.pop("sso_next", "") or ""
+        return nxt if nxt.startswith("/") and not nxt.startswith("//") else url_for("dashboard")
+
+    @app.route("/auth/login")
+    def sso_login():
+        if not sso:
+            abort(404)
+        if sso.settings.problems():
+            flash("Microsoft sign-in is not configured completely – see the log. Use the emergency login.", "err")
+            return redirect(url_for("login", local=1))
+        redirect_uri = (sso.settings.base_url + url_for("sso_callback")) if sso.settings.base_url \
+            else url_for("sso_callback", _external=True)
+        try:
+            flow = sso.start(redirect_uri)
+        except Exception as exc:
+            log.error("SSO: sign-in could not be started: %s", exc)
+            flash("Microsoft sign-in is currently not available – see the log.", "err")
+            return redirect(url_for("login"))
+        session["sso_flow"] = flow
+        session["sso_next"] = request.args.get("next", "")
+        return redirect(flow["auth_uri"])
+
+    @app.route("/auth/callback")
+    def sso_callback():
+        if not sso:
+            abort(404)
+        flow = session.pop("sso_flow", None)
+        if not flow:
+            flash("The sign-in took too long or was started in another window – please try again.", "err")
+            return redirect(url_for("login"))
+        try:
+            ident = sso.finish(flow, request.args.to_dict())
+            u, created = users.sso_login(ident.oid, ident.username, ident.name, sso.is_admin(ident))
+        except (SsoError, ValueError) as exc:
+            notifier.login(False, getattr(exc, "username", "") or "(unknown Microsoft account)", client_ip(),
+                           "Microsoft", str(exc))
+            flash(str(exc), "err")
+            return redirect(url_for("login"))
+        if not u["active"]:
+            log.warning("SSO login refused for %s: user is disabled in MailRouter", u["username"])
+            notifier.login(False, u["username"], client_ip(), "Microsoft", "user is disabled in MailRouter")
+            flash(f"The user {u['username']} is disabled in MailRouter.", "err")
+            return redirect(url_for("login"))
+        nxt = _next_url()
+        session.clear()
+        session.update(user=u["username"], oid=u["oid"], builtin=False, csrf=secrets.token_hex(16))
+        session.permanent = True
+        ip = client_ip()
+        log.info("Web UI login (Microsoft): %s (%s)%s", u["username"], ip,
+                 " – admin via Entra group" if u["entra_admin"] else "")
+        notifier.login(True, u["username"], ip, "Microsoft",
+                       "new user" if created else ("admin via Entra group" if u["entra_admin"] else ""))
+        if created:
+            log.warning("New Microsoft user %s – read-only without mailboxes until an administrator assigns "
+                        "a role and mailboxes under Users", u["username"])
+        if UserStore.effective_role(u) != ADMIN and not u["mailboxes"]:
+            flash("Welcome! No mailbox is assigned to you yet – please ask an administrator.", "warn")
+        return redirect(nxt)
+
+    @app.post("/logout")
+    def logout():
+        session.clear()
+        return redirect(url_for("login"))
+
+    # ------------------------------------------------------------ dashboard
+    def status_dict() -> dict:
+        s = worker.status if worker else None
+        last = s.last if s else None
+        return {
+            "running": bool(s and s.running), "busy": bool(s and s.busy), "paused": bool(s and s.paused),
+            "next_run": _fmt_dt(s.next_run) if s and s.next_run else None,
+            "last_run": _fmt_dt(last.finished) if last and last.finished else None,
+            "last_stats": str(last.stats) if last and last.stats else None,
+            "last_error": last.error if last else None,
+            "cleanup_busy": bool(s and s.cleanup_busy),
+        }
+
+    def reprocess_ctx(back: str) -> dict:
+        """Template values for "Reprocess inbox" (dashboard + rules page): active mailboxes, running scans."""
+        c, s = cfg(), store()
+        active = [m.address for m in (c.active_mailboxes if c else [])]
+        return {"reprocess_boxes": active, "back": back, "max_per_run": c.max_messages_per_run if c else 0,
+                "full_scans": [m for m in active if s and s.get_meta(f"full_scan:{m.lower()}")]}
+
+    def _back(default_endpoint: str = "dashboard") -> str:
+        nxt = request.form.get("next", "")
+        return nxt if nxt.startswith("/") and not nxt.startswith("//") else url_for(default_endpoint)
+
+    @app.route("/")
+    @login_required
+    def dashboard():
+        if not is_admin():
+            return redirect(url_for("rules_list"))
+        s = store()
+        since = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat(timespec="seconds")
+        counts_24h = s.counts(since) if s else {}
+        counts_all = s.counts() if s else {}
+        recent_errors = s.search(status=st.FAILED_MOVED, limit=5)[0] if s else []
+        rs = ruleset()
+        c = cfg()
+        # reminders that need attention: overdue or due within 7 days, grouped by customer
+        today = rm.today_local()
+        due = []
+        try:
+            for e in rm.load(reminders_file())["entries"]:
+                left = rm.days_left(e, today)
+                if e["active"] and left is not None and left <= 7:
+                    due.append({"e": e, "left": left, "status": rm.status_text(left),
+                                "escalated": rm.escalated(e, today)})
+        except Exception as exc:
+            log.warning("Dashboard: reminders could not be read: %s", exc)
+        due.sort(key=lambda r: (r["left"], r["e"]["name"].lower()))
+        by_customer: dict[str, list] = {}
+        for r in due:
+            by_customer.setdefault(r["e"].get("customer") or "", []).append(r)
+        reminder_groups = sorted(by_customer.items(), key=lambda kv: (kv[0] == "", kv[0].lower()))
+        hits = s.rule_hits_per_day(14) if s else {}
+        return render_template("dashboard.html", **reprocess_ctx(url_for("dashboard")), status=status_dict(),
+                               w=worker.status if worker else None, counts_24h=counts_24h, counts_all=counts_all,
+                               recent_errors=recent_errors, rule_errors=rs.errors, active_rules=len(rs.rules), c=c,
+                               reminder_groups=reminder_groups, overdue=sum(1 for r in due if r["left"] < 0),
+                               due_soon=sum(1 for r in due if r["left"] >= 0),
+                               hits_days=[((today - timedelta(days=13 - i)).isoformat(),
+                                           hits.get((today - timedelta(days=13 - i)).isoformat(), 0))
+                                          for i in range(14)])
+
+    @app.route("/api/status")
+    @admin_required
+    def api_status():
+        return jsonify(status_dict())
+
+    def _require_worker():
+        if worker is None:
+            flash("The background service is not running (configuration error).", "err")
+            return False
+        return True
+
+    @app.post("/run")
+    @admin_required
+    def run():
+        if _require_worker():
+            dry = request.form.get("dry_run") == "1"
+            worker.trigger(dry_run=dry)
+            flash("Dry run started – nothing will be changed." if dry else "Run started.", "ok")
+        return redirect(url_for("dashboard"))
+
+    @app.post("/full-scan/cancel")
+    @admin_required
+    def full_scan_cancel():
+        if _require_worker():
+            cancelled = worker.cancel_full_scan("cancelled in the web UI")
+            flash(f"Full scan stopped for {', '.join(cancelled)}." if cancelled else "No full scan was running.", "ok")
+        return redirect(_back())
+
+    @app.post("/full-scan/start")
+    @admin_required
+    def full_scan_start():
+        """'Reprocess inbox' – all active mailboxes or one; as a dry run (preview) or for real."""
+        if _require_worker():
+            mbx = request.form.get("mailbox", "")
+            active = [m.address for m in worker.config.active_mailboxes]
+            boxes = active if not mbx else [m for m in active if m.lower() == mbx.lower()]
+            if not boxes:
+                flash("No active mailbox selected.", "err")
+            elif request.form.get("dry_run") == "1":
+                worker.trigger(dry_run=True, full_scan=boxes)
+                flash(f"Dry run of a full scan started for {', '.join(boxes)} – nothing is changed. "
+                      "The result appears under “Last run” on the dashboard.", "ok")
+            else:
+                started = worker.start_full_scan(boxes)
+                log.info("Full scan started via the web UI for %s by %s", ", ".join(started),
+                         current_user()["username"])
+                flash(f"Full scan started for {', '.join(started)}.", "ok")
+        return redirect(_back())
+
+    @app.post("/pause")
+    @admin_required
+    def pause():
+        if _require_worker():
+            paused = request.form.get("paused") == "1"
+            worker.set_paused(paused)
+            flash("Automatic processing paused." if paused else "Automatic processing resumed.", "ok")
+        return redirect(url_for("dashboard"))
+
+    # ---------------------------------------------------------------- rules
+    @app.route("/rules")
+    @login_required
+    def rules_list():
+        entries = load_entries()
+        rs = ruleset(entries)
+        entries = [e for e in entries if can_see(e["mailbox"])]
+        entries.sort(key=lambda e: (e["priority"] if isinstance(e["priority"], int) else 10**9, e["name"].lower()))
+        # one group per mailbox (configured order, also empty ones), then rules whose mailbox is gone / missing
+        groups = [{"mailbox": m.lower(), "label": m, "configured": True,
+                   "entries": [e for e in entries if e["mailbox"] == m.lower()]} for m in visible_mailboxes()]
+        known = {g_["mailbox"] for g_ in groups}
+        for mbx in sorted({e["mailbox"] for e in entries if e["mailbox"] not in known}):
+            groups.append({"mailbox": mbx, "label": mbx or "no mailbox", "configured": False,
+                           "entries": [e for e in entries if e["mailbox"] == mbx]})
+        s = store()
+        try:
+            stats = s.rule_stats(RULE_STATS_DAYS) if s else {}
+        except Exception as exc:
+            log.warning("Rule statistics could not be read: %s", exc)
+            stats = {}
+        return render_template("rules.html", groups=groups, total=len(entries),
+                               problems=rs.entry_errors, actions=get_actions(),
+                               inbox_tabs=INBOX_TABS, describe_condition=describe_condition,
+                               condition_leaves=condition_leaves, describe_time=describe_time,
+                               stats=stats, stats_days=RULE_STATS_DAYS,
+                               **(reprocess_ctx(url_for("rules_list")) if is_admin() else {}))
+
+    def _form_to_entry(form, entry_id: str | None) -> dict:
+        return normalize_entry({
+            "id": entry_id,
+            "active": form.get("active") == "on",
+            "priority": form.get("priority", "").strip(),
+            "name": form.get("name", ""),
+            "senders": form.get("senders", ""),
+            "keywords": form.get("keywords", ""),
+            "search_in": form.get("search_in", "subject+body"),
+            "keyword_logic": form.get("keyword_logic", "ANY"),
+            "inbox_tab": form.get("inbox_tab", "any"),
+            "newsletter_only": form.get("newsletter_only") == "on",
+            "mark_read": form.get("mark_read") == "on",
+            "mode": form.get("mode", "simple"),
+            "condition": form.get("condition", ""),
+            "actions": form.getlist("actions"),
+            "recipients": form.get("recipients", ""),
+            "subject": form.get("subject", ""),
+            "message": form.get("message", ""),
+            "teams_webhook": form.get("teams_webhook", ""),
+            "webhook_url": form.get("webhook_url", ""),
+            "target_folder": form.get("target_folder", ""),
+            "error_folder": form.get("error_folder", ""),
+            "extra": form.get("extra", "").strip(),
+            "mailbox": form.get("mailbox", ""),
+            "delete_mode": form.get("delete_mode", "trash"),
+            "attachment": form.get("attachment", "any"),
+            "attachment_names": form.get("attachment_names", ""),
+            "days": form.getlist("days") if len(form.getlist("days")) < 7 else [],
+            "time_from": form.get("time_from", ""),
+            "time_to": form.get("time_to", ""),
+            "categories": form.get("categories", ""),
+            "flag": form.get("flag", ""),
+            "flag_days": form.get("flag_days", "0") or "0",
+            "importance": form.get("importance", ""),
+        })
+
+    def _render_form(entry: dict, is_new: bool, problems: list[str] | None = None, readonly: bool = False):
+        c = cfg()
+        return render_template("rule_form.html", e=entry, is_new=is_new, problems=problems or [], readonly=readonly,
+                               edit_mailboxes=editable_mailboxes(),
+                               actions=get_actions(), search_in=SEARCH_IN_LABELS, keyword_logic=KEYWORD_LOGIC,
+                               inbox_tabs=INBOX_TABS, delete_modes=DELETE_MODES, placeholders=PLACEHOLDERS,
+                               rule_modes=RULE_MODES, cond_max_depth=COND_MAX_DEPTH, cond_max_leaves=COND_MAX_LEAVES,
+                               attachment_modes=ATTACHMENT, weekdays=WEEKDAYS, importance=IMPORTANCE, flags=FLAGS,
+                               history=rh.load(rh.history_path(rules_path()), entry.get("id"), limit=50)
+                               if not is_new else [], field_labels=rh.LABELS, tz=str(_tz()),
+                               teams_names=sorted((c.teams_webhooks if c else {}).keys()),
+                               webhook_names=sorted((c.webhooks if c else {}).keys()))
+
+    @app.route("/rules/new", methods=["GET", "POST"])
+    @app.route("/rules/<rule_id>", methods=["GET", "POST"])
+    @login_required
+    def rule_edit(rule_id: str | None = None):
+        with rules_lock:
+            entries = load_entries()
+            before = snapshot(entries)
+            existing = next((e for e in entries if e["id"] == rule_id), None)
+            if rule_id and (not existing or not can_see(existing["mailbox"])):
+                abort(404)
+            if request.method == "GET":
+                if existing:
+                    return _render_form(existing, False, ruleset(entries).entry_errors.get(rule_id),
+                                        readonly=not can_edit(existing["mailbox"]))
+                if not can_write():
+                    abort(403)
+                prio = max([e["priority"] for e in entries if isinstance(e["priority"], int)], default=0) + 10
+                boxes = editable_mailboxes()
+                wanted = (request.args.get("mailbox") or "").lower()     # "+ New rule" of a mailbox group
+                preselect = wanted if wanted in {b.lower() for b in boxes} \
+                    else (boxes[0].lower() if len(boxes) == 1 else "")   # only one mailbox -> obvious choice
+                return _render_form(new_entry(priority=prio, mailbox=preselect), True)
+
+            if (existing and not can_edit(existing["mailbox"])) or not can_write():
+                abort(403)
+            entry = _form_to_entry(request.form, rule_id)
+            if entry["mailbox"] and not can_edit(entry["mailbox"]):
+                abort(403)
+            check = build_ruleset([{**entry, "active": True}], get_actions(), offset=1,
+                                  known_mailboxes=mailbox_addresses())
+            problems = check.entry_errors.get(entry["id"], [])
+            if not entry["name"]:
+                problems.insert(0, "rule name missing")
+            if problems and request.form.get("force") != "1":
+                return _render_form(entry, rule_id is None, problems)
+            if existing:
+                entries[entries.index(existing)] = entry
+            else:
+                entries.append(entry)
+            save_rules(before, entries)
+        log.info("[%s] Rule '%s' %s by %s (web UI)", entry["mailbox"] or "-", entry["name"],
+                 "changed" if existing else "created", current_user()["username"])
+        flash(f"Rule “{entry['name']}” saved." + (" It has errors and will be skipped until fixed."
+                                                  if problems else ""), "warn" if problems else "ok")
+        return redirect(url_for("rules_list"))
+
+    @app.post("/rules/<rule_id>/<op>")
+    @writer_required
+    def rule_op(rule_id: str, op: str):
+        with rules_lock:
+            entries = load_entries()
+            before = snapshot(entries)
+            entry = next((e for e in entries if e["id"] == rule_id), None)
+            if not entry or not can_see(entry["mailbox"]):
+                abort(404)
+            if not can_edit(entry["mailbox"]):
+                abort(403)
+            if op == "delete":
+                entries.remove(entry)
+                msg = f"Rule “{entry['name']}” deleted."
+            elif op == "toggle":
+                entry["active"] = not entry["active"]
+                msg = f"Rule “{entry['name']}” {'enabled' if entry['active'] else 'disabled'}."
+            elif op == "duplicate":
+                copy = new_entry(**{**entry, "id": None})
+                copy["id"] = new_entry()["id"]
+                copy["name"] = entry["name"] + " (copy)"
+                copy["active"] = False
+                entries.append(copy)
+                msg = "Copy created (disabled)."
+            else:
+                abort(404)
+            save_rules(before, entries, note=op)
+        log.info("[%s] Web UI: %s (by %s)", entry["mailbox"] or "-", msg, current_user()["username"])
+        flash(msg, "ok")
+        return redirect(url_for("rules_list"))
+
+    @app.post("/rules/test")
+    @login_required
+    def rules_test():
+        mail = MailView(id="test", sender=request.form.get("sender", "").strip().lower(), sender_name="",
+                        subject=request.form.get("subject", ""), body=request.form.get("body", ""),
+                        received="", raw={}, inbox_tab=request.form.get("inbox_tab", ""),
+                        newsletter_override=request.form.get("newsletter") == "on")
+        rs = ruleset()
+        mbx = request.form.get("mailbox") or (visible_mailboxes() or [None])[0]
+        if not can_see(mbx):
+            abort(403)
+        matches = [r for r in rs.rules if r.matches(mail, mbx)]
+        first = matches[0] if matches else None
+        return jsonify(
+            first=({"name": first.name, "id": first.id, "actions": first.actions,
+                    "target": (f"🗑 delete ({first.delete_mode})" if first.deletes else first.target_folder)}
+                   if first else None),
+            others=[r.name for r in matches[1:]],
+        )
+
+    @app.route("/rules/export.json")
+    @login_required
+    def rules_export():
+        """JSON export – the rules the user may see; ?mailbox=… (repeatable) limits it to those mailboxes."""
+        only = {m.lower() for m in request.args.getlist("mailbox") if m}
+        rules = [e for e in load_entries() if can_see(e["mailbox"]) and (not only or e["mailbox"] in only)]
+        suffix = f"-{next(iter(only)).split('@')[0]}" if len(only) == 1 else ""
+        data = json.dumps({"version": 2, "exported": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                           "rules": rules}, ensure_ascii=False, indent=2)
+        return send_file(io.BytesIO(data.encode()), as_attachment=True, mimetype="application/json",
+                         download_name=f"mailrouter-rules{re.sub(r'[^A-Za-z0-9._-]', '', suffix)}"
+                                       f"-{datetime.now():%Y%m%d}.json")
+
+    @app.post("/rules/import")
+    @writer_required
+    def rules_import():
+        up = request.files.get("file")
+        mode = request.form.get("mode", "append")
+        assign = request.form.get("assign_mailbox", "")
+        if assign and not can_edit(assign):
+            abort(403)
+        if not up or not up.filename:
+            flash("Please choose a file.", "err")
+            return redirect(url_for("rules_list"))
+        suffix = Path(up.filename).suffix.lower()
+        if suffix not in (".json", ".xlsx", ".csv"):          # Excel/CSV only for files from older versions
+            flash("Please choose a JSON file exported from MailRouter (.json).", "err")
+            return redirect(url_for("rules_list"))
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / f"import{suffix}"
+            up.save(p)
+            try:
+                imported = read_entries(p) if suffix == ".json" else read_table_entries(p)
+            except Exception as exc:
+                flash(f"File could not be read: {exc}", "err")
+                return redirect(url_for("rules_list"))
+        assigned = 0
+        for e in imported:
+            if not e["mailbox"] and assign:
+                e["mailbox"] = assign.lower()
+                assigned += 1
+        # power users only import rules for their own mailboxes – and "replace" only replaces those
+        foreign = [e for e in imported if not is_admin() and not can_edit(e["mailbox"])]
+        imported = [e for e in imported if e not in foreign]
+        if foreign:
+            flash(f"{len(foreign)} rule(s) skipped – they belong to a mailbox you may not change"
+                  f" or have none: {', '.join(e['name'] for e in foreign[:10])}", "warn")
+        with rules_lock:
+            before = load_entries()
+            if mode != "replace":
+                entries = load_entries()
+            elif is_admin():
+                entries = []
+            else:
+                entries = [e for e in load_entries() if not can_edit(e["mailbox"])]
+            known = {e["id"] for e in entries}
+            for e in imported:
+                if e["id"] in known:
+                    e["id"] = new_entry()["id"]
+                entries.append(e)
+            save_rules(before, entries, note=f"import ({mode})")
+        rs = ruleset(imported)
+        for mbx in sorted({e["mailbox"] or "-" for e in imported}):
+            log.info("[%s] Web UI: %d rules imported (%s) by %s", mbx,
+                     sum((e["mailbox"] or "-") == mbx for e in imported), mode, current_user()["username"])
+        flash(f"{len(imported)} rules imported" + (f" ({assigned} without a mailbox were assigned one)" if assigned else "")
+              + (f", {len(rs.errors)} of them with errors – please check." if rs.errors else "."),
+              "warn" if rs.errors else "ok")
+        return redirect(url_for("rules_list"))
+
+    # ------------------------------------------------------- processed mails
+    @app.route("/messages")
+    @login_required
+    def messages():
+        s = store()
+        status = request.args.get("status") or None
+        text = request.args.get("q", "").strip() or None
+        mailbox = request.args.get("mailbox") or None
+        if mailbox and not can_see(mailbox):
+            mailbox = None
+        restrict = None if is_admin() else current_user()["mailboxes"]
+        page = max(1, int(request.args.get("page", 1) or 1))
+        per_page = 50
+        rows, total = (s.search(status, text, per_page, (page - 1) * per_page, mailbox=mailbox, mailboxes=restrict)
+                       if s else ([], 0))
+        return render_template("messages.html", rows=rows, total=total, page=page, mailbox=mailbox,
+                               pages=max(1, (total + per_page - 1) // per_page), status=status, q=text or "",
+                               hard_delete=st.DELETE_HARD)
+
+    @app.post("/messages/<path:message_id>/requeue")
+    @writer_required
+    def message_requeue(message_id: str):
+        s = store()
+        rec = s.get(message_id) if s else None
+        if rec and not can_edit(rec.get("mailbox")):
+            abort(403)
+        if _require_worker():
+            try:
+                worker.requeue(message_id)
+                flash("The mail is back in the source folder and will be processed again in the next run.", "ok")
+            except Exception as exc:
+                flash(f"Not possible: {exc}", "err")
+        return redirect(request.referrer or url_for("messages"))
+
+    # ----------------------------------------------------- inbox diagnostics
+    @app.route("/inbox")
+    @login_required
+    def inbox():
+        mailbox = request.args.get("mailbox") or (visible_mailboxes() or [None])[0]
+        if mailbox and not can_see(mailbox):
+            abort(403)
+        data, error = None, None
+        if worker is None:
+            error = "The background service is not running (configuration error)."
+        elif mailbox:
+            try:
+                data = worker.inspect(mailbox, top=int(request.args.get("top", 50)))
+            except Exception as exc:
+                error = str(exc)
+        counts = {}
+        if data:
+            for r in data["rows"]:
+                key = (r["tab"] or "unknown", r["state"])
+                counts[key] = counts.get(key, 0) + 1
+        return render_template("inbox.html", data=data, error=error, mailbox=mailbox, labels=INSPECT_LABELS,
+                               counts=counts)
+
+    @app.route("/api/message-sender")
+    @login_required
+    def api_message_sender():
+        """Raw sender information Graph returns for one mail + what MailRouter makes of it."""
+        from ..rules import detect_newsletter, extract_sender
+        if worker is None:
+            return jsonify(error="background service not running"), 503
+        mbx = (request.args.get("mailbox") or "").lower()
+        if mbx not in {m.address.lower() for m in worker.config.mailboxes}:
+            return jsonify(error=f"mailbox {mbx} is not configured"), 404
+        if not can_see(mbx):
+            abort(403)
+        try:
+            msg = worker.graph.for_mailbox(mbx).get_sender_details(request.args.get("id", ""))
+        except Exception as exc:
+            return jsonify(error=str(exc)), 502
+        wanted = ("from", "sender", "return-path", "reply-to", "x-ms-exchange-organization-authas",
+                  "x-ms-exchange-organization-authsource", "received-spf", "authentication-results")
+        headers = [h for h in (msg.get("internetMessageHeaders") or []) if h.get("name", "").lower() in wanted]
+        address, name, source = extract_sender(msg)
+
+        def ea(field):
+            return (msg.get(field) or {}).get("emailAddress") if isinstance(msg.get(field), dict) else None
+        return jsonify(subject=msg.get("subject"), graph_from=ea("from"), graph_sender=ea("sender"),
+                       graph_reply_to=[r.get("emailAddress") for r in (msg.get("replyTo") or [])],
+                       headers=headers, has_headers=bool(msg.get("internetMessageHeaders")),
+                       newsletter=detect_newsletter(msg.get("internetMessageHeaders")),
+                       result={"address": address, "name": name, "source": source})
+
+    # ----------------------------------------------------------------- logs
+    def log_path() -> Path | None:
+        c = cfg()
+        return c.log_file if c else data_dir / "mailrouter.log"
+
+    @app.route("/logs")
+    @login_required
+    def logs():
+        return render_template("logs.html", levels=LEVELS)
+
+    def log_mailboxes() -> list[str] | None:
+        """Non-administrators only see log entries tagged with one of their mailboxes ("[address] …")."""
+        return None if is_admin() else current_user()["mailboxes"]
+
+    @app.route("/api/logs")
+    @login_required
+    def api_logs():
+        level = request.args.get("level", "INFO")
+        lines = int(request.args.get("lines", 3000)) * (1 if is_admin() else 5)   # filtered view: look further back
+        entries = read_log_entries(log_path(), max_lines=lines, min_level=level, text=request.args.get("q", ""),
+                                   limit=1000, mailboxes=log_mailboxes())
+        return jsonify(entries=entries)
+
+    @app.route("/logs/download")
+    @login_required
+    def logs_download():
+        p = log_path()
+        if not p or not p.exists():
+            abort(404)
+        if is_admin():
+            return send_file(p, as_attachment=True, download_name="mailrouter.log", mimetype="text/plain")
+        entries = read_log_entries(p, max_lines=200_000, limit=10**9, mailboxes=log_mailboxes())
+        text = "\n".join(f"{e['time']} {e['level']:<8} {e['logger']}: {e['message']}" for e in reversed(entries))
+        return send_file(io.BytesIO((text + "\n").encode()), as_attachment=True, download_name="mailrouter.log",
+                         mimetype="text/plain")
+
+    # ------------------------------------------------------------- settings
+    def admin_addresses() -> list[tuple[str, str]]:
+        """Administrators with an e-mail address as user name (Microsoft accounts) – offered for the status mail."""
+        out = []
+        for u in users.load():
+            if UserStore.effective_role(u) == ADMIN and u["active"] and _EMAIL.match(u["username"]):
+                out.append((u["username"], u.get("name") or u["username"]))
+        return sorted(out, key=lambda x: x[1].lower())
+
+    def reminder_default() -> tuple[str, str, bool]:
+        """Default text for new reminders: (body, format, changed by an administrator?)."""
+        try:
+            rd = (Config.read_overrides(config_path) if config_path.exists() else {}).get("reminder_default") or {}
+        except ConfigError:
+            rd = {}
+        body, fmt = str(rd.get("body") or ""), str(rd.get("format") or "text")
+        if body.strip() and fmt in rm.FORMATS:
+            return body, fmt, True
+        return rm.DEFAULT_BODY, "text", False
+
+    @app.post("/settings/reminder-text")
+    @admin_required
+    def settings_reminder_text():
+        """Separate form on the settings page – saving it leaves all other settings alone."""
+        overrides = Config.read_overrides(config_path) if config_path.exists() else {}
+        if request.form.get("action") == "reset":
+            overrides.pop("reminder_default", None)
+            Config.write_overrides(config_path, overrides)
+            log.info("Default reminder text reset to the built-in text by %s", current_user()["username"])
+            flash("Default text for new reminders reset to the built-in text.", "ok")
+            return redirect(url_for("settings") + "#reminder-default")
+        body = (request.form.get("body") or "").replace("\r\n", "\n")
+        fmt = request.form.get("format") or "text"
+        if not body.strip():
+            flash("The default text for new reminders must not be empty.", "err")
+        elif fmt not in rm.FORMATS:
+            flash("Unknown text format.", "err")
+        else:
+            overrides["reminder_default"] = {"body": body, "format": fmt}
+            Config.write_overrides(config_path, overrides)
+            log.info("Default reminder text changed by %s (%s)", current_user()["username"], fmt)
+            flash("Default text for new reminders saved. Existing reminders keep their text.", "ok")
+        return redirect(url_for("settings") + "#reminder-default")
+
+    @app.route("/settings", methods=["GET", "POST"])
+    @admin_required
+    def settings():
+        overrides = Config.read_overrides(config_path) if config_path.exists() else {}
+        if request.method == "POST":
+            f = request.form
+            errors = []
+            try:
+                retention = int(f.get("retention_days", "365"))
+                if not RETENTION_MIN <= retention <= RETENTION_MAX:
+                    errors.append(f"Keep history: {RETENTION_MIN}–{RETENTION_MAX} days.")
+            except ValueError:
+                errors.append("Keep history must be a number of days.")
+                retention = 365
+            catch_up = f.get("catch_up", "all")
+            if catch_up not in CATCH_UP_MODES:
+                errors.append("Unknown setting for 'after a downtime'.")
+                catch_up = "all"
+            try:
+                catch_up_days = int(f.get("catch_up_days", "7") or 7)
+                if not CATCH_UP_DAYS_MIN <= catch_up_days <= CATCH_UP_DAYS_MAX:
+                    errors.append(f"Catch-up days: {CATCH_UP_DAYS_MIN}–{CATCH_UP_DAYS_MAX}.")
+            except ValueError:
+                errors.append("Catch-up days must be a number.")
+                catch_up_days = 7
+            try:
+                depth = int(f.get("folder_list_depth", "10"))
+                if not FOLDER_DEPTH_MIN <= depth <= FOLDER_DEPTH_MAX:
+                    errors.append(f"Folder list depth: {FOLDER_DEPTH_MIN}–{FOLDER_DEPTH_MAX} levels.")
+            except ValueError:
+                errors.append("Folder list depth must be a number.")
+                depth = 10
+            try:
+                poll = int(f.get("poll_interval_seconds", "300"))
+                maxm = int(f.get("max_messages_per_run", "200"))
+                if poll < 30:
+                    errors.append("The interval must be at least 30 seconds.")
+                if not 1 <= maxm <= 5000:
+                    errors.append("Max. mails per run: 1–5000.")
+            except ValueError:
+                errors.append("Interval and max. mails must be numbers.")
+            hooks, named = {}, {}
+            for kind, target in (("teams", hooks), ("hook", named)):
+                for name, url in zip(f.getlist(f"{kind}_name"), f.getlist(f"{kind}_url")):
+                    name, url = name.strip(), url.strip()
+                    if not name and not url:
+                        continue
+                    if not name or not url.lower().startswith("https://"):
+                        errors.append(f"Webhook “{name or url}”: enter a name and an https URL.")
+                        continue
+                    target[name] = url
+            if not f.get("source", "").strip() or not f.get("error", "").strip():
+                errors.append("Default source and error folder must not be empty.")
+            boxes, seen = [], set()
+            addrs, srcs, errs, unms = (f.getlist(k) for k in ("mbx_address", "mbx_source", "mbx_error", "mbx_unmatched"))
+            active_set = set(f.getlist("mbx_active"))
+            for i, addr in enumerate(addrs):
+                addr = addr.strip()
+                if not addr:
+                    continue
+                if not _EMAIL.match(addr):
+                    errors.append(f"Invalid mailbox address: {addr}")
+                    continue
+                if addr.lower() in seen:
+                    errors.append(f"Mailbox listed twice: {addr}")
+                    continue
+                seen.add(addr.lower())
+                boxes.append({"address": addr, "source": srcs[i].strip() or None, "error": errs[i].strip() or None,
+                              "unmatched": unms[i].strip() or None, "active": str(i) in active_set})
+            if not boxes:
+                errors.append("Enter at least one mailbox.")
+            notes = {"sender": f.get("notify_sender", "").strip() or None,
+                     "login_enabled": f.get("login_notify_enabled") == "on",
+                     "login_to": parse_addresses(f.get("login_notify_to", "")),
+                     "error_enabled": f.get("error_notify_enabled") == "on",
+                     "error_to": parse_addresses(f.get("error_notify_to", "")),
+                     "status_enabled": f.get("status_notify_enabled") == "on",
+                     "status_to": parse_addresses(f.get("status_notify_to", "")),
+                     "status_time": (f.get("status_notify_time") or "07:00")[:5]}
+            if not re.match(r"^([01]\d|2[0-3]):[0-5]\d$", notes["status_time"]):
+                errors.append("Status mail: enter a time as HH:MM.")
+            for key, label in (("login", "Login notification"), ("error", "Error notification"),
+                               ("status", "Status mail")):
+                bad = [a for a in notes[f"{key}_to"] if not _EMAIL.match(a)]
+                if bad:
+                    errors.append(f"{label}: invalid address {', '.join(bad)}")
+                elif notes[f"{key}_enabled"] and not notes[f"{key}_to"]:
+                    errors.append(f"{label}: enter a recipient or switch it off.")
+            if errors:
+                for e in errors:
+                    flash(e, "err")
+            else:
+                overrides.pop("mailbox", None)
+                overrides.update({
+                    "mailboxes": boxes,
+                    "folders": {"source": f["source"].strip(), "error": f["error"].strip(),
+                                "unmatched": f.get("unmatched", "").strip() or None,
+                                "create_missing": f.get("create_missing") == "on"},
+                    "poll_interval_seconds": poll,
+                    "max_messages_per_run": maxm,
+                    "reprocess_inbox_on_start": False,          # option removed in 2.6
+                    "catch_up": catch_up,
+                    "catch_up_days": catch_up_days,
+                    "retention_days": retention,
+                    "folder_list_depth": depth,
+                    "send_as": f.get("send_as", "").strip() or None,
+                    "error_notification_webhook": f.get("error_notification_webhook", "").strip() or None,
+                    "teams_webhooks": hooks,
+                    "webhooks": named,
+                    "logging": {"level": f.get("log_level", "INFO")},
+                    "notifications": notes,
+                })
+                old_retention = cfg().retention_days if cfg() else retention
+                if cfg() and cfg().folder_list_depth != depth:
+                    folder_cache.clear()          # folder lists are read again with the new depth
+                Config.write_overrides(config_path, overrides)
+                try:
+                    if worker and retention < old_retention:
+                        worker.reload_config()
+                        removed = worker.cleanup()
+                        flash(f"Keep history shortened to {retention} days – {removed} older entries removed.", "ok")
+                    if worker:
+                        worker.reload_config()
+                        logging.getLogger().setLevel(f.get("log_level", "INFO"))
+                        if catch_up == "all":
+                            worker.store.set_meta("restart_floor", "")   # catch up everything again right away
+                    flash("Settings saved and applied.", "ok")
+                    log.info("Settings changed via the web UI")
+                    known = {b["address"].lower() for b in boxes}
+                    orphaned = [e["name"] for e in load_entries() if e["mailbox"] and e["mailbox"] not in known]
+                    if orphaned:
+                        flash(f"{len(orphaned)} rule(s) only refer to mailboxes that are no longer configured and "
+                              f"are skipped until you assign a mailbox: {', '.join(orphaned)}", "warn")
+                except ConfigError as exc:
+                    flash(f"Saved, but invalid: {exc}", "err")
+                return redirect(url_for("settings"))
+        s = store()
+        rd_body, rd_format, rd_custom = reminder_default()
+        return render_template("settings.html", c=cfg(), levels=LEVELS, config_path=str(config_path),
+                               rd={"body": rd_body, "format": rd_format, "custom": rd_custom},
+                               admin_addresses=admin_addresses(), instance=nt.instance_name(),
+                               status_last=s.get_meta(sr.LAST_SENT_META) if s else None,
+                               formats=rm.FORMATS, placeholders=rm.PLACEHOLDERS, preview_sample=True,
+                               sample_target=(rm.today_local() + timedelta(days=10)).isoformat(),
+                               overrides=overrides, db=s.info() if s else None,
+                               last_cleanup=s.get_meta("last_cleanup") if s else None,
+                               retention_min=RETENTION_MIN, retention_max=RETENTION_MAX,
+                               depth_min=FOLDER_DEPTH_MIN, depth_max=FOLDER_DEPTH_MAX,
+                               catch_up_min=CATCH_UP_DAYS_MIN, catch_up_max=CATCH_UP_DAYS_MAX,
+                               login_window=nt.LOGIN_WINDOW, error_window=nt.ERROR_WINDOW,
+                               error_repeat=nt.ERROR_REPEAT,
+                               mon=mon.settings(overrides), push_min=mon.PUSH_MIN, push_max=mon.PUSH_MAX,
+                               push_state=worker.pusher if worker else None, access_active=access.active,
+                               base_url=(os.environ.get("MAILROUTER_BASE_URL") or "").strip().rstrip("/")
+                               or request.host_url.rstrip("/"))
+
+    @app.post("/settings/test-notification")
+    @admin_required
+    def test_notification():
+        which = request.form.get("which")
+        which = which if which in ("login", "error", "status") else "error"
+        try:
+            if which == "status":                 # the real status mail for the current period – the period stays
+                if worker is None:
+                    raise ValueError("background service not running")
+                to = worker.send_status_mail(remember=False)
+            else:
+                to = notifier.send_test(which)
+            log.info("Test %s notification sent to %s by %s", which, to, current_user()["username"])
+            return jsonify(ok=True, message=f"✓ sent to {to}")
+        except Exception as exc:
+            log.warning("Test %s notification failed: %s", which, exc)
+            return jsonify(ok=False, message=f"✗ {exc}"), 400
+
+    @app.post("/settings/cleanup")
+    @admin_required
+    def cleanup_now():
+        if _require_worker():
+            removed = worker.cleanup()
+            flash(f"History cleaned up: {removed} entries older than {worker.config.retention_days} days removed.", "ok")
+        return redirect(url_for("settings"))
+
+    @app.post("/settings/test-connection")
+    @admin_required
+    def test_connection():
+        if not _require_worker():
+            return redirect(url_for("settings"))
+        c = worker.config
+        for m in c.mailboxes:
+            try:
+                g_ = worker.graph.for_mailbox(m.address)
+                g_.resolve_folder(c.source_for(m))
+                folders = g_.list_folder_paths(max_depth=c.folder_list_depth)
+                folder_cache[m.address.lower()] = (time.time(), folders)
+                flash(f"{m.address}: connection OK – {len(folders)} folders found"
+                      + ("" if m.active else " (mailbox is disabled)") + ".", "ok")
+            except Exception as exc:
+                flash(f"{m.address}: connection failed – {exc}", "err")
+        return redirect(url_for("settings"))
+
+    @app.post("/settings/test-teams")
+    @admin_required
+    def test_teams():
+        from ..actions.teams import adaptive_card, post_card
+        import requests
+        url = request.form.get("url", "").strip()
+        c = cfg()
+        url = (c.teams_webhooks.get(url) if c else None) or url
+        if not url.lower().startswith("https://"):
+            return jsonify(ok=False, message="Not a valid URL"), 400
+        try:
+            post_card(requests.Session(), url, adaptive_card(
+                "✅ MailRouter test", "This test message comes from the MailRouter web UI.",
+                [("Sent", datetime.now(_tz()).strftime("%Y-%m-%d %H:%M:%S"))], None), 20)
+            return jsonify(ok=True, message="Test message sent")
+        except Exception as exc:
+            return jsonify(ok=False, message=str(exc)), 502
+
+    # ------------------------------------------------------- folder clean-up
+    cleanup_lock = threading.Lock()
+
+    def cleanup_file() -> Path:
+        c = cfg()
+        return fc.cleanup_path(c) if c else data_dir / fc.FILE_NAME
+
+    def cleanup_history() -> list:
+        s = store()
+        return fc.FolderCleaner(None, s, cleanup_file(), []).history() if s else []
+
+    @app.route("/cleanup")
+    @admin_required
+    def cleanup_page():
+        data = fc.load(cleanup_file())
+        known = mailbox_addresses()
+        entries = sorted(data["entries"], key=fc.sort_key)
+        problems = {e["id"]: fc.validate_entry(e, known) for e in entries}
+        history = cleanup_history()
+        last_per_entry: dict[str, tuple] = {}
+        for run in reversed(history):                  # newest wins
+            for r in run.results:
+                last_per_entry[r.entry_id] = (run, r)
+        # one group per configured mailbox (also empty ones), then entries whose mailbox no longer exists
+        groups = [{"mailbox": m.lower(), "configured": True, "entries": [e for e in entries if e["mailbox"] == m.lower()]}
+                  for m in known]
+        known_l = {m.lower() for m in known}
+        for m in sorted({e["mailbox"] for e in entries if e["mailbox"] not in known_l}):
+            groups.append({"mailbox": m, "configured": False, "entries": [e for e in entries if e["mailbox"] == m]})
+        s = store()
+        busy = bool(worker and worker.status.cleanup_busy)
+        nxt = fc.FolderCleaner(None, s, cleanup_file(), []).next_run() if s else None
+        return render_template("cleanup.html", next_run=nxt, data=data, entries=entries, groups=groups,
+                               problems=problems, history=history[:10],
+                               last_per_entry=last_per_entry, modes=fc.MODES, busy=busy,
+                               paused=bool(worker and worker.status.paused),
+                               last_day=s.get_meta(fc.LAST_DAY_META) if s else None,
+                               tz=str(_tz()), max_per_folder=fc.MAX_PER_FOLDER)
+
+    def _cleanup_form(entry: dict, is_new: bool, problems: list[str] | None = None):
+        return render_template("cleanup_form.html", e=entry, is_new=is_new, problems=problems or [],
+                               modes=fc.MODES, all_mailboxes=mailbox_addresses(),
+                               days_min=fc.DAYS_MIN, days_max=fc.DAYS_MAX)
+
+    @app.route("/cleanup/new", methods=["GET", "POST"])
+    @app.route("/cleanup/<entry_id>", methods=["GET", "POST"])
+    @admin_required
+    def cleanup_edit(entry_id: str | None = None):
+        path = cleanup_file()
+        with cleanup_lock:
+            data = fc.load(path)
+            existing = next((e for e in data["entries"] if e["id"] == entry_id), None) if entry_id else None
+            if entry_id and existing is None:
+                abort(404)
+            if request.method == "GET":
+                e = existing or fc.new_entry()
+                if not existing and len(mailbox_addresses()) == 1:
+                    e["mailbox"] = mailbox_addresses()[0].lower()
+                pre = (request.args.get("mailbox") or "").lower()
+                if not existing and pre in {m.lower() for m in mailbox_addresses()}:
+                    e["mailbox"] = pre
+                return _cleanup_form(e, existing is None)
+            f = request.form
+            e = fc.normalize_entry({"id": entry_id or None, "mailbox": f.get("mailbox"), "folder": f.get("folder"),
+                                    "days": f.get("days"), "mode": f.get("mode"),
+                                    "subfolders": f.get("subfolders") == "on", "active": f.get("active") == "on"})
+            problems = fc.validate_entry(e, mailbox_addresses())
+            dup = next((x for x in data["entries"] if x["id"] != e["id"] and x["mailbox"] == e["mailbox"]
+                        and x["folder"].lower() == e["folder"].lower()), None)
+            if dup:
+                problems.append("this folder already has a clean-up entry in this mailbox – edit that one instead")
+            if problems:
+                return _cleanup_form(e, existing is None, problems), 400
+            if existing:
+                data["entries"] = [e if x["id"] == e["id"] else x for x in data["entries"]]
+            else:
+                data["entries"].append(e)
+            fc.save(path, data)
+        log.info("Folder clean-up %s: %s / %s – older than %d days, %s%s", "changed" if existing else "added",
+                 e["mailbox"], e["folder"], e["days"], e["mode"], ", with subfolders" if e["subfolders"] else "")
+        flash(f"Clean-up for “{e['folder']}” saved. Use “Preview” to see how many mails it would delete.", "ok")
+        return redirect(url_for("cleanup_page"))
+
+    @app.post("/cleanup/<entry_id>/<op>")
+    @admin_required
+    def cleanup_op(entry_id: str, op: str):
+        path = cleanup_file()
+        if op in ("toggle", "delete"):
+            with cleanup_lock:
+                data = fc.load(path)
+                e = next((x for x in data["entries"] if x["id"] == entry_id), None)
+                if e is None:
+                    abort(404)
+                if op == "toggle":
+                    e["active"] = not e["active"]
+                    msg = f"Clean-up for “{e['folder']}” {'enabled' if e['active'] else 'disabled'}."
+                else:
+                    data["entries"] = [x for x in data["entries"] if x["id"] != entry_id]
+                    msg = f"Clean-up entry for “{e['folder']}” removed (no mails were deleted)."
+                fc.save(path, data)
+            flash(msg, "ok")
+        elif op in ("preview", "run"):
+            if _require_worker():
+                worker.trigger_cleanup(dry_run=op == "preview", entry_id=entry_id)
+                flash("Preview started for this folder – nothing is deleted." if op == "preview"
+                      else "Clean-up started for this folder.", "ok")
+        else:
+            abort(404)
+        return redirect(url_for("cleanup_page"))
+
+    @app.post("/cleanup/run")
+    @admin_required
+    def cleanup_run():
+        if _require_worker():
+            dry = request.form.get("dry_run") == "1"
+            worker.trigger_cleanup(dry_run=dry)
+            log.info("Folder clean-up %s started via the web UI", "preview" if dry else "run")
+            flash("Preview started – nothing is deleted. The result appears below in a moment." if dry
+                  else "Clean-up started for all active folders. The result appears below.", "ok")
+        return redirect(url_for("cleanup_page"))
+
+    @app.post("/cleanup/schedule")
+    @admin_required
+    def cleanup_schedule():
+        path = cleanup_file()
+        with cleanup_lock:
+            data = fc.load(path)
+            try:
+                hour = int(request.form.get("run_hour", ""))
+                assert 0 <= hour <= 23
+            except (ValueError, AssertionError):
+                flash("Please choose an hour between 0 and 23.", "err")
+                return redirect(url_for("cleanup_page"))
+            data["run_hour"] = hour
+            fc.save(path, data)
+        flash(f"The daily clean-up now runs at {hour:02d}:00.", "ok")
+        return redirect(url_for("cleanup_page"))
+
+    def read_folders(mailbox: str) -> list[str]:
+        """Read the folder tree of a mailbox from Graph (all levels) and refresh all caches."""
+        g_ = worker.graph.for_mailbox(mailbox)
+        if hasattr(g_, "clear_folder_cache"):
+            g_.clear_folder_cache()            # forget folder IDs too (renamed/deleted folders)
+        folders = g_.list_folder_paths(max_depth=worker.config.folder_list_depth)
+        folder_cache[mailbox.lower()] = (time.time(), folders)
+        return folders
+
+    @app.post("/folders/refresh")
+    @writer_required
+    def folders_refresh():
+        if _require_worker():
+            for m in worker.config.mailboxes:
+                if not can_see(m.address):
+                    continue
+                try:
+                    n = len(read_folders(m.address))
+                    flash(f"{m.address}: {n} folders read.", "ok")
+                except Exception as exc:
+                    flash(f"{m.address}: folders could not be read – {exc}", "err")
+            log.info("Mailbox folders re-read via the web UI")
+        nxt = request.form.get("next", "")
+        return redirect(nxt if nxt.startswith("/") and not nxt.startswith("//") else url_for("rules_list"))
+
+    @app.route("/api/folders")
+    @login_required
+    def api_folders():
+        if worker is None:
+            return jsonify(folders=[], error="background service not running")
+        mbx = (request.args.get("mailbox") or (visible_mailboxes() or [worker.config.mailbox])[0]).lower()
+        if mbx not in {m.address.lower() for m in worker.config.mailboxes}:
+            return jsonify(folders=[], error=f"mailbox {mbx} is not configured"), 404
+        if not can_see(mbx):
+            abort(403)
+        cached = folder_cache.get(mbx)
+        if cached and cached[0] > time.time() - 300 and request.args.get("refresh") != "1":
+            return jsonify(folders=cached[1], loaded=cached[0])
+        try:
+            folders = read_folders(mbx)
+            return jsonify(folders=folders, loaded=folder_cache[mbx][0])
+        except Exception as exc:
+            log.debug("Folder list not available: %s", exc)
+            return jsonify(folders=[], error=str(exc))
+
+    # ------------------------------------------------------- access list
+    def _access_page(enabled: bool, rows: list[dict], problems: list[str] | None = None):
+        ip = client_ip()
+        ok, hit = access.check(ip)
+        return render_template("access.html", enabled=enabled, rows=rows, problems=problems or [],
+                               file_problems=access.problems, path=str(access.path), my_ip=ip, my_ok=ok,
+                               my_entry=hit.value if hit else None, active=access.active,
+                               refresh=acc.DNS_REFRESH), (400 if problems else 200)
+
+    @app.route("/access", methods=["GET", "POST"])
+    @admin_required
+    def access_page():
+        if request.method == "GET":
+            return _access_page(access.enabled, access.status())
+        f = request.form
+        enabled = f.get("enabled") == "on"
+        entries, problems, rows = [], [], []
+        for value, note in zip(f.getlist("acc_value"), f.getlist("acc_note")):
+            value, note = value.strip(), note.replace("#", "").strip()
+            if not value:
+                continue
+            rows.append({"value": value, "note": note, "dns": False, "ips": [], "error": None, "age": None})
+            e, err = acc.parse_entry(value, note)
+            if err:
+                problems.append(err)
+            elif e and all(x.value != e.value for x in entries):
+                entries.append(e)
+        me = client_ip()
+        if not problems and not access.would_allow(enabled, entries, me):
+            problems.append(f"your current address {me} is not covered by the list – you would lock yourself out. "
+                            "Add it (“+ My address”) or a DNS name that resolves to it.")
+        if problems:
+            return _access_page(enabled, rows, problems)
+        access.save(enabled, entries)
+        log.info("Access list changed by %s: %s, %d entries (%s)", current_user()["username"],
+                 "on" if enabled and entries else "off", len(entries), ", ".join(e.value for e in entries) or "-")
+        flash("Access list saved." + ("" if enabled and entries else " It is not active (switched off or empty)."),
+              "ok")
+        return redirect(url_for("access_page"))
+
+    @app.post("/access/refresh")
+    @admin_required
+    def access_refresh():
+        access.refresh_dns()
+        flash("DNS names resolved again.", "ok")
+        return redirect(url_for("access_page"))
+
+    # ---------------------------------------------------------------- users
+    @app.route("/users")
+    @admin_required
+    def users_list():
+        return render_template("users.html", users=sorted(users.load(), key=lambda u: u["username"].lower()),
+                               builtin_user=web_user, roles=ROLES, hints=ROLE_HINTS, sso=bool(sso),
+                               configured={m.lower() for m in mailbox_addresses()})
+
+    def _user_form(u: dict, is_new: bool, problems: list[str] | None = None):
+        known = mailbox_addresses()
+        extra = [m for m in u.get("mailboxes", []) if m not in {k.lower() for k in known}]
+        is_sso = bool(u.get("sso")) if not is_new else bool(sso)
+        return render_template("user_form.html", u=u, is_new=is_new, problems=problems or [], roles=ROLES,
+                               hints=ROLE_HINTS, mailboxes=known, orphaned=extra, is_sso=is_sso,
+                               sso=bool(sso)), (400 if problems else 200)
+
+    @app.route("/users/new", methods=["GET", "POST"])
+    @app.route("/users/<username>", methods=["GET", "POST"])
+    @admin_required
+    def user_edit(username: str | None = None):
+        existing = users.get(username) if username else None
+        if username and existing is None:
+            abort(404)
+        if request.method == "GET":
+            return _user_form(existing or {"username": "", "role": "readonly", "mailboxes": [], "active": True,
+                                           "theme": "auto"}, existing is None)
+        f = request.form
+        is_sso = bool(existing["sso"]) if existing else bool(sso)
+        u = {"username": f.get("username", "").strip(), "role": f.get("role", ""),
+             "mailboxes": f.getlist("mailboxes"), "active": f.get("active") == "on", "sso": is_sso,
+             "oid": existing["oid"] if existing else None, "name": existing["name"] if existing else "",
+             "entra_admin": existing["entra_admin"] if existing else False,
+             "theme": f.get("theme") if f.get("theme") in THEMES else (existing["theme"] if existing else "auto")}
+        if existing and existing["oid"]:
+            u["username"] = existing["username"]          # comes from Entra ID
+        pw = "" if is_sso else f.get("password", "")
+        problems = [p for p in (validate_username(u["username"]),
+                                validate_password(pw) if not is_sso and (pw or existing is None) else None) if p]
+        if u["role"] not in ROLES:
+            problems.append("please choose a role")
+        if u["username"].lower() == web_user.lower():
+            problems.append(f"“{web_user}” is the built-in administrator from the .env file – choose another name")
+        if pw and pw != f.get("password2", ""):
+            problems.append("the two passwords do not match")
+        me = current_user()
+        if existing and not me["builtin"] and existing["username"].lower() == me["username"].lower() \
+                and (UserStore.effective_role(u) != ADMIN or not u["active"]):
+            problems.append("you cannot take away your own administrator rights – ask another administrator")
+        if not problems:
+            try:
+                saved = users.upsert(u["username"], u["role"], u["mailboxes"], u["active"], password=pw or None,
+                                     original=existing["username"] if existing else None, sso=is_sso,
+                                     theme=u["theme"])
+            except ValueError as exc:
+                problems.append(str(exc))
+        if problems:
+            return _user_form(u, existing is None, problems)
+        log.info("User '%s' %s by %s: role %s, mailboxes %s%s", saved["username"],
+                 "changed" if existing else "created", me["username"], saved["role"],
+                 ", ".join(saved["mailboxes"]) or "none", "" if saved["active"] else ", disabled")
+        flash(f"User “{saved['username']}” saved.", "ok")
+        return redirect(url_for("users_list"))
+
+    @app.post("/users/<username>/delete")
+    @admin_required
+    def user_delete(username: str):
+        me = current_user()
+        if not me["builtin"] and username.lower() == me["username"].lower():
+            flash("You cannot delete your own user.", "err")
+        elif users.delete(username):
+            log.info("User '%s' deleted by %s", username, me["username"])
+            flash(f"User “{username}” deleted.", "ok")
+        else:
+            abort(404)
+        return redirect(url_for("users_list"))
+
+    @app.route("/account", methods=["GET", "POST"])
+    @login_required
+    def account():
+        me = current_user()
+        if request.method == "POST" and not me["builtin"] and not me["sso"]:
+            f = request.form
+            pw = f.get("password", "")
+            if not users.check(me["username"], f.get("current", "")):
+                flash("The current password is wrong.", "err")
+            elif validate_password(pw):
+                flash(validate_password(pw).capitalize() + ".", "err")
+            elif pw != f.get("password2", ""):
+                flash("The two passwords do not match.", "err")
+            else:
+                users.set_password(me["username"], pw)
+                session["pwv"] = users.get(me["username"])["password_hash"][-12:]
+                log.info("User '%s' changed their password", me["username"])
+                flash("Password changed.", "ok")
+                return redirect(url_for("account"))
+        return render_template("account.html", me=me, hints=ROLE_HINTS,
+                               mailboxes=visible_mailboxes())
+
+    @app.post("/theme")
+    @login_required
+    def set_theme():
+        """Light / dark / automatic – stored with the user, every user may change their own."""
+        me = current_user()
+        theme = request.form.get("theme", "")
+        if theme not in THEMES:
+            abort(400)
+        users.set_theme(None if me["builtin"] else me["username"], theme)
+        nxt = request.form.get("next", "")
+        return redirect(nxt if nxt.startswith("/") and not nxt.startswith("//") else url_for("account"))
+
+    # ------------------------------------------------------------- reminders
+    def reminders_file() -> Path:
+        c = cfg()
+        return rm.reminders_path(c) if c else data_dir / rm.FILE_NAME
+
+    def reminder_service() -> "rm.ReminderService | None":
+        if worker is None:
+            return None
+        return worker.reminders
+
+    def _find_reminder(entry_id: str) -> dict:
+        e = next((x for x in rm.load(reminders_file())["entries"] if x["id"] == entry_id), None)
+        if e is None or not can_see(e["mailbox"]):
+            abort(404)
+        return e
+
+    @app.route("/reminders")
+    @login_required
+    def reminders_page():
+        data = rm.load(reminders_file())
+        now = datetime.now().astimezone().replace(tzinfo=None)
+        today = now.date()
+        known = mailbox_addresses()
+        rindex = recipient_index()
+        entries = [e for e in data["entries"] if can_see(e["mailbox"])]
+        rows = []
+        for e in sorted(entries, key=rm.sort_key):
+            left = rm.days_left(e, today)
+            rows.append({"e": e, "left": left, "in_window": rm.in_window(e, today),
+                         "next": rm.next_send(e, now), "problems": rm.validate_entry(e, known, rindex),
+                         "targets": rm.resolve_recipients(e, rindex),
+                         "inactive": [rindex[i]["name"] for i in e["recipient_ids"]
+                                      if i in rindex and not rindex[i]["active"]],
+                         "status": rm.status_text(left) if left is not None else "–"})
+        # customers: grouped case-insensitively, shown with the first spelling met; reminders without one go last
+        # the spelling from the customer list wins
+        names: dict[str, str] = {}
+        listed = {c["name"].strip().lower(): c["name"].strip() for c in cu_store.load(customers_file())}
+        for r in rows:
+            c = (r["e"].get("customer") or "").strip()
+            r["ckey"] = c.lower()
+            if c:
+                names.setdefault(c.lower(), listed.get(c.lower(), c))
+
+        def by_customer(rs: list[dict]) -> list[dict]:
+            out = []
+            for key in sorted({r["ckey"] for r in rs}, key=lambda k: (k == "", k)):
+                out.append({"key": key or "-", "name": names.get(key, ""),
+                            "rows": [r for r in rs if r["ckey"] == key]})
+            return out
+
+        groups = []
+        for m in visible_mailboxes():
+            mrows = [r for r in rows if r["e"]["mailbox"] == m.lower()]
+            groups.append({"mailbox": m.lower(), "configured": True, "rows": mrows, "customers": by_customer(mrows)})
+        known_l = {m.lower() for m in known}
+        for m in sorted({r["e"]["mailbox"] for r in rows if r["e"]["mailbox"] not in known_l}):
+            mrows = [r for r in rows if r["e"]["mailbox"] == m]
+            groups.append({"mailbox": m, "configured": False, "rows": mrows, "customers": by_customer(mrows)})
+        customers = [{"key": k, "name": names[k], "count": sum(1 for r in rows if r["ckey"] == k)}
+                     for k in sorted(names)]
+        without = sum(1 for r in rows if not r["ckey"])
+        return render_template("reminders.html", groups=groups, total=len(rows), data=data, today=today,
+                               customers=customers, without_customer=without,
+                               tz=str(_tz()), paused=bool(worker and worker.status.paused))
+
+    def templates_file() -> Path:
+        c = cfg()
+        return rt.templates_path(c) if c else data_dir / rt.FILE_NAME
+
+    def my_templates() -> list[dict]:
+        """Templates the current user may see and use."""
+        me = current_user()
+        return sorted([t for t in rt.load(templates_file()) if rt.visible_to(t, me["username"], is_admin())],
+                      key=rt.sort_key)
+
+    def chosen_ids(f, field_name: str, before: list[str]) -> list[str]:
+        """Recipient-list ids from a form field: only usable ones can be added, locked ones already set stay."""
+        me, admin = current_user()["username"], is_admin()
+        index = recipient_index()
+        usable = {rid for rid, r in index.items() if rc.usable_by(r, me, admin)}
+        ids = [i for i in f.getlist(field_name) if i in usable]
+        ids += [i for i in before if i not in usable and i in index]
+        return list(dict.fromkeys(ids))
+
+    def chosen_recipients(f, existing: dict | None) -> tuple[list[str], list[str]]:
+        """Recipients from the reminder form. Users can only add recipients they may use; recipients already in the
+        reminder that they may not pick (or that became inactive) stay. Typed-in addresses from before 2.13 can
+        only be removed, not added."""
+        me, admin = current_user()["username"], is_admin()
+        index = recipient_index()
+        usable = {rid for rid, r in index.items() if rc.usable_by(r, me, admin)}
+        before = existing["recipient_ids"] if existing else []
+        ids = [i for i in f.getlist("recipient_ids") if i in usable]
+        ids += [i for i in before if i not in usable and i in index]           # locked for this user – kept
+        legacy_before = {a.lower(): a for a in (existing["recipients"] if existing else [])}
+        legacy = [legacy_before[a.lower()] for a in f.getlist("legacy_recipients") if a.lower() in legacy_before]
+        return list(dict.fromkeys(ids)), legacy
+
+    def recipient_choices(e: dict) -> list[dict]:
+        """List entries shown in the reminder form: the ones this user may use, plus the ones already selected."""
+        me, admin = current_user()["username"], is_admin()
+        out = []
+        for r in rc.load(recipients_file()):
+            selected = r["id"] in e.get("recipient_ids", [])
+            usable = rc.usable_by(r, me, admin)
+            if usable or selected:
+                out.append({**r, "selected": selected, "usable": usable})
+        return out
+
+    def _reminder_form(e: dict, is_new: bool, problems: list[str] | None = None, readonly: bool = False):
+        tpls = [] if readonly else [{"id": t["id"], "name": t["name"], "format": t["format"], "body": t["body"],
+                                     "owner": t["owner"]} for t in my_templates()]
+        creator = e.get("created_by") or (current_user()["username"] if is_new else "")
+        return render_template("reminder_form.html", e=e, is_new=is_new, problems=problems or [], readonly=readonly,
+                               templates=tpls,
+                               customers=[c for c in cu_store.load(customers_file())
+                                          if cu_store.usable_by(c, current_user()["username"], is_admin())],
+                               rcpts=recipient_choices(e),
+                               esc_rcpts=[{**r, "usable": rc.usable_by(r, current_user()["username"], is_admin())}
+                                          for r in rc.load(recipients_file())
+                                          if rc.usable_by(r, current_user()["username"], is_admin())
+                                          or r["id"] in e.get("escalate_ids", [])],
+                               escalate_max=rm.ESCALATE_MAX, escalation_prefix=rm.ESCALATION_PREFIX.strip(),
+                               history_labels=REMINDER_EVENTS,
+                               creator=creator, creator_name=users.display_name(creator),
+                               edit_mailboxes=editable_mailboxes(), today=rm.today_local().isoformat(),
+                               span_min=rm.SPAN_MIN, span_max=rm.SPAN_MAX, placeholders=rm.PLACEHOLDERS,
+                               default_body=reminder_default()[0], default_format=reminder_default()[1],
+                               max_steps=rm.MAX_STEPS, every_max=rm.EVERY_MAX, tz=str(_tz()), formats=rm.FORMATS,
+                               subject_placeholders={k: rm.PLACEHOLDERS[k] for k in rm.SUBJECT_PLACEHOLDERS},
+                               preview_subject=rm.subject(e, rm.today_local())
+                               if (e.get("name") or e.get("subject")) and e.get("target") else ""), \
+            (400 if problems else 200)
+
+    @app.route("/reminders/new", methods=["GET", "POST"])
+    @app.route("/reminders/<entry_id>", methods=["GET", "POST"])
+    @login_required
+    def reminder_edit(entry_id: str | None = None):
+        path = reminders_file()
+        existing = _find_reminder(entry_id) if entry_id else None
+        if request.method == "GET":
+            if existing:
+                return _reminder_form(existing, False, readonly=not can_edit(existing["mailbox"]))
+            if not editable_mailboxes():
+                abort(403)
+            e = rm.new_entry()
+            e["body"], e["format"], _ = reminder_default()          # set by administrators under Settings
+            pre = (request.args.get("mailbox") or "").lower()
+            boxes = [m.lower() for m in editable_mailboxes()]
+            e["mailbox"] = pre if pre in boxes else (boxes[0] if len(boxes) == 1 else "")
+            return _reminder_form(e, True)
+        if existing and not can_edit(existing["mailbox"]):
+            abort(403)
+        if not existing and not editable_mailboxes():
+            abort(403)
+        f = request.form
+        ids, legacy = chosen_recipients(f, existing)
+        esc_ids = chosen_ids(f, "escalate_ids", existing["escalate_ids"] if existing else [])
+        e = rm.normalize_entry({**(existing or {}), "id": entry_id or None, "mailbox": f.get("mailbox"),
+                                "escalate_after": f.get("escalate_after") or "0", "escalate_ids": esc_ids,
+                                "name": f.get("name"), "target": f.get("target"), "span": f.get("span"),
+                                "send_time": f.get("send_time") or "", "format": f.get("format") or "text",
+                                "customer": f.get("customer") or "", "subject": f.get("subject") or "",
+                                "recipient_ids": ids, "recipients": legacy, "body": f.get("body"),
+                                "start": f.get("start") or "0",
+                                "steps": list(zip(f.getlist("step_before"), f.getlist("step_every"))),
+                                "active": f.get("active") == "on"})
+        problems = rm.validate_entry(e, mailbox_addresses(), recipient_index())
+        if e["mailbox"] and not can_edit(e["mailbox"]):
+            problems.append(f"you may not create reminders for {e['mailbox']}")
+        today = rm.today_local()
+        left = rm.days_left(e, today)
+        if left is not None and left < 1 and not (existing and existing["target"] == e["target"]):
+            problems.append("the due date must be in the future")
+        if problems:
+            return _reminder_form(e, existing is None, problems)
+        me = current_user()["username"]
+        if not existing:
+            e["created"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            e["created_by"] = me
+            rm.add_history(e, "created", f"due {e['target']}", me)
+        with rm.LOCK:
+            data = rm.load(path)
+            if existing:
+                cur = next((x for x in data["entries"] if x["id"] == e["id"]), None)
+                if cur:   # keep the send state the worker may have written meanwhile
+                    for k in ("last_sent", "last_attempt", "sent_count", "last_error", "done_at", "done_by", "created",
+                              "created_by", "history"):
+                        e[k] = cur[k]
+                    changed = [label for k, label in REMINDER_FIELDS.items() if cur.get(k) != e.get(k)]
+                    if changed:
+                        rm.add_history(e, "changed", ", ".join(changed), me)
+                if not e["created_by"]:                       # reminders from before 2.12.2: whoever saves it
+                    e["created_by"] = me
+                data["entries"] = [e if x["id"] == e["id"] else x for x in data["entries"]]
+            else:
+                data["entries"].append(e)
+            rm.save(path, data)
+        log.info("[%s] Reminder '%s' %s by %s: due %s, time span %d days, sent at %s, to %s%s", e["mailbox"],
+                 e["name"], "changed" if existing else "created", current_user()["username"], e["target"], e["span"],
+                 e["send_time"],
+                 ", ".join(e["recipients"]), "" if e["active"] else ", disabled")
+        flash(f"Reminder “{e['name']}” saved.", "ok")
+        return redirect(url_for("reminders_page"))
+
+    # ---------------------------------------------------- reminder templates
+    def all_usernames() -> list[str]:
+        return sorted({web_user, *(u["username"] for u in users.load())}, key=str.lower)
+
+    def _tpl_form(t: dict, is_new: bool, problems: list[str] | None = None, readonly: bool = False):
+        others = [u for u in all_usernames() if u.lower() != (t.get("owner") or "").lower()]
+        sample = rm.today_local() + timedelta(days=10)
+        return render_template("template_form.html", t=t, is_new=is_new, problems=problems or [],
+                               readonly=readonly, formats=rm.FORMATS, visibility=rt.VISIBILITY, usernames=others,
+                               preview_sample=True,
+                               placeholders=rm.PLACEHOLDERS, sample_target=sample.isoformat(),
+                               sample_mailbox=(editable_mailboxes() or [""])[0]), (400 if problems else 200)
+
+    @app.route("/reminders/templates")
+    @writer_required
+    def tpl_list():
+        me = current_user()["username"]
+        rows = [{"t": t, "mine": rt.is_owner(t, me), "can_edit": rt.editable_by(t, me, is_admin())}
+                for t in my_templates()]
+        return render_template("templates.html", rows=rows, visibility=rt.VISIBILITY, formats=rm.FORMATS)
+
+    @app.route("/reminders/templates/new", methods=["GET", "POST"])
+    @app.route("/reminders/templates/<template_id>", methods=["GET", "POST"])
+    @writer_required
+    def tpl_edit(template_id: str | None = None):
+        me = current_user()["username"]
+        existing = None
+        if template_id:
+            existing = next((t for t in rt.load(templates_file()) if t["id"] == template_id), None)
+            if existing is None or not rt.visible_to(existing, me, is_admin()):
+                abort(404)
+        may_edit = existing is None or rt.editable_by(existing, me, is_admin())
+        if request.method == "GET":
+            if existing is None:
+                t = rt.new_template(me)
+                src = request.args.get("copy")                         # "Duplicate"
+                if src:
+                    orig = next((x for x in my_templates() if x["id"] == src), None)
+                    if orig:
+                        t.update(name=orig["name"] + " (copy)", body=orig["body"], format=orig["format"])
+                return _tpl_form(t, True)
+            return _tpl_form(existing, False, readonly=not may_edit)
+        if not may_edit:
+            abort(403)
+        f = request.form
+        t = rt.normalize({"id": template_id or None, "name": f.get("tpl_name"), "body": f.get("body"),
+                          "format": f.get("format"), "visibility": f.get("visibility"),
+                          "users": f.getlist("users"), "owner": existing["owner"] if existing else me})
+        if template_id:
+            t["id"] = template_id
+        problems = rt.validate(t)
+        if not problems and any(x["id"] != t["id"] and x["name"].lower() == t["name"].lower()
+                                and rt.is_owner(x, t["owner"]) for x in rt.load(templates_file())):
+            problems.append("you already have a template with this name")
+        if problems:
+            return _tpl_form(t, existing is None, problems)
+        saved = rt.upsert(templates_file(), t)
+        log.info("Reminder template '%s' %s by %s (%s%s)", saved["name"], "changed" if existing else "created", me,
+                 rt.VISIBILITY[saved["visibility"]],
+                 f": {', '.join(saved['users'])}" if saved["visibility"] == "users" else "")
+        flash(f"Template “{saved['name']}” saved.", "ok")
+        return redirect(url_for("tpl_list"))
+
+    @app.post("/reminders/templates/<template_id>/delete")
+    @writer_required
+    def tpl_delete(template_id: str):
+        me = current_user()["username"]
+        t = next((x for x in rt.load(templates_file()) if x["id"] == template_id), None)
+        if t is None or not rt.visible_to(t, me, is_admin()):
+            abort(404)
+        if not rt.editable_by(t, me, is_admin()):
+            abort(403)
+        rt.delete(templates_file(), template_id)
+        log.info("Reminder template '%s' deleted by %s", t["name"], me)
+        flash(f"Template “{t['name']}” deleted. Reminders that used it keep their text.", "ok")
+        return redirect(url_for("tpl_list"))
+
+    # ------------------------------------------------------- mail recipients
+    def recipients_file() -> Path:
+        c = cfg()
+        return rc.recipients_path(c) if c else data_dir / rc.FILE_NAME
+
+    def recipient_index() -> dict[str, dict]:
+        return rc.index(rc.load(recipients_file()))
+
+    def legacy_addresses() -> dict[str, set]:
+        """Addresses typed into reminders before 2.13 -> user names of the reminders' creators."""
+        out: dict[str, set] = {}
+        for e in rm.load(reminders_file())["entries"]:
+            for a in e["recipients"]:
+                out.setdefault(a.lower(), set())
+                if e.get("created_by"):
+                    out[a.lower()].add(e["created_by"])
+        return out
+
+    def _rcpt_form(r: dict, is_new: bool, problems: list[str] | None = None):
+        return render_template("recipient_form.html", r=r, is_new=is_new, problems=problems or [],
+                               usernames=all_usernames(), visibility=rc.VISIBILITY), (400 if problems else 200)
+
+    @app.route("/reminders/recipients")
+    @admin_required
+    def rcpt_list():
+        items = rc.load(recipients_file())
+        usage: dict[str, int] = defaultdict(int)
+        for e in rm.load(reminders_file())["entries"]:
+            for rid in e["recipient_ids"]:
+                usage[rid] += 1
+        return render_template("recipients.html", items=items, usage=usage, visibility=rc.VISIBILITY,
+                               legacy=sorted(legacy_addresses()))
+
+    @app.route("/reminders/recipients/new", methods=["GET", "POST"])
+    @app.route("/reminders/recipients/<recipient_id>", methods=["GET", "POST"])
+    @admin_required
+    def rcpt_edit(recipient_id: str | None = None):
+        items = rc.load(recipients_file())
+        existing = next((x for x in items if x["id"] == recipient_id), None) if recipient_id else None
+        if recipient_id and existing is None:
+            abort(404)
+        if request.method == "GET":
+            return _rcpt_form(existing or rc.normalize({"email": "", "name": "", "active": True}), existing is None)
+        f = request.form
+        r = rc.normalize({"id": recipient_id or None, "email": f.get("email"), "name": f.get("name"),
+                          "active": f.get("active") == "on", "visibility": f.get("visibility"),
+                          "users": f.getlist("users")})
+        if recipient_id:
+            r["id"] = recipient_id
+        problems = rc.validate(r, items)
+        if problems:
+            return _rcpt_form(r, existing is None, problems)
+        saved = rc.upsert(recipients_file(), r)
+        log.info("Mail recipient %s <%s> %s by %s (%s, %s)", saved["name"], saved["email"],
+                 "changed" if existing else "added", current_user()["username"],
+                 "active" if saved["active"] else "inactive",
+                 rc.VISIBILITY[saved["visibility"]] + (f": {', '.join(saved['users'])}" if saved["users"] else ""))
+        flash(f"Recipient “{saved['name']}” saved.", "ok")
+        return redirect(url_for("rcpt_list"))
+
+    @app.post("/reminders/recipients/<recipient_id>/delete")
+    @admin_required
+    def rcpt_delete(recipient_id: str):
+        gone = rc.delete(recipients_file(), recipient_id)
+        if gone is None:
+            abort(404)
+        n = rm.remove_recipient(reminders_file(), recipient_id)
+        log.info("Mail recipient %s <%s> deleted by %s (removed from %d reminders)", gone["name"], gone["email"],
+                 current_user()["username"], n)
+        flash(f"Recipient “{gone['name']}” deleted" + (f" and removed from {n} reminder(s)." if n else "."), "ok")
+        return redirect(url_for("rcpt_list"))
+
+    @app.post("/reminders/recipients/take-over")
+    @admin_required
+    def rcpt_takeover():
+        """Addresses typed into reminders before 2.13 -> entries in the recipient list (usable by the reminders'
+        creators), and the reminders then refer to these entries."""
+        legacy = legacy_addresses()
+        if not legacy:
+            flash("There are no typed-in addresses left in the reminders.", "ok")
+            return redirect(url_for("rcpt_list"))
+        with rm.LOCK:
+            items = rc.load(recipients_file())
+            by_mail = {r["email"].lower(): r for r in items}
+            added = 0
+            for addr, creators in legacy.items():
+                if addr not in by_mail:
+                    r = rc.normalize({"email": addr, "name": addr, "active": True,
+                                      "visibility": "users", "users": sorted(creators)})
+                    r["created"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+                    items.append(r)
+                    by_mail[addr] = r
+                    added += 1
+            rc.save(recipients_file(), items)
+            data = rm.load(reminders_file())
+            for e in data["entries"]:
+                ids = [by_mail[a.lower()]["id"] for a in e["recipients"] if a.lower() in by_mail]
+                e["recipient_ids"] = list(dict.fromkeys(e["recipient_ids"] + ids))
+                e["recipients"] = []
+            rm.save(reminders_file(), data)
+        log.info("Typed-in reminder addresses taken over into the recipient list by %s: %d new entries",
+                 current_user()["username"], added)
+        flash(f"Taken over: {len(legacy)} address(es), {added} new recipient(s). Please enter the display names "
+              "(used for {username}) – new entries can be used by the users who created those reminders.", "ok")
+        return redirect(url_for("rcpt_list"))
+
+    # ------------------------------------------------------------- customers
+    def customers_file() -> Path:
+        c = cfg()
+        return cu_store.customers_path(c) if c else data_dir / cu_store.FILE_NAME
+
+    def customer_usage() -> dict[str, int]:
+        """How many reminders use each customer name (lower case)."""
+        counts: dict[str, int] = defaultdict(int)
+        for e in rm.load(reminders_file())["entries"]:
+            if e["customer"]:
+                counts[e["customer"].lower()] += 1
+        return counts
+
+    def _customers_page(new: dict | None = None, problems: list[str] | None = None):
+        return render_template("customers.html", customers=cu_store.load(customers_file()), usage=customer_usage(),
+                               new=new or {"name": "", "note": ""}, problems=problems or []), (400 if problems else 200)
+
+    @app.route("/reminders/customers", methods=["GET", "POST"])
+    @admin_required
+    def cust_list():
+        if request.method == "GET":
+            return _customers_page()
+        c = cu_store.normalize({"name": request.form.get("name"), "note": request.form.get("note"),
+                                "visibility": request.form.get("visibility")})
+        problems = cu_store.validate(c, cu_store.load(customers_file()))
+        if problems:
+            return _customers_page(c, problems)
+        c, _ = cu_store.upsert(customers_file(), c)
+        log.info("Customer '%s' added by %s (%s)", c["name"], current_user()["username"], cu_store.VISIBILITY[c["visibility"]])
+        if c["visibility"] == "users":            # choose the users on the edit page right away
+            flash(f"Customer “{c['name']}” added – now tick the users who may pick it.", "ok")
+            return redirect(url_for("cust_edit", customer_id=c["id"]))
+        flash(f"Customer “{c['name']}” added (available to all users).", "ok")
+        return redirect(url_for("cust_list"))
+
+    @app.route("/reminders/customers/<customer_id>", methods=["GET", "POST"])
+    @admin_required
+    def cust_edit(customer_id: str):
+        items = cu_store.load(customers_file())
+        existing = next((x for x in items if x["id"] == customer_id), None)
+        if existing is None:
+            abort(404)
+        used = customer_usage().get(existing["name"].lower(), 0)
+        page = dict(used=used, usernames=all_usernames(), visibility=cu_store.VISIBILITY)
+        if request.method == "GET":
+            return render_template("customer_form.html", c=existing, problems=[], **page)
+        f = request.form
+        c = cu_store.normalize({"id": customer_id, "name": f.get("name"), "note": f.get("note"),
+                                "visibility": f.get("visibility"), "users": f.getlist("users")})
+        problems = cu_store.validate(c, items)
+        if problems:
+            return render_template("customer_form.html", c=c, problems=problems, **page), 400
+        saved, old_name = cu_store.upsert(customers_file(), c)
+        msg = f"Customer “{saved['name']}” saved."
+        if old_name and request.form.get("rename_reminders") == "on":
+            n = rm.rename_customer(reminders_file(), old_name, saved["name"])
+            msg += f" {n} reminder(s) changed from “{old_name}” to the new name."
+        log.info("Customer '%s' changed by %s%s – %s%s", saved["name"], current_user()["username"],
+                 f" (was '{old_name}')" if old_name else "", cu_store.VISIBILITY[saved["visibility"]],
+                 f": {', '.join(saved['users'])}" if saved["users"] else "")
+        flash(msg, "ok")
+        return redirect(url_for("cust_list"))
+
+    @app.post("/reminders/customers/<customer_id>/delete")
+    @admin_required
+    def cust_delete(customer_id: str):
+        gone = cu_store.delete(customers_file(), customer_id)
+        if gone is None:
+            abort(404)
+        log.info("Customer '%s' deleted by %s", gone["name"], current_user()["username"])
+        flash(f"Customer “{gone['name']}” removed from the list. Reminders keep the name.", "ok")
+        return redirect(url_for("cust_list"))
+
+    @app.post("/reminders/preview")
+    @login_required
+    def reminder_preview():
+        """The mail as it would be sent today – from the (unsaved) form. Shown in a sandboxed frame."""
+        f = request.form
+        saved = next((x for x in rm.load(reminders_file())["entries"] if x["id"] == f.get("id")), None) \
+            if f.get("id") else None
+        if saved and not can_see(saved["mailbox"]):
+            saved = None
+        ids, legacy = chosen_recipients(f, saved)
+        e = rm.normalize_entry({"id": f.get("id") or "", "mailbox": f.get("mailbox"), "name": f.get("name"),
+                                "customer": f.get("customer") or "", "subject": f.get("subject") or "",
+                                "recipient_ids": ids, "recipients": legacy,
+                                "target": f.get("target"), "span": f.get("span"),
+                                "body": f.get("body") or "", "format": f.get("format") or "text"})
+        if f.get("id"):
+            e["id"] = f["id"]
+        # {username}: display name of the (first) recipient – templates and the settings page use an example
+        targets = rm.resolve_recipients(e, recipient_index())
+        if f.get("sample") == "1" or not targets:
+            targets = targets or [("recipient@example.com", "Example Recipient")]
+        e["user_display"] = targets[0][1]
+        if not e["target"]:
+            return jsonify(error="please enter a due date first"), 400
+        if e["format"] not in rm.FORMATS:
+            return jsonify(error="unknown text format"), 400
+        today = rm.today_local()
+        base = (os.environ.get("MAILROUTER_BASE_URL") or "").strip() or request.host_url.rstrip("/")
+        try:
+            body, is_html = rm.render_mail(e, today, base)
+        except Exception as exc:
+            return jsonify(error=f"the text could not be converted: {exc}"), 400
+        notes = []
+        if not os.environ.get("MAILROUTER_BASE_URL"):
+            notes.append("MAILROUTER_BASE_URL is not set – in the real mail {link} stays empty.")
+        if len(targets) > 1:
+            notes.append(f"Every recipient gets an own mail – shown is the one for {targets[0][1]}.")
+        return jsonify(subject=rm.subject(e, today) if e["name"] else "(no name yet)", body=body, html=is_html,
+                       sender=e["mailbox"] or "–", to=", ".join(f"{n} <{a}>" if n != a else a for a, n in targets),
+                       link_note=" ".join(notes))
+
+    @app.post("/reminders/<entry_id>/<op>")
+    @login_required
+    def reminder_op(entry_id: str, op: str):
+        if op not in ("done", "toggle", "delete", "send"):
+            abort(404)
+        path = reminders_file()
+        me = current_user()["username"]
+        e = _find_reminder(entry_id)                       # 404 if not visible
+        if op != "done" and not can_edit(e["mailbox"]):
+            abort(403)                                     # read-only users may only press "Done"
+        if op == "send":
+            svc = reminder_service()
+            if svc is None:
+                flash("The background service is not running – nothing was sent.", "err")
+            else:
+                res = svc.send_one(e, by=me)
+                names = ", ".join(n for _a, n in rm.resolve_recipients(e, recipient_index()))
+                if res.ok:
+                    flash(f"Reminder “{e['name']}” sent to {names} (one mail each).", "ok")
+                elif res.error and res.error.startswith("not sent to"):
+                    flash(f"Reminder “{e['name']}” sent, but {res.error}", "warn")
+                else:
+                    flash(f"Reminder “{e['name']}” could not be sent: {res.error}", "err")
+            return redirect(url_for("reminders_page"))
+        with rm.LOCK:
+            data = rm.load(path)
+            cur = next((x for x in data["entries"] if x["id"] == entry_id), None)
+            if cur is None:
+                abort(404)
+            if op == "done":
+                rm.mark_done(cur, rm.today_local(), me)
+                msg = (f"“{cur['name']}” marked as done – new due date "
+                       f"{datetime.fromisoformat(cur['target']).strftime('%d.%m.%Y')}.")
+                log.info("[%s] Reminder '%s' marked as done by %s – new due date %s", cur["mailbox"], cur["name"], me,
+                         cur["target"])
+            elif op == "toggle":
+                cur["active"] = not cur["active"]
+                rm.add_history(cur, "enabled" if cur["active"] else "disabled", "", me)
+                msg = f"Reminder “{cur['name']}” {'enabled' if cur['active'] else 'disabled'}."
+                log.info("[%s] Reminder '%s' %s by %s", cur["mailbox"], cur["name"],
+                         "enabled" if cur["active"] else "disabled", me)
+            else:
+                data["entries"] = [x for x in data["entries"] if x["id"] != entry_id]
+                msg = f"Reminder “{cur['name']}” deleted."
+                log.info("[%s] Reminder '%s' deleted by %s", cur["mailbox"], cur["name"], me)
+            rm.save(path, data)
+        flash(msg, "ok")
+        return redirect(url_for("reminders_page"))
+
+    from . import extras
+    extras.register(app, SimpleNamespace(
+        login_required=login_required, writer_required=writer_required, admin_required=admin_required,
+        can_see=can_see, can_edit=can_edit, is_admin=is_admin, current_user=current_user,
+        visible_mailboxes=visible_mailboxes, editable_mailboxes=editable_mailboxes,
+        mailbox_addresses=mailbox_addresses, load_entries=load_entries, snapshot=snapshot, save_rules=save_rules,
+        normalize_entry=normalize_entry, rules_lock=rules_lock, rules_path=rules_path, worker=worker, cfg=cfg,
+        store=store, reminders_file=reminders_file, recipients_file=recipients_file,
+        recipient_index=recipient_index, reminder_default=reminder_default, config_path=config_path,
+        data_dir=data_dir, access=access, config_error=config_error))
+    return app

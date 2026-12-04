@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}Mail recipients{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Mail recipients</h1>
+  <div class="actions"><a class="btn primary" href="{{ url_for('rcpt_edit') }}">+ New recipient</a></div>
+</div>
+<p class="muted">The addresses reminders can be sent to. Only administrators keep this list; in the reminder form every
+  user can pick the <strong>active</strong> recipients that are available to them. Every recipient gets an own mail,
+  and <code>{username}</code> in the text becomes their display name. Changing an address or name here applies to all
+  reminders; an inactive recipient is not offered and gets no mails.</p>
+
+{% if legacy %}
+<div class="flash warn banner">
+  <span><strong>{{ legacy|length }} address(es)</strong> were typed directly into reminders before this list existed
+    ({{ legacy[:5]|join(', ') }}{{ ' …' if legacy|length > 5 }}). They still get mails, but without a display name.</span>
+  <form method="post" action="{{ url_for('rcpt_takeover') }}"
+        data-confirm="Add these addresses to the recipient list and let the reminders use the list entries?">
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+    <button class="btn small">Take them over into the list</button>
+  </form>
+</div>
+{% endif %}
+
+<div class="card rule-filter" id="rule-filter" data-noun="recipient|recipients">
+  <div class="filter-row">
+    <input type="search" id="rule-search" placeholder="Search name, address, user …" autocomplete="off">
+    <select id="rule-state">
+      <option value="">all recipients</option>
+      <option value="active">active only</option>
+      <option value="inactive">inactive only</option>
+      <option value="tag:all">for all users</option>
+      <option value="tag:users">only for chosen users</option>
+      <option value="tag:used">used in reminders</option>
+      <option value="tag:unused">not used</option>
+    </select>
+    <span class="muted small" id="rule-count">{{ items|length }} recipients</span>
+  </div>
+</div>
+
+<section class="card flush rule-group" data-mailbox="">
+  <div class="group-head"><h2>Recipient list <span class="muted group-count">{{ items|length }} recipient{{ '' if items|length == 1 else 's' }}</span></h2></div>
+  {% if items %}
+  <table class="table">
+    <thead><tr><th>Display name</th><th>E-mail address</th><th class="fit">Available for</th><th class="fit">Reminders</th><th class="right fit"></th></tr></thead>
+    <tbody>
+    {% for r in items %}{% set n = usage.get(r.id, 0) %}
+      <tr class="rule-row {{ 'inactive' if not r.active }}" data-search="{{ [r.name, r.email, r.users|join(' ')]|select|join(' ')|lower }}"
+          data-state="{{ 'active' if r.active else 'inactive' }}" data-error="" data-tags="{{ r.visibility }} {{ 'used' if n else 'unused' }}">
+        <td class="main"><a href="{{ url_for('rcpt_edit', recipient_id=r.id) }}"><strong>{{ r.name }}</strong></a>
+          {% if not r.active %}<span class="pill muted">inactive</span>{% endif %}</td>
+        <td>{{ r.email }}</td>
+        <td class="fit small">{% if r.visibility == 'all' %}<span class="pill ok">all users</span>
+          {% elif r.users %}<span class="pill warn">{{ r.users|length }} user{{ '' if r.users|length == 1 else 's' }}</span><div class="muted">{{ r.users|join(', ') }}</div>
+          {% else %}<span class="pill muted">administrators only</span>{% endif %}</td>
+        <td class="fit">{{ n or '–' }}</td>
+        <td class="right fit">
+          <div class="actions row-actions">
+            <a class="btn small" href="{{ url_for('rcpt_edit', recipient_id=r.id) }}">Edit</a>
+            <form method="post" action="{{ url_for('rcpt_delete', recipient_id=r.id) }}"
+                  data-confirm="Delete “{{ r.name }}”?{{ ' It is removed from ' ~ n ~ ' reminder(s).' if n }} Tip: set it inactive instead to keep it.">
+              <input type="hidden" name="_csrf" value="{{ csrf }}"><button class="btn small danger" title="Delete">✕</button></form>
+          </div>
+        </td>
+      </tr>
+    {% endfor %}
+      <tr class="filter-empty hidden"><td colspan="5" class="empty">No recipient matches the filter.</td></tr>
+    </tbody>
+  </table>
+  {% else %}
+    <p class="muted" style="padding:0 16px 14px">No recipients yet. <a href="{{ url_for('rcpt_edit') }}">Add the first one</a>.</p>
+  {% endif %}
+</section>
+<div class="card hidden" id="no-mailbox-selected"></div>
+{% endblock %}
+{% block scripts %}<script>MR.ruleFilter();</script>{% endblock %}

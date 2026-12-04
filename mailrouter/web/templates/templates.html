@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}Reminder templates{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Reminder templates</h1>
+  <div class="actions">
+    <a class="btn primary" href="{{ url_for('tpl_edit') }}">+ New template</a>
+  </div>
+</div>
+<p class="muted">Ready-made texts for reminders. In the reminder form, pick a template below the text and press
+  <strong>Use template</strong> – the text is copied into the reminder (later changes to the template don't change
+  existing reminders). Placeholders such as <code>{name}</code> or <code>{status}</code> are filled in when the mail is sent.</p>
+
+<div class="card rule-filter" id="rule-filter" data-noun="template|templates">
+  <div class="filter-row">
+    <input type="search" id="rule-search" placeholder="Search name, text, owner …" autocomplete="off">
+    <select id="rule-state">
+      <option value="">all templates</option>
+      <option value="tag:mine">my templates</option>
+      <option value="tag:shared">shared with me</option>
+      <option value="tag:private">only for the owner</option>
+      <option value="tag:users">for chosen users</option>
+      <option value="tag:all">for all users</option>
+      <option value="tag:markdown">Markdown</option>
+      <option value="tag:text">plain text</option>
+    </select>
+    <span class="muted small" id="rule-count">{{ rows|length }} templates</span>
+  </div>
+</div>
+
+<section class="card flush rule-group" data-mailbox="">
+  <div class="group-head"><h2>Templates <span class="muted group-count">{{ rows|length }} template{{ '' if rows|length == 1 else 's' }}</span></h2></div>
+  {% if rows %}
+  <table class="table">
+    <thead><tr><th>Name</th><th class="fit">Format</th><th class="fit">Available for</th><th class="fit">Owner</th>
+      <th>Text</th><th class="right fit"></th></tr></thead>
+    <tbody>
+    {% for r in rows %}{% set t = r.t %}
+      {% set tags = [t.visibility, t.format, 'mine' if r.mine else 'shared']|join(' ') %}
+      {% set search = [t.name, t.body, t.owner, visibility[t.visibility], t.users|join(' ')]|select|join(' ')|lower %}
+      <tr class="rule-row" data-search="{{ search }}" data-state="active" data-error="" data-tags="{{ tags }}">
+        <td class="main"><a href="{{ url_for('tpl_edit', template_id=t.id) }}"><strong>{{ t.name }}</strong></a></td>
+        <td class="fit"><span class="pill muted">{{ 'Markdown' if t.format == 'markdown' else 'Text' }}</span></td>
+        <td class="fit small">{% if t.visibility == 'all' %}<span class="pill ok">all users</span>
+          {% elif t.visibility == 'users' %}<span class="pill warn" title="{{ t.users|join(', ') }}">{{ t.users|length }} user{{ '' if t.users|length == 1 else 's' }}</span>
+            <div class="muted">{{ t.users|join(', ') }}</div>
+          {% else %}<span class="pill muted">only owner</span>{% endif %}</td>
+        <td class="fit small">{{ t.owner }}{% if r.mine %} <span class="muted">(me)</span>{% endif %}</td>
+        <td class="small muted">{{ t.body|truncate(120) }}</td>
+        <td class="right fit">
+          <div class="actions row-actions">
+            <a class="btn small" href="{{ url_for('tpl_edit', copy=t.id) }}" title="Create a copy you own">Duplicate</a>
+            {% if r.can_edit %}
+            <form method="post" action="{{ url_for('tpl_delete', template_id=t.id) }}"
+                  data-confirm="Delete the template “{{ t.name }}”? Reminders that used it keep their text.">
+              <input type="hidden" name="_csrf" value="{{ csrf }}"><button class="btn small danger" title="Delete">✕</button></form>
+            {% endif %}
+          </div>
+        </td>
+      </tr>
+    {% endfor %}
+      <tr class="filter-empty hidden"><td colspan="6" class="empty">No template matches the filter.</td></tr>
+    </tbody>
+  </table>
+  {% else %}
+    <p class="muted" style="padding:0 16px 14px">No templates yet. <a href="{{ url_for('tpl_edit') }}">Create the first one</a>.</p>
+  {% endif %}
+</section>
+<div class="card hidden" id="no-mailbox-selected"></div>
+{% endblock %}
+{% block scripts %}<script>MR.ruleFilter();</script>{% endblock %}

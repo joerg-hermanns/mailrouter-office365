@@ -1,0 +1,630 @@
+"""Reminders: mails to freely chosen recipients before a due date – the closer the date, the more often.
+
+The reminders are kept in reminders.json next to the rules file:
+
+    {"version": 2, "entries": [
+        {"id": "…", "mailbox": "box@x.de", "name": "SSL certificate", "target": "2027-03-01", "span": 30,
+         "send_time": "08:00", "recipients": ["it@x.de"], "body": "…", "active": true,
+         "last_sent": "2027-02-20", "last_attempt": "2027-02-20", "sent_count": 3, "last_error": null,
+         "done_at": null, "done_by": null}]}
+
+Rule of a reminder:
+  * target = due date, span = time span used by "Done" (new due date = today + span).
+  * start = from how many days before the due date mails are sent at all; steps = up to 5 rows "from <before> days
+    before the due date: every <every> days" (strictly decreasing <before>). At most one mail per day. After the
+    due date the last row applies until someone presses "Done".
+  * "Done" sets a new due date: today + span.
+  * The sender is the mailbox of the reminder, the subject is "<name> [Noch N Tage]".
+
+Every reminder has its own send time (container time). The worker checks every minute; a due reminder goes out at
+the first check from its send time on (also later that day, e.g. after a downtime). A failed mail is retried the
+next day (or with the ✉ button).
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import tempfile
+import threading
+import uuid
+from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta
+from pathlib import Path
+
+log = logging.getLogger(__name__)
+
+FILE_NAME = "reminders.json"
+SPAN_MIN, SPAN_MAX = 1, 3650
+DEFAULT_SPAN = 30
+DEFAULT_SEND_TIME = "08:00"
+CHECK_EVERY = 60                 # seconds between two checks in the worker
+_TIME = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
+NAME_MAX = 200
+# Per reminder: "start" = from how many days before the due date mails are sent at all, and up to MAX_STEPS rows
+# "from <before> days before the due date: every <every> days" with strictly decreasing <before>.
+MAX_STEPS = 5
+EVERY_MAX = 365
+DEFAULT_START = 60
+DEFAULT_STEPS = [(60, 14), (30, 7), (14, 3), (7, 2), (3, 1)]       # new reminders
+# reminders from before 2.14 (one fixed schedule): >60 days 14, >30 7, >14 3, >7 2, else daily – reproduced exactly
+OLD_STEPS = [(60, 7), (30, 3), (14, 2), (7, 1)]
+DEFAULT_BODY = (
+    "Hallo,\n\n"
+    "dies ist eine Erinnerung an „{name}“.\n\n"
+    "Zieldatum: {target} – {status}.\n\n"
+    "Sobald die Aufgabe erledigt ist, bitte in MailRouter bei dieser Erinnerung auf „Erledigt“ klicken. "
+    "Das nächste Zieldatum ist dann in {span} Tagen.\n"
+    "{link}\n\n"
+    "Diese Nachricht wurde automatisch von MailRouter gesendet."
+)
+FORMATS = {"text": "Plain text", "markdown": "Markdown (sent as HTML mail)"}
+MD_EXTENSIONS = ["extra", "nl2br", "sane_lists"]     # tables, fenced code …; a single line break stays a line break
+HTML_FRAME = ('<!doctype html><html><head><meta charset="utf-8"><style>'
+              'table{border-collapse:collapse;margin:8px 0}th,td{border:1px solid #d1d5db;padding:4px 10px;text-align:left}'
+              'th{background:#f3f4f6}blockquote{margin:8px 0;padding-left:12px;border-left:3px solid #d1d5db;color:#4b5563}'
+              '</style></head>'
+              '<body style="font-family:Segoe UI,Calibri,Arial,sans-serif;font-size:14px;line-height:1.5;color:#1f2937">'
+              '{content}</body></html>')
+PLACEHOLDERS = {
+    "name": "name of the reminder",
+    "customer": "customer of the reminder",
+    "username": "display name of the mail recipient (every recipient gets an own mail)",
+    "target": "due date (DD.MM.YYYY)",
+    "days": "days left (negative when overdue)",
+    "status": "“noch 5 Tage” / “heute fällig” / “seit 2 Tagen überfällig”",
+    "span": "time span in days",
+    "mailbox": "mailbox (sender)",
+    "link": "link to this reminder in MailRouter, with the “Done” button (needs MAILROUTER_BASE_URL)",
+}
+SUBJECT_PLACEHOLDERS = ["name", "customer", "days", "target", "status"]     # allowed in the subject
+SUBJECT_MAX = 255
+
+LOCK = threading.RLock()        # web UI and worker both write the file – always load/modify/save under this lock
+
+
+def reminders_path(config) -> Path:
+    return Path(config.rules_file).parent / FILE_NAME
+
+
+def today_local() -> date:
+    return datetime.now().astimezone().date()
+
+
+# ------------------------------------------------------------------ entries
+def new_entry(today: date | None = None) -> dict:
+    today = today or today_local()
+    return {"id": uuid.uuid4().hex[:12], "mailbox": "", "name": "", "customer": "", "subject": "", "target": (today + timedelta(days=DEFAULT_SPAN)).isoformat(),
+            "span": DEFAULT_SPAN, "start": DEFAULT_START,
+            "steps": [{"before": b, "every": n} for b, n in DEFAULT_STEPS],
+            "send_time": DEFAULT_SEND_TIME, "recipients": [], "recipient_ids": [],
+            "body": DEFAULT_BODY,
+            "format": "text",
+            "active": True, "last_sent": None, "last_attempt": None, "sent_count": 0, "last_error": None,
+            "done_at": None, "done_by": None, "created": None, "created_by": "",
+            "escalate_after": 0, "escalate_ids": [], "history": []}
+
+
+# escalation: from N days after the due date the reminder mails also go to these recipients (0 = off)
+ESCALATE_MAX = 365
+ESCALATION_PREFIX = "⚠ Eskalation: "
+HISTORY_MAX = 100
+
+
+def add_history(e: dict, event: str, text: str = "", by: str = "", when: datetime | None = None) -> None:
+    """Remember what happened to a reminder (sent, failed, done, escalated, changed …) – newest first."""
+    item = {"ts": (when or datetime.now().astimezone()).isoformat(timespec="seconds"), "event": event,
+            "text": text, "by": by}
+    e["history"] = ([item] + list(e.get("history") or []))[:HISTORY_MAX]
+
+
+def escalated(e: dict, today: date) -> bool:
+    after = int(e.get("escalate_after") or 0)
+    left = days_left(e, today)
+    return bool(after > 0 and e.get("escalate_ids") and left is not None and -left >= after)
+
+
+def parse_time(v) -> str | None:
+    """'8:00' / '08:00' / '08:00:00' -> '08:00'; None if invalid."""
+    m = _TIME.match(str(v or "").strip()[:5].rstrip(":"))
+    return f"{int(m.group(1)):02d}:{m.group(2)}" if m else None
+
+
+def send_time_of(e: dict) -> time:
+    t = parse_time(e.get("send_time")) or DEFAULT_SEND_TIME
+    return time(int(t[:2]), int(t[3:]))
+
+
+def _bool(v) -> bool:
+    if isinstance(v, bool):
+        return v
+    return str(v).strip().lower() in ("1", "true", "yes", "on", "x")
+
+
+def _date(v) -> str | None:
+    try:
+        return date.fromisoformat(str(v).strip()[:10]).isoformat() if v else None
+    except ValueError:
+        return None
+
+
+def _int(v, default: int | None = None) -> int | None:
+    try:
+        return int(str(v).strip())
+    except (TypeError, ValueError):
+        return default
+
+
+def parse_steps(raw) -> list[dict]:
+    """[{"before": 30, "every": 7}, …] or [(30, 7), …]; rows with both fields empty are dropped, invalid numbers
+    become -1 (reported by validate_entry). Order is kept – validate_entry checks it."""
+    out = []
+    for s in raw or []:
+        b, n = (s.get("before"), s.get("every")) if isinstance(s, dict) else (list(s) + [None, None])[:2]
+        if str(b if b is not None else "").strip() == "" and str(n if n is not None else "").strip() == "":
+            continue
+        out.append({"before": _int(b, -1), "every": _int(n, -1)})
+    return out
+
+
+def old_steps(start: int) -> list[dict]:
+    """The fixed schedule before 2.14 expressed as rows (for reminders saved before)."""
+    rows = [(b, n) for b, n in OLD_STEPS if b <= start]
+    if start > OLD_STEPS[0][0]:
+        rows.insert(0, (start, 14))
+    return [{"before": b, "every": n} for b, n in rows] or [{"before": max(start, 0), "every": 1}]
+
+
+def validate_steps(start: int, steps: list[dict]) -> list[str]:
+    problems = []
+    if not (SPAN_MIN <= (start or 0) <= SPAN_MAX):
+        problems.append(f"“start sending” must be between {SPAN_MIN} and {SPAN_MAX} days before the due date")
+    if not steps:
+        problems.append("at least one send interval is needed")
+    if len(steps) > MAX_STEPS:
+        problems.append(f"at most {MAX_STEPS} send intervals")
+    prev = None
+    for i, s in enumerate(steps, 1):
+        if s["before"] < 0 or s["every"] < 1 or s["every"] > EVERY_MAX:
+            problems.append(f"interval {i}: enter the days before the due date (0 or more) and how often "
+                            f"(every 1–{EVERY_MAX} days)")
+            continue
+        if i == 1 and start and s["before"] > start:
+            problems.append(f"interval 1: {s['before']} days is earlier than “start sending” ({start} days) – "
+                            "it would never apply")
+        if prev is not None and s["before"] >= prev:
+            problems.append(f"interval {i}: {s['before']} days must be smaller than interval {i - 1} "
+                            f"({prev} days)")
+        prev = s["before"]
+    return problems
+
+
+def describe_steps(e: dict) -> str:
+    rows = " · ".join(f"from {s['before']} d: every {s['every']} d" for s in e.get("steps", []))
+    return f"from {e.get('start')} days before: {rows}"
+
+
+def parse_recipients(value) -> list[str]:
+    items = value if isinstance(value, list) else re.split(r"[,;\s]+", str(value or ""))
+    out: list[str] = []
+    for a in items:
+        a = str(a).strip()
+        if a and a.lower() not in {x.lower() for x in out}:
+            out.append(a)
+    return out
+
+
+def normalize_entry(raw: dict, default_time: str = DEFAULT_SEND_TIME) -> dict:
+    e = new_entry()
+    st = raw.get("send_time")
+    e["send_time"] = default_time if st is None else (parse_time(st) or str(st))   # invalid -> validate_entry
+    e["id"] = str(raw.get("id") or e["id"])
+    e["mailbox"] = str(raw.get("mailbox") or "").strip().lower()
+    e["name"] = str(raw.get("name") or "").strip()[:NAME_MAX]
+    e["customer"] = " ".join(str(raw.get("customer") or "").split())[:NAME_MAX]
+    e["subject"] = " ".join(str(raw.get("subject") or "").split())[:SUBJECT_MAX]   # empty = "<name> [Noch N Tage]"
+    e["target"] = _date(raw.get("target")) or ""
+    try:
+        e["span"] = int(str(raw.get("span", DEFAULT_SPAN)).strip())
+    except ValueError:
+        e["span"] = 0                                      # reported by validate_entry
+    # schedule: reminders from before 2.14 have none -> start = time span, old fixed intervals
+    if raw.get("start") in (None, "") and "steps" not in raw:
+        e["start"] = e["span"]
+        e["steps"] = old_steps(e["span"])
+    else:
+        e["start"] = _int(raw.get("start"), 0)
+        e["steps"] = parse_steps(raw.get("steps"))
+    e["recipients"] = parse_recipients(raw.get("recipients"))          # addresses typed in before 2.13
+    ids = raw.get("recipient_ids") or []
+    e["recipient_ids"] = list(dict.fromkeys(str(i).strip() for i in ids if str(i).strip()))
+    body = raw.get("body")
+    e["body"] = DEFAULT_BODY if body is None else str(body).replace("\r\n", "\n")
+    e["format"] = str(raw.get("format") or "text").strip().lower()
+    e["active"] = _bool(raw.get("active", True))
+    e["last_sent"] = _date(raw.get("last_sent"))
+    e["last_attempt"] = _date(raw.get("last_attempt"))
+    try:
+        e["sent_count"] = max(0, int(raw.get("sent_count") or 0))
+    except (TypeError, ValueError):
+        e["sent_count"] = 0
+    e["last_error"] = raw.get("last_error") or None
+    e["done_at"] = raw.get("done_at") or None
+    e["done_by"] = raw.get("done_by") or None
+    e["created"] = raw.get("created") or None
+    e["created_by"] = str(raw.get("created_by") or "").strip()
+    e["escalate_after"] = _int(raw.get("escalate_after"), -1) if raw.get("escalate_after") not in (None, "") else 0
+    ids = raw.get("escalate_ids") or []
+    e["escalate_ids"] = list(dict.fromkeys(str(i).strip() for i in ids if str(i).strip()))
+    hist = raw.get("history") or []
+    e["history"] = [h for h in hist if isinstance(h, dict)][:HISTORY_MAX]
+    return e
+
+
+_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def resolve_recipients(e: dict, recipients: dict[str, dict] | None) -> list[tuple[str, str]]:
+    """(address, display name) of everybody who gets this reminder: the active entries of the recipient list it
+    refers to, plus addresses typed in before 2.13 (their display name is the address)."""
+    out: list[tuple[str, str]] = []
+    for rid in e.get("recipient_ids", []):
+        r = (recipients or {}).get(rid)
+        if r and r.get("active") and r.get("email"):
+            out.append((r["email"], r.get("name") or r["email"]))
+    out += [(a, a) for a in e.get("recipients", [])]
+    seen, unique = set(), []
+    for addr, name in out:
+        if addr.lower() not in seen:
+            seen.add(addr.lower())
+            unique.append((addr, name))
+    return unique
+
+
+def validate_entry(e: dict, known_mailboxes: list[str] | None = None,
+                   recipients: dict[str, dict] | None = None) -> list[str]:
+    problems = []
+    if not e.get("mailbox"):
+        problems.append("no mailbox selected")
+    elif known_mailboxes is not None and e["mailbox"] not in {m.lower() for m in known_mailboxes}:
+        problems.append(f"mailbox {e['mailbox']} is not configured")
+    if not e.get("name"):
+        problems.append("the reminder needs a name (it is the subject of the mail)")
+    if not e.get("target"):
+        problems.append("please enter a valid due date")
+    if not (SPAN_MIN <= int(e.get("span") or 0) <= SPAN_MAX):
+        problems.append(f"the time span must be between {SPAN_MIN} and {SPAN_MAX} days")
+    problems += validate_steps(e.get("start") or 0, e.get("steps") or [])
+    if not parse_time(e.get("send_time")):
+        problems.append("please enter a valid send time (HH:MM)")
+    if not e.get("recipients") and not e.get("recipient_ids"):
+        problems.append("at least one recipient is needed")
+    elif recipients is not None and not resolve_recipients(e, recipients):
+        problems.append("none of the recipients is active any more")
+    bad = [a for a in e.get("recipients", []) if not _EMAIL.match(a)]
+    if bad:
+        problems.append("not a valid e-mail address: " + ", ".join(bad))
+    if not str(e.get("body") or "").strip():
+        problems.append("the message text is empty")
+    if e.get("format", "text") not in FORMATS:
+        problems.append(f"unknown text format {e.get('format')!r}")
+    esc = e.get("escalate_after") or 0
+    if not 0 <= esc <= ESCALATE_MAX:
+        problems.append(f"escalation: enter 0 (off) to {ESCALATE_MAX} days after the due date")
+    elif esc and not e.get("escalate_ids"):
+        problems.append("escalation: choose at least one recipient for the escalation (or set 0 days = off)")
+    return problems
+
+
+def escalation_recipients(e: dict, recipients: dict[str, dict] | None) -> list[tuple[str, str]]:
+    out = []
+    for rid in e.get("escalate_ids", []):
+        r = (recipients or {}).get(rid)
+        if r and r.get("active") and r.get("email"):
+            out.append((r["email"], r.get("name") or r["email"]))
+    return out
+
+
+def load(path: Path) -> dict:
+    data = {"version": 2, "entries": []}
+    if path.exists():
+        raw = json.loads(path.read_text(encoding="utf-8") or "{}")
+        # version 1 had one global send hour – reminders without their own time take it over
+        try:
+            old = f"{int(raw['send_hour']):02d}:00" if 0 <= int(raw.get("send_hour", -1)) <= 23 else DEFAULT_SEND_TIME
+        except (TypeError, ValueError):
+            old = DEFAULT_SEND_TIME
+        data["entries"] = [normalize_entry(e, old) for e in raw.get("entries", []) if isinstance(e, dict)]
+    return data
+
+
+def save(path: Path, data: dict) -> None:
+    out = {"version": 2, "entries": [normalize_entry(e) for e in data.get("entries", [])]}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".reminders-", suffix=".json")
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        json.dump(out, fh, indent=2, ensure_ascii=False)
+    os.replace(tmp, path)
+
+
+def remove_recipient(path: Path, recipient_id: str) -> int:
+    """A recipient was deleted from the list: drop it from all reminders. Returns how many reminders changed."""
+    with LOCK:
+        data = load(path)
+        n = 0
+        for e in data["entries"]:
+            if recipient_id in e["recipient_ids"]:
+                e["recipient_ids"] = [i for i in e["recipient_ids"] if i != recipient_id]
+                n += 1
+        if n:
+            save(path, data)
+        return n
+
+
+def rename_customer(path: Path, old: str, new: str) -> int:
+    """After renaming a customer in the list: change the reminders that use the old name. Returns how many."""
+    with LOCK:
+        data = load(path)
+        n = 0
+        for e in data["entries"]:
+            if e["customer"] and e["customer"].lower() == old.lower():
+                e["customer"], n = new, n + 1
+        if n:
+            save(path, data)
+        return n
+
+
+def sort_key(e: dict):
+    return (e.get("target") or "9999", e.get("name", "").lower())
+
+
+# ----------------------------------------------------------------- schedule
+def days_left(e: dict, today: date) -> int | None:
+    t = _date(e.get("target"))
+    return (date.fromisoformat(t) - today).days if t else None
+
+
+def interval(e: dict, left: int) -> int:
+    """Days between two mails at <left> days before the due date: the row with the smallest 'before' that is still
+    >= left. Between 'start' and the first row the first row applies; when overdue, the last row."""
+    steps = [s for s in e.get("steps") or [] if s.get("every", 0) >= 1]
+    if not steps:
+        return 1
+    every = steps[0]["every"]
+    for s in steps:
+        if s["before"] >= left:
+            every = s["every"]
+    return every
+
+
+def in_window(e: dict, today: date) -> bool:
+    left = days_left(e, today)
+    return left is not None and left <= int(e.get("start") or 0)
+
+
+def is_due(e: dict, today: date, now_time: time | None = None) -> bool:
+    """Should a reminder go out on this day (and, with now_time, already now – i.e. is its send time reached)?"""
+    if not e.get("active") or not in_window(e, today):
+        return False
+    if now_time is not None and now_time < send_time_of(e):
+        return False
+    if e.get("last_error") and _date(e.get("last_attempt")) == today.isoformat():
+        return False                                    # failed today – next try tomorrow (or the ✉ button)
+    last = _date(e.get("last_sent"))
+    if not last:
+        return True
+    return (today - date.fromisoformat(last)).days >= interval(e, days_left(e, today))
+
+
+def next_send(e: dict, now: datetime) -> datetime | None:
+    """When the next mail goes out (for the web UI) – None if disabled or invalid."""
+    today = now.date()
+    if not e.get("active") or days_left(e, today) is None or not e.get("start"):
+        return None
+    at = send_time_of(e)
+    for i in range(0, SPAN_MAX + 400):
+        d = today + timedelta(days=i)
+        if is_due(e, d):
+            return datetime.combine(d, at) if i or now.time() < at else now.replace(second=0, microsecond=0)
+    return None
+
+
+def status_text(left: int) -> str:
+    if left > 1:
+        return f"noch {left} Tage"
+    if left == 1:
+        return "noch 1 Tag"
+    if left == 0:
+        return "heute fällig"
+    return "seit 1 Tag überfällig" if left == -1 else f"seit {-left} Tagen überfällig"
+
+
+def subject(e: dict, today: date) -> str:
+    """Own subject of the reminder (with placeholders) – or, if empty, "<name> [Noch N Tage]"."""
+    left = days_left(e, today) or 0
+    own = " ".join(str(e.get("subject") or "").split())
+    if own:
+        values = {k: v for k, v in _values(e, today, None).items() if k in SUBJECT_PLACEHOLDERS}
+        return _fill(own, values)[:SUBJECT_MAX]
+    if left > 0:
+        tag = f"Noch {left} Tag" if left == 1 else f"Noch {left} Tage"
+    elif left == 0:
+        tag = "Heute fällig"
+    else:
+        tag = "Überfällig seit 1 Tag" if left == -1 else f"Überfällig seit {-left} Tagen"
+    return f"{e['name']} [{tag}]"
+
+
+def _values(e: dict, today: date, base_url: str | None) -> dict:
+    left = days_left(e, today) or 0
+    target = date.fromisoformat(e["target"]).strftime("%d.%m.%Y") if e.get("target") else "–"
+    # "user_display" is not stored – it is the recipient's name, set per mail when sending / previewing
+    return {"name": e.get("name", ""), "customer": e.get("customer", ""),
+            "username": e.get("user_display") or "", "target": target, "days": str(left), "status": status_text(left),
+            "span": str(e.get("span", "")), "mailbox": e.get("mailbox", ""),
+            "link": f"{base_url.rstrip('/')}/reminders/{e.get('id', '')}" if base_url else ""}
+
+
+def _de(iso: str | None) -> str:
+    try:
+        return date.fromisoformat(str(iso)[:10]).strftime("%d.%m.%Y")
+    except (TypeError, ValueError):
+        return "–"
+
+
+def _fill(template: str, values: dict) -> str:
+    return re.sub(r"\{(\w+)\}", lambda m: values.get(m.group(1), m.group(0)), template or "")
+
+
+def render_body(e: dict, today: date, base_url: str | None = None) -> str:
+    """The text with the placeholders filled in (plain text – also the source for Markdown)."""
+    text = _fill(e.get("body") or "", _values(e, today, base_url))
+    return re.sub(r"\n{3,}", "\n\n", text).strip() + "\n"
+
+
+def render_html(e: dict, today: date, base_url: str | None = None) -> str:
+    """Markdown -> HTML mail. Placeholder values are escaped (a '<' in a name stays text), the link is clickable."""
+    import html as html_mod
+    import markdown
+    values = {k: html_mod.escape(v, quote=False) for k, v in _values(e, today, base_url).items()}
+    if values["link"]:
+        values["link"] = f"<{values['link']}>"            # Markdown autolink
+    source = re.sub(r"\n{3,}", "\n\n", _fill(e.get("body") or "", values)).strip()
+    return HTML_FRAME.replace("{content}", markdown.markdown(source, extensions=MD_EXTENSIONS))
+
+
+def render_mail(e: dict, today: date, base_url: str | None = None) -> tuple[str, bool]:
+    """(body, is_html) as it is sent."""
+    if e.get("format") == "markdown":
+        return render_html(e, today, base_url), True
+    return render_body(e, today, base_url), False
+
+
+def mark_done(e: dict, today: date, by: str) -> dict:
+    """'Done': new due date = today + span. Today counts as notified, the next mail follows the schedule."""
+    old = e.get("target")
+    e["target"] = (today + timedelta(days=int(e["span"]))).isoformat()
+    left = days_left({"target": old}, today) if old else None
+    when = "" if left is None else (" (" + status_text(left) + ")")
+    add_history(e, "done", f"due date {_de(old)}{when} → {_de(e['target'])}", by)
+    e["done_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
+    e["done_by"] = by
+    e["last_sent"] = today.isoformat()
+    e["last_error"] = None
+    return e
+
+
+# ------------------------------------------------------------------ sending
+class PartialSend(Exception):
+    def __init__(self, sent: list[str], failed: str):
+        super().__init__(failed)
+        self.sent, self.failed = sent, failed
+
+
+@dataclass
+class SendResult:
+    entry_id: str
+    name: str
+    mailbox: str
+    ok: bool
+    error: str | None = None
+
+
+class ReminderService:
+    def __init__(self, graph, store, path: Path, mailboxes: list[str], base_url: str | None = None,
+                 recipients=None):
+        self.graph = graph
+        self.store = store
+        self.path = Path(path)
+        self.mailboxes = mailboxes
+        # () -> {id: recipient} of the recipient list (read fresh for every reminder, so changes apply right away)
+        self.recipients = recipients or (lambda: {})
+        self.base_url = base_url if base_url is not None else (os.environ.get("MAILROUTER_BASE_URL") or "").strip() or None
+        self.last_escalated: list[str] = []
+
+    def send(self, e: dict, today: date) -> list[str]:
+        """One mail per recipient ({username} = their display name). Returns the addresses it went to; raises if it
+        went to nobody. Single failures are collected in the error text."""
+        index = self.recipients()
+        problems = validate_entry(e, self.mailboxes, index)
+        if problems:
+            raise ValueError("; ".join(problems))
+        sent, failed = [], []
+        targets = [(a, n, False) for a, n in resolve_recipients(e, index)]
+        if escalated(e, today):              # overdue long enough: the escalation recipients get it too
+            have = {a.lower() for a, _n, _x in targets}
+            targets += [(a, n, True) for a, n in escalation_recipients(e, index) if a.lower() not in have]
+        self.last_escalated = [a for a, _n, esc in targets if esc]
+        for addr, display, esc in targets:
+            body, is_html = render_mail({**e, "user_display": display}, today, self.base_url)
+            subj = (ESCALATION_PREFIX if esc else "") + subject(e, today)
+            try:
+                self.graph.send_mail([addr], subj[:SUBJECT_MAX], body, html=is_html, sender=e["mailbox"])
+                sent.append(addr)
+            except Exception as exc:
+                failed.append(f"{addr}: {exc}")
+        if failed and not sent:
+            raise RuntimeError("; ".join(failed))
+        if failed:
+            raise PartialSend(sent, "; ".join(failed))
+        return sent
+
+    def _record(self, entry_id: str, today: date, error: str | None, sent: bool,
+                history: tuple[str, str, str] | None = None) -> None:
+        """Write the send state back – reload first so edits made in the meantime are kept."""
+        with LOCK:
+            data = load(self.path)
+            for x in data["entries"]:
+                if x["id"] == entry_id:
+                    x["last_error"] = error
+                    x["last_attempt"] = today.isoformat()
+                    if sent:
+                        x["last_sent"] = today.isoformat()
+                        x["sent_count"] = int(x.get("sent_count") or 0) + 1
+                    if history:
+                        add_history(x, *history)
+            save(self.path, data)
+
+    def send_one(self, e: dict, today: date | None = None, by: str = "") -> SendResult:
+        today = today or today_local()
+        res = SendResult(entry_id=e["id"], name=e["name"], mailbox=e["mailbox"], ok=False)
+        sent = False
+        self.last_escalated = []
+        status = status_text(days_left(e, today) or 0)
+        try:
+            to = self.send(e, today)
+            res.ok = sent = True
+            log.info("[%s] Reminder '%s' sent to %s – %s", e["mailbox"], e["name"], ", ".join(to), status)
+            hist = ("sent", f"to {', '.join(to)} – {status}", by)
+        except PartialSend as exc:        # some got it: counts as sent (no repeat for them), the rest is reported
+            sent = True
+            res.error = f"not sent to {exc.failed}"
+            log.error("[%s] Reminder '%s' sent to %s, but not to %s", e["mailbox"], e["name"], ", ".join(exc.sent),
+                      exc.failed)
+            hist = ("partly", f"to {', '.join(exc.sent)}, failed: {exc.failed}", by)
+        except Exception as exc:
+            res.error = str(exc)
+            log.error("[%s] Reminder '%s' could not be sent: %s", e["mailbox"], e["name"], exc)
+            hist = ("failed", str(exc)[:500], by)
+        if sent and self.last_escalated:
+            log.warning("[%s] Reminder '%s' escalated to %s – %s", e["mailbox"], e["name"],
+                        ", ".join(self.last_escalated), status)
+            hist = ("escalated", hist[1] + f" (escalation: {', '.join(self.last_escalated)})", by)
+        self._record(e["id"], today, res.error, sent, hist)
+        return res
+
+    def run(self, now: datetime | None = None) -> list[SendResult]:
+        """Send every reminder whose day has come and whose send time is reached (called every minute)."""
+        now = now or datetime.now().astimezone()
+        today = now.date()
+        try:
+            entries = load(self.path)["entries"]
+        except Exception as exc:
+            log.error("Reminders could not be read (%s): %s", self.path.name, exc)
+            return []
+        results = [self.send_one(e, today) for e in sorted(entries, key=sort_key)
+                   if is_due(e, today, now.time().replace(tzinfo=None))]
+        if results:
+            log.info("Reminders: %d sent, %d failed", sum(r.ok for r in results), sum(not r.ok for r in results))
+        return results

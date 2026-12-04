@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}{{ 'New clean-up folder' if is_new else 'Clean-up ' ~ e.folder }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>{{ 'Add folder to clean up' if is_new else 'Edit clean-up' }}</h1>
+  <a class="btn ghost" href="{{ url_for('cleanup_page') }}">← Back</a>
+</div>
+
+{% if problems %}
+<div class="flash err">
+  <strong>Please check:</strong>
+  <ul>{% for p in problems %}<li>{{ p }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+
+<form method="post" class="rule-form" id="cleanupform">
+  <input type="hidden" name="_csrf" value="{{ csrf }}">
+
+  <section class="card">
+    <div class="section-head">
+      <h2>Folder</h2>
+      <button type="button" class="btn small ghost" id="reload-folders" title="Read the folders of this mailbox again">↻ Reload folders</button>
+    </div>
+    {% set known = all_mailboxes|map('lower')|list %}
+    <div class="grid cols2">
+      <label>Mailbox
+        <select name="mailbox" id="mailbox-select" required>
+          <option value="">– choose a mailbox –</option>
+          {% for m in all_mailboxes %}<option value="{{ m|lower }}" {{ 'selected' if m|lower == e.mailbox }}>{{ m }}</option>{% endfor %}
+          {% if e.mailbox and e.mailbox not in known %}<option value="{{ e.mailbox }}" selected>{{ e.mailbox }} (not configured)</option>{% endif %}
+        </select>
+      </label>
+      <div class="folder-picker" data-name="folder" data-value="{{ e.folder }}" data-required="1" data-existing-only="1">
+        <span class="field-label">Folder</span>
+        <select class="fp-select"><option value="">– choose a mailbox first –</option></select>
+        <input class="fp-input hidden" placeholder="folder path, e.g. Inbox/Monitoring">
+        <input type="hidden" name="folder" value="{{ e.folder }}">
+        <small class="fp-status muted"></small>
+      </div>
+    </div>
+    <label class="check mt"><input type="checkbox" name="subfolders" {{ 'checked' if e.subfolders }}> include all subfolders</label>
+    <small class="muted">Each subfolder is cleaned with the same age. The folders themselves are never deleted.</small>
+  </section>
+
+  <section class="card">
+    <h2>What gets deleted</h2>
+    <div class="grid cols2">
+      <label>Delete mails older than
+        <span class="inline-field"><input type="number" name="days" min="{{ days_min }}" max="{{ days_max }}" value="{{ e.days }}" required class="inline-num"> days</span>
+        <small>Measured from when the mail was received. Example: 30 = everything received more than 30 days ago.</small>
+      </label>
+      <label>How
+        <select name="mode">
+          {% for k, v in modes.items() %}<option value="{{ k }}" {{ 'selected' if e.mode == k }}>{{ v }}</option>{% endfor %}
+        </select>
+        <small><strong>Deleted Items</strong>: can be restored in Outlook (from Deleted Items, the mails go to “Recover deleted items”).
+          <strong>Permanently</strong>: not restorable by the user.</small>
+      </label>
+    </div>
+    <label class="check mt"><input type="checkbox" name="active" {{ 'checked' if e.active }}> active (included in the daily clean-up)</label>
+  </section>
+
+  <div class="form-actions">
+    <a class="btn ghost" href="{{ url_for('cleanup_page') }}">Cancel</a>
+    <button class="btn primary">Save</button>
+  </div>
+</form>
+{% endblock %}
+{% block scripts %}<script>MR.folderPickers();</script>{% endblock %}

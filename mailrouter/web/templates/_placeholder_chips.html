@@ -1,0 +1,8 @@
+{# Clickable placeholders: inserted at the cursor position of the field named `ph_field` in the same form.
+   Expects `ph_items` = {name: description}. #}
+<div class="ph-chips" data-field="{{ ph_field }}">
+  <span class="muted small">Insert:</span>
+  {% for k, v in ph_items.items() %}
+    <button type="button" class="ph-chip" data-ph="{{ '{' ~ k ~ '}' }}" title="{{ v }}">{{ '{' ~ k ~ '}' }}</button>
+  {% endfor %}
+</div>

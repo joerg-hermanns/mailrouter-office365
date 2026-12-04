@@ -1,0 +1,224 @@
+# Changelog
+
+Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
+
+## 2.20.5 – 2026-12-04
+- Project is now a Git repository: `.gitignore` keeps runtime data (`data/`), `.env` and real configuration out;
+  `.gitattributes` forces LF line endings (a CRLF `docker-entrypoint.sh` would break the container start).
+- Test data anonymized (a real device sender address replaced by a placeholder).
+
+## 2.20.4 – 2026-12-03
+- *Open mail* now uses by default the variant confirmed in a real tenant: the Outlook deeplink in the mailbox of
+  the rule with the immutable ID (`outlook.office.com/mail/<mailbox>/deeplink/read/<ID>`). Works for shared mailboxes
+  and keeps working when the mail is moved again later. A variant chosen in the link test still takes precedence.
+- Without `MAILROUTER_BASE_URL` Teams cards and `{link}` now contain this deeplink directly instead of Microsoft's
+  original webLink, so they no longer break after the move.
+- `/open/…` still checks that the mail exists and shows “Mail not found” for permanently deleted mails.
+
+## 2.20.3 – 2026-12-03
+- *Open mail* still failed in some tenants. The **link test** now also offers the direct links of the new Outlook on
+  the web (`outlook.office.com/mail/<mailbox>/id/<ID>`, `/mail/id/<ID>`, `/mail/deeplink/read/<ID>`, each with the
+  REST, EWS or immutable ID). Every variant can be chosen with *Use this variant*.
+- The link test warns when `MAILROUTER_BASE_URL` is not set – without it Teams cards and `{link}` contain Microsoft's
+  original link, which breaks once the mail is moved.
+
+## 2.20.2 – 2026-12-03
+- Fix: *Open mail* still led to “the message might have been moved or deleted”. Cause: MailRouter asks Graph for
+  immutable IDs, and Outlook on the web cannot open a webLink that contains one (known problem, especially with
+  shared mailboxes). The link is now looked up with the regular ID (translated via `translateExchangeIds` if needed)
+  and opened **in the mailbox of the rule** (`/owa/<mailbox>/?ItemID=…`), so shared mailboxes work too.
+- *Processed mails*: **Open ↗** per mail; for administrators a **link test** with all link variants side by side and
+  a button to choose the one MailRouter should use (stored in `settings.json`, `open_mail_link`).
+
+## 2.20.1 – 2026-12-02
+- Fix: the *Open mail* link in Teams cards (and `{link}` in mails, the error card) pointed to the mail where it was
+  when it was read – after the rule moved it, the link was dead. With `MAILROUTER_BASE_URL` set the link now goes to
+  MailRouter (`/open/<mailbox>/<id>`, login required), which looks up the mail's current location via its immutable ID
+  and forwards to Outlook. A permanently deleted mail shows a clear message.
+
+## 2.20.0 – 2026-11-30
+**Rules**
+- **Hit statistics** per rule: hits in the last 30 days, failed ones, last hit (column *Hits*); filters *no hit in
+  30 days*, *never hit*, *actions failed*. Kept 400 days independent of the processing history. Dashboard: rule hits
+  per day (14 days).
+- When moving: besides *mark as read* now also **Outlook categories** (added, existing ones stay), **flag** (with or
+  without due date today + N days) and **importance**.
+- New conditions: **attachments** (with / without, file name patterns like `*.pdf` or `re:…`; per sub-rule in detailed
+  rules) and **time** (weekdays and a time window of the received time, also over midnight).
+- **History** of all rule changes (who, when, which fields – old → new) with **restore** of earlier versions and of
+  deleted rules: *Rules → History* and at the bottom of the rule form (`data/rule_history.jsonl`).
+- **Simulate** on the newest real mails of the source folder (full text, headers, attachments): which rule would match
+  and what it would do – changes nothing.
+- Fix: the log line “Sender of … not in Graph 'from'” was written for every mail.
+
+**Reminders**
+- **Escalation**: N days after the due date the reminder mails also go to chosen recipients (e.g. team lead), with
+  “⚠ Eskalation:” in front of the subject.
+- **History** per reminder: created, changed (fields), sent, failed, escalated, done (old → new due date),
+  enabled/disabled, imported.
+- **Calendar export (.ics)** of the due dates of the selected mailboxes.
+- **Import** from CSV / Excel (English or German column names, sample file), rows with errors are listed.
+- Dashboard: reminders overdue / due within 7 days, grouped by customer.
+
+**Operation**
+- **Monitoring with PRTG** (Settings): endpoint `/api/prtg?token=…` for the sensor *HTTP Data Advanced* (JSON or
+  XML) and pushing to a *HTTP Push Data Advanced* sensor at a set interval – channel *Health* (0/1/2 with limits) plus
+  about 20 figures (service, last run age, mails 24 h, errors, rules, reminders, database size). Plain JSON
+  `/api/health?token=…` (HTTP 503 on error) for other monitoring tools.
+- **Backup & restore** (Settings): one ZIP with all settings and lists; restoring keeps the previous files under
+  `data/backups/`.
+
+## 2.19.0 – 2026-11-30
+- Rules: new checkbox **Mark as read when moving** (under the target folder). The mail is marked as read right
+  before it is moved to the target folder – not when it goes to the error folder or is deleted. If marking fails,
+  only a warning is logged and the mail is still moved. Shown as “✓ mark as read” in the rule list; JSON
+  export/import keeps it. Existing rules are unchanged (off).
+
+## 2.18.1 – 2026-11-30
+- Reminders page: within each mailbox the reminders are **grouped by customer** (alphabetically, a heading per
+  customer with the number of reminders; reminders without customer last). New **customer filter** next to the state
+  filter (each customer with its count, plus “without customer”); it works together with mailbox selection, search
+  and state filter. Customer names differing only in upper/lower case form one group, shown in the spelling of the
+  customer list.
+
+## 2.18.0 – 2026-11-30
+- Rules: choice **Simple** / **Detailed** per rule. *Simple* works exactly as before. *Detailed* consists of several
+  **sub-rules** (each with senders, keywords, “search in” and keyword logic like a simple rule), linked with
+  **AND / OR** and grouped in **brackets** that can be nested (up to 4 levels, at most 20 sub-rules), e.g.
+  `((1 OR 2) AND (3 OR 4)) OR 5`. Editor with *+ Sub-rule*, *+ Bracket*, *Remove bracket*, *Unwrap*; the formula is
+  shown live. Switching to Detailed takes over the simple condition as sub-rule 1; the other mode's data is kept.
+- Mailbox, inbox tab and “Only process if newsletter detected” apply to the whole rule in both modes.
+- Rule list shows the formula and the sub-rules; search covers them; rule test, JSON export/import support it.
+
+## 2.17.0 – 2026-11-30
+- Rules: new checkbox **Only process if newsletter detected** – the rule then only applies if the mail headers show a
+  newsletter / bulk mail (`List-Unsubscribe`, `List-Unsubscribe-Post`, `List-Id`, `Precedence: bulk/list`, headers of
+  mailing tools such as Mailchimp, SendGrid, Salesforce Marketing Cloud, CleverReach, `X-Campaign…`). Sender and
+  keywords must still match; other rules are not affected. The headers are only read (one Graph request) when such a
+  rule gets that far for a mail. The log line names the header found.
+- Rule list shows “📰 newsletters only”; the rule test has a checkbox “The sample mail is a newsletter”; *Sender
+  details* on the Inbox check page shows whether a mail counts as newsletter and why. JSON export/import keeps it.
+
+## 2.16.0 – 2026-11-30
+- **Daily status mail** (Settings → Notifications by e-mail): once a day at a chosen time to a chosen administrator
+  (Microsoft accounts offered in a list, any address possible). A few lines on the period since the last status mail:
+  ✅ all normal or ⚠ what needs attention; mails processed / without rule / failed, reminder mails and overdue
+  reminders, clean-up, logins, errors and warnings with the three most frequent errors, state of the service. If
+  MailRouter was off at the set time, the mail follows later that day. *Send status mail now* for a test.
+- Notification mails name the instance readably – the host of `MAILROUTER_BASE_URL` (e.g. mailrouter.company.com) or
+  `MAILROUTER_INSTANCE_NAME` – instead of the container ID, and link to MailRouter.
+
+## 2.15.0 – 2026-11-29
+- Reminders: own **subject** per reminder with the placeholders `{name}`, `{customer}`, `{days}`, `{target}` and
+  `{status}`; empty = as before “<name> [Noch N Tage]”. The form shows live what the subject will be.
+- **Clickable placeholders** below the subject and the text in the reminder form, in the template form and for the
+  default text under Settings: a click inserts the placeholder at the cursor position; pointing at it shows what it
+  stands for.
+
+## 2.14.0 – 2026-11-29
+- Reminders: **when mails are sent is now set per reminder** – “start sending N days before the due date” plus up
+  to five rows “from X days before the due date: every Y days”. Each row must have fewer days than the row above and
+  the first row may not be earlier than “start sending”; checked live in the form (wrong fields are marked and block
+  saving) and again on the server. Between “start sending” and the first row the first row's interval applies, after
+  the due date the last row's.
+- New reminders start with: start 60 days before; from 60: every 14 days, from 30: every 7, from 14: every 3,
+  from 7: every 2, from 3: daily.
+- Existing reminders keep exactly their former behaviour (start = their time span, the former fixed intervals) and
+  show these values in the form.
+- The time span is now only used by *Done* (next due date = today + time span).
+
+## 2.13.1 – 2026-11-29
+- Customers: administrators choose per customer who may pick it – all users or only chosen users (none ticked =
+  administrators only). The reminder form only suggests the customers available to the user. New column *Available
+  for* and filter on the Customers page. Existing customers stay available to all users.
+
+## 2.13.0 – 2026-11-29
+- **Mail recipients** (new page under *Mail-Reminders*, administrators only): the addresses reminders are sent to,
+  each with e-mail address, display name, *active* and who may use it (all users or chosen users). With search and
+  filter. Inactive recipients are not offered and get no mails; deleting removes them from the reminders.
+- Reminder form: recipients are picked from that list (only active entries the user may use) instead of typed in.
+  Recipients already set that the editing user may not pick stay in the reminder.
+- **Every recipient now gets an own mail**, and `{username}` is the **recipient's display name** (changed from the
+  creator's name in 2.12.2). If sending fails for some recipients, the others still get it and the error names the
+  failed addresses.
+- Addresses typed into reminders before keep working (without a display name); *Take them over into the list* on the
+  Mail recipients page moves them into the list (usable by the users who created those reminders).
+- Stored in `data/reminder_recipients.json`.
+
+## 2.12.2 – 2026-11-29
+- Reminders and templates: new placeholder `{username}` – the display name of the user who created the reminder.
+  For Microsoft accounts it is the name from Microsoft 365 / Entra ID (updated at every sign-in, looked up when the
+  mail is sent); for local users and the built-in administrator the user name. The reminder form shows it under
+  *Created by* (not editable). Reminders from before this version get the creator set when they are saved next time.
+
+## 2.12.1 – 2026-11-29
+- Settings: new section **Default text for new reminders** (administrators) – text and format (plain text or
+  Markdown) with Markdown help and preview; saved separately from the other settings, *Reset to built-in text* goes
+  back to the original. New reminders start with this text, and “restore the default text” in the reminder form uses
+  it (including the format). Existing reminders are not changed. Stored in `settings.json` (`reminder_default`).
+
+## 2.12.0 – 2026-11-29
+- Reminders: new field **Customer** – type a name or pick one from the customer list (combined input and drop-down).
+  Placeholder `{customer}` in reminder texts and templates; shown in the reminder list and included in the search.
+- New page *Mail-Reminders → Customers* (administrators only) to keep the customer list (name + optional note), with
+  search and a filter (used / not used), usage count per customer. Renaming can also update the reminders that use the
+  old name; removing a customer from the list keeps the name in reminders. Stored in `data/customers.json`.
+
+## 2.11.0 – 2026-11-29
+- **Reminder templates**: new page *Mail-Reminders → Templates* to create and edit text templates (name, text,
+  plain text or Markdown, preview with example values), with search and filter (mine, shared with me, visibility,
+  format). The owner chooses who may use a template: only them, chosen users or all users. Only the owner and
+  administrators can change or delete it; everybody it is shared with can use and duplicate it.
+- Reminder form: template search and list below the text; **Use template** copies the template's text and format into
+  the reminder (asks before replacing a different text).
+- Menu: *Reminders* and *Templates* are now under **Mail-Reminders** (Templates for administrators and power users).
+- Stored in `data/reminder_templates.json`.
+
+## 2.10.1 – 2026-11-29
+- Clean-up page: grouped by mailbox with the same mailbox selection, search and filter as Rules and Reminders
+  (active / disabled / with errors / to Deleted Items / permanently / with subfolders / deleted mails in the last run).
+  "+ Folder for this mailbox" per group; "+ Add folder" preselects the mailbox if exactly one is selected.
+
+## 2.10.0 – 2026-11-28
+- New menu structure: Dashboard · **Mail-Rules** (Rules, Processed mails, Inbox check) · Clean-up · Reminders ·
+  **App-Settings** (Settings, Logs, Users, Access). The groups open on hover, click/tap or keyboard; the group of the
+  current page is highlighted. Non-admins see only what they may use (e.g. App-Settings → Logs).
+
+## 2.9.2 – 2026-11-28
+- Reminders page: search and filter like on the Rules page – mailbox selection (remembered in the browser), search
+  over name, recipients, text, due date, state, and a filter for overdue / due within 7 days / reminders running /
+  not yet started / active / disabled / with errors. "+ New reminder" preselects the mailbox if exactly one is selected.
+
+## 2.9.1 – 2026-11-28
+- Fix: the reminder preview stayed blank from the second time on (after editing the text without saving). The
+  preview frame is now created fresh each time, after the dialog is open.
+- Script and stylesheet URLs carry the version (`?v=…`), so browsers load the new files right after an update.
+
+## 2.9.0 – 2026-11-28
+- Reminders: the text can be written in **Markdown** (choice per reminder: plain text / Markdown). Markdown is
+  converted to an HTML mail when sending; placeholder values are escaped, `{link}` becomes a clickable link.
+- **Preview** button in the reminder form: shows sender, recipients, subject and the mail as it would be sent today
+  (unsaved changes included; HTML in a sandboxed frame).
+- New dependency: `Markdown` (requirements.txt) – rebuild the container.
+
+## 2.8.2 – 2026-11-28
+- Reminders: `{link}` now points directly to the reminder (`/reminders/<id>`, with the *Done* button) instead of the
+  reminders list. Not logged in → after the login you land on that reminder.
+
+## 2.8.1 – 2026-11-28
+- Reminders: the send time is now set **per reminder** (HH:MM) instead of one global hour. The worker checks every
+  minute. Existing reminders take over the previous global hour. A failed mail is retried the next day.
+
+## 2.8.0 – 2026-11-28
+- New module **Reminders**: reminder mails per mailbox before a due date, more often the closer it gets; subject
+  `<name> [Noch N Tage]`; free recipients and text with placeholders; *Done* sets the next due date (today + time span);
+  due date and time span recalculate each other in the form; send hour configurable; visible per assigned mailbox,
+  editable by administrators and power users.
+- **Light / dark mode** per user (Auto / Light / Dark), switchable in the top bar, on *My account* and by
+  administrators in the user form.
+- Version number is now raised with every change (this file).
+
+## 2.7.0
+- Rules: JSON export/import instead of Excel, rules grouped by mailbox, mailbox selection, search and state filter.
+- Reprocess button on the Rules page, e-mail notifications for logins and errors, access list, client IP from
+  `X-Forwarded-For`, single sign-on with Entra ID, users and roles.

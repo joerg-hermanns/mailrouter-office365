@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}Rule simulation{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Rule simulation</h1>
+  <a class="btn ghost" href="{{ url_for('rules_list') }}">← Rules</a>
+</div>
+<p class="muted">Takes the newest mails of the source folder and shows which rule <strong>would</strong> match each of
+  them right now – with the complete text, the headers (newsletter check) and the attachment names, exactly like a
+  real run. <strong>Nothing is changed</strong>: no actions, nothing is moved, marked or recorded. Useful after
+  changing rules.</p>
+
+<form class="card" method="get">
+  <input type="hidden" name="run" value="1">
+  <div class="filter-row">
+    <label class="inline-select">Mailbox
+      <select name="mailbox">{% for m in boxes %}<option value="{{ m|lower }}" {{ 'selected' if m|lower == mailbox }}>{{ m }}</option>{% endfor %}</select></label>
+    <label class="inline-select">Newest
+      <span class="inline-field"><input type="number" name="top" value="{{ top }}" min="1" max="{{ simulate_max }}" class="inline-num"> mails</span></label>
+    <button class="btn primary">▶ Simulate</button>
+  </div>
+  <small class="muted">Reads every mail completely (one Graph request each, plus headers / attachments when a rule needs
+    them) – with many mails this takes a few seconds.</small>
+</form>
+
+{% if error %}<div class="flash err">{{ error }}</div>{% endif %}
+
+{% if result %}
+{% if result.rule_errors %}<div class="card warn-box"><h3>{{ result.rule_errors|length }} rule(s) skipped because of errors</h3>
+  <ul>{% for e in result.rule_errors %}<li>{{ e }}</li>{% endfor %}</ul></div>{% endif %}
+{% set hits = result.rows|selectattr('rule')|list %}
+<section class="card flush">
+  <div class="group-head"><h2>{{ result.mailbox }} <span class="muted group-count">folder {{ result.folder }} ·
+    {{ result.rows|length }} mails · {{ hits|length }} with a matching rule</span></h2></div>
+  {% if result.rows %}
+  <table class="table">
+    <thead><tr><th class="fit">Received</th><th>Mail</th><th>Would match</th><th>Then</th><th class="fit">Already</th></tr></thead>
+    <tbody>
+    {% for r in result.rows %}
+      <tr class="{{ 'has-error' if r.error }}">
+        <td class="fit small">{{ r.received|dt }}</td>
+        <td><strong>{{ r.subject or '(no subject)' }}</strong>
+          <div class="muted small">{{ sender_label(r.sender, r.sender_name) }}{% if r.tab %} · {{ TAB_LABELS.get(r.tab, r.tab) }}{% endif %}{% if r.attachments %} · 📎{% endif %}</div>
+          {% if r.error %}<div class="err-text small">⚠ {{ r.error }}</div>{% endif %}</td>
+        <td>{% if r.rule %}<a href="{{ url_for('rule_edit', rule_id=r.rule_id) }}"><strong>{{ r.rule }}</strong></a>
+            {% if r.others %}<div class="muted small" title="these rules match too, but have a lower priority">also: {{ r.others|join(', ') }}</div>{% endif %}
+          {% elif not r.error %}<span class="muted">no rule</span>{% endif %}</td>
+        <td class="small">{% if r.rule %}{% for a in r.actions %}<span class="tag {{ 'tag-del' if a == 'delete' }}">{{ a }}</span>{% endfor %}
+            → {{ target_label(r.target) }}{% if r.changes %}<div class="muted">{{ r.changes }}</div>{% endif %}{% endif %}</td>
+        <td class="fit small">{% if r.state %}{% set lbl = STATUS_LABELS.get(r.state, (r.state, 'muted')) %}<span class="pill {{ lbl[1] }}">{{ lbl[0] }}</span>{% else %}<span class="muted">–</span>{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted" style="padding:0 16px 14px">The folder is empty.</p>{% endif %}
+</section>
+{% endif %}
+{% endblock %}

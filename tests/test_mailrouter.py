@@ -1,0 +1,392 @@
+"""Tests without a real mailbox: Graph and HTTP are replaced by fakes."""
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tools"))
+
+from mailrouter import state as st  # noqa: E402
+from mailrouter.actions import get_actions  # noqa: E402
+from mailrouter.config import Config  # noqa: E402
+from mailrouter.graph import GraphError  # noqa: E402
+from mailrouter.processor import Processor  # noqa: E402
+from mailrouter.rules import MailView, load_rules, migrate_file, read_entries  # noqa: E402
+from mailrouter.templating import render  # noqa: E402
+
+CSV_HEADER = ("Active;Priority;Rule name;Senders;Keywords;Search in;Keyword logic;Actions;"
+              "Recipients;Subject;Message;Teams webhook;Webhook URL;Target folder;Error folder;Extra JSON")
+
+
+def write_csv(tmp_path, *rows, header=CSV_HEADER, mailbox="box@x.de"):
+    """Write a rules CSV; every rule gets the test mailbox unless the header already has a mailbox column."""
+    import csv as _csv
+    import io as _io
+    if mailbox and "mailbox" not in header.lower() and "postf" not in header.lower():
+        width = header.count(";") + 1
+        padded = []
+        for row in rows:
+            fields = next(_csv.reader([row], delimiter=";"))
+            fields += [""] * (width - len(fields))
+            buf = _io.StringIO()
+            _csv.writer(buf, delimiter=";", lineterminator="").writerow(fields + [mailbox])
+            padded.append(buf.getvalue())
+        rows, header = padded, header + ";Mailboxes"
+    p = tmp_path / "rules.csv"
+    p.write_text("\n".join([header, *rows]), encoding="utf-8")
+    return p
+
+
+def mail(sender="a@supplier.com", subject="Invoice 4711", body="Please find the invoice attached", id_="m1",
+         tab=None):
+    m = {"id": id_, "subject": subject, "from": {"emailAddress": {"address": sender, "name": "Supplier Ltd"}},
+         "body": {"content": body}, "bodyPreview": body[:50], "receivedDateTime": "2026-11-28T10:00:00Z",
+         "webLink": "https://outlook.office.com/x", "internetMessageId": f"<{id_}@x>"}
+    if tab:
+        m["inferenceClassification"] = tab
+    return m
+
+
+# --------------------------------------------------------------------- fakes
+class FakeGraph:
+    def __init__(self, messages, fail_move_to=None, fail_send=False):
+        self.messages = {m["id"]: m for m in messages}
+        self.folder = {m["id"]: "inbox" for m in messages}
+        self.sent, self.forwarded, self.replied = [], [], []
+        self.fail_move_to = fail_move_to
+        self.fail_send = fail_send
+        self.read, self.fail_mark_read = [], False
+
+    def update_message(self, mid, changes):
+        if self.fail_mark_read:
+            raise GraphError("ErrorAccessDenied", 403)
+        self.changes = getattr(self, "changes", []) + [(mid, changes)]
+        if changes.get("isRead"):
+            self.read.append((mid, self.folder[mid]))       # where the mail was when it got marked
+
+    def resolve_folder(self, path, create=False):
+        return path
+
+    def for_mailbox(self, mailbox):
+        return self
+
+    def delete_message(self, mid):
+        self.folder[mid] = "deleteditems"
+
+    def permanent_delete_message(self, mid):
+        self.folder[mid] = "PURGED"
+
+    def list_message_ids(self, folder_id, since):
+        return [{"id": i, "receivedDateTime": m["receivedDateTime"]}
+                for i, m in self.messages.items()
+                if self.folder[i] == "inbox" and (since is None or m["receivedDateTime"] >= since)]
+
+    def list_recent(self, folder_id, top=50):
+        return [m for i, m in self.messages.items() if self.folder[i] == "inbox"][:top]
+
+    def get_message(self, mid):
+        return self.messages[mid]
+
+    def move_message(self, mid, dest):
+        if self.fail_move_to and dest == self.fail_move_to:
+            raise GraphError("move broken", 500)
+        self.folder[mid] = dest
+
+    def send_mail(self, to, subject, body, **kw):
+        if self.fail_send:
+            raise GraphError("ErrorSendAsDenied", 403)
+        self.sent.append((to, subject, body))
+
+    def forward_message(self, mid, to, comment=""):
+        self.forwarded.append((mid, to, comment))
+
+    def reply_message(self, mid, comment, reply_all=False):
+        self.replied.append((mid, comment))
+
+
+class FakeResp:
+    def __init__(self, status):
+        self.status_code, self.text = status, ""
+
+
+class FakeHttp:
+    def __init__(self, status=202):
+        self.status, self.calls = status, []
+
+    def post(self, url, json=None, timeout=None):
+        self.calls.append((url, json))
+        return FakeResp(self.status)
+
+    def request(self, method, url, json=None, headers=None, timeout=None):
+        self.calls.append((url, json))
+        return FakeResp(self.status)
+
+
+def make_config(tmp_path, rules_file, **kw):
+    return Config(tenant_id="t", client_id="c", client_secret="s", mailbox="box@x.de",
+                  rules_file=rules_file, state_db=tmp_path / "state.sqlite", log_file=None,
+                  process_since="2026-01-01T00:00:00Z", error_folder="Errors",
+                  teams_webhooks={"IT": "https://example.invalid/hook"}, **kw)
+
+
+# ------------------------------------------------------------------ matching
+@pytest.mark.parametrize("pattern,sender,expected", [
+    ("a@supplier.com", "A@Supplier.com", True),
+    ("*@supplier.com", "x@supplier.com", True),
+    ("*@supplier.com", "x@sub.supplier.com", False),
+    ("@supplier.com", "x@sub.supplier.com", True),
+    ("re:^inv.*@", "invoice@foo.com", True),
+    ("*", "any@one.com", True),
+    ("b@supplier.com", "a@supplier.com", False),
+])
+def test_sender_patterns(tmp_path, pattern, sender, expected):
+    rs = load_rules(write_csv(tmp_path, f"yes;1;R;{pattern};;;;move;;;;;;Target;;"), get_actions())
+    assert not rs.errors
+    assert (rs.first_match(MailView.from_graph(mail(sender=sender))) is not None) is expected
+
+
+def test_keyword_all_vs_any(tmp_path):
+    rules = write_csv(
+        tmp_path,
+        'yes;1;All;*;"Invoice; Order";subject+body;ALL;move;;;;;;A;;',
+        "yes;2;SubjectOnly;*;secret;subject;ANY;move;;;;;;B;;",
+    )
+    rs = load_rules(rules, get_actions())
+    assert not rs.errors, rs.errors
+    assert rs.first_match(MailView.from_graph(mail(subject="Invoice", body="for order 1"))).name == "All"
+    assert rs.first_match(MailView.from_graph(mail(subject="Invoice", body="nothing"))) is None
+    assert rs.first_match(MailView.from_graph(mail(subject="Hello", body="secret"))) is None  # subject only
+    assert rs.first_match(MailView.from_graph(mail(subject="Top SECRET", body=""))).name == "SubjectOnly"
+
+
+def test_inbox_tab_condition(tmp_path):
+    header = CSV_HEADER + ";Inbox tab"
+    rs = load_rules(write_csv(tmp_path, "yes;1;OtherOnly;*;;;;move;;;;;;O;;;other",
+                              "yes;2;Rest;*;;;;move;;;;;;R;;;any", header=header), get_actions())
+    assert not rs.errors, rs.errors
+    assert rs.first_match(MailView.from_graph(mail(tab="other"))).name == "OtherOnly"
+    assert rs.first_match(MailView.from_graph(mail(tab="focused"))).name == "Rest"
+    assert rs.first_match(MailView.from_graph(mail())).name == "OtherOnly"  # unknown tab (no Focused Inbox) -> no filter
+
+
+def test_priority_order(tmp_path):
+    rs = load_rules(write_csv(
+        tmp_path,
+        "yes;50;Late;*;Invoice;;;move;;;;;;A;;",
+        "yes;5;Early;*@supplier.com;;;;move;;;;;;B;;",
+        "no;1;Disabled;*;;;;move;;;;;;C;;",
+    ), get_actions())
+    assert [r.name for r in rs.rules] == ["Early", "Late"]
+
+
+def test_validation_errors(tmp_path):
+    rs = load_rules(write_csv(
+        tmp_path,
+        "yes;1;NoCondition;;;;;move;;;;;;A;;",
+        "yes;2;UnknownAction;*;;;;fax;;;;;;A;;",
+        "yes;3;MailWithoutRecipients;*;;;;send_mail;;Subject;;;;A;;",
+        "yes;4;NoTarget;*;;;;move;;;;;;;;",
+        "yes;5;BrokenRegex;re:([;;;;move;;;;;;A;;",
+    ), get_actions())
+    assert not rs.rules
+    assert len(rs.errors) == 5
+
+
+def test_excel_template_is_valid():
+    rs = load_rules(ROOT / "rules.xlsx", get_actions())
+    assert not rs.errors, rs.errors
+    assert len(rs.rules) == 4  # the 'applications' row is disabled
+
+
+def test_render_placeholders():
+    ctx = {"subject": "Hello", "sender": "a@b.com"}
+    assert render("Re: {subject} from {sender} {unknown} {", ctx) == "Re: Hello from a@b.com {unknown} {"
+    assert render("{betreff} / {absender}", ctx) == "Hello / a@b.com"   # German names from v1 still work
+
+
+# ------------------------------------------------- compatibility with v1 (German)
+GERMAN_HEADER = ("Aktiv;Priorität;Regelname;Absender;Stichworte;Suchen_in;Stichwort_Logik;Aktionen;"
+                 "Empfänger;Betreff;Nachricht;Teams_Webhook;Webhook_URL;Zielordner;Fehlerordner;Extra_JSON;Löschmodus;Postfächer")
+
+
+def test_german_table_still_imports(tmp_path):
+    rs = load_rules(write_csv(tmp_path,
+                              'ja;1;Alt;*;Rechnung;Betreff;ALLE;"mail; teams";a@x.de;{betreff};;IT;;Ziel;;'
+                              '{"absender": "noreply@x.de"};;box@x.de',
+                              "ja;2;Weg;*;Status;Betreff+Text;EINE;löschen;;;;;;;;;endgültig;box@x.de",
+                              header=GERMAN_HEADER), get_actions())
+    assert not rs.errors, rs.errors
+    a, b = rs.rules
+    assert a.actions == ["send_mail", "teams"] and a.search_in == ("subject",) and a.keyword_logic == "ALL"
+    assert a.params["from"] == "noreply@x.de"
+    assert b.actions == ["delete"] and b.delete_mode == "permanent"
+
+
+def test_old_rules_json_is_migrated(tmp_path):
+    p = tmp_path / "rules.json"
+    p.write_text('{"version": 1, "rules": [{"id": "a1", "active": true, "name": "Alt", "senders": ["*"], '
+                 '"actions": ["weiterleiten", "löschen"], "recipients": ["x@y.de"], "search_in": "Betreff+Text", '
+                 '"keyword_logic": "EINE", "delete_mode": "papierkorb", "extra": {"allen_antworten": true}}]}',
+                 encoding="utf-8")
+    assert migrate_file(p) is True
+    e = read_entries(p)[0]
+    assert e["actions"] == ["forward", "delete"] and e["search_in"] == "subject+body"
+    assert e["keyword_logic"] == "ANY" and e["delete_mode"] == "trash" and e["extra"] == {"reply_all": True}
+    assert '"version": 2' in p.read_text() and list((tmp_path / "backups").glob("*.json"))
+    assert migrate_file(p) is False  # already migrated
+
+
+def test_legacy_delete_target_is_recognized(tmp_path):
+    store = st.StateStore(tmp_path / "s.sqlite")
+    store.set("m1", st.DELETED, target="::endgültig gelöscht")
+    assert store.get("m1")["target"] == st.DELETE_HARD
+
+
+# ----------------------------------------------------------------- processing
+def run(tmp_path, rules_rows, messages, http_status=202, header=None, **graph_kw):
+    rules = write_csv(tmp_path, *rules_rows, **({"header": header} if header else {}))
+    cfg = make_config(tmp_path, rules)
+    graph = FakeGraph(messages, **graph_kw)
+    http = FakeHttp(http_status)
+    store = st.StateStore(cfg.state_db)
+    proc = Processor(cfg, graph, store, http=http)
+    return proc, graph, http, store
+
+
+def test_success_moves_to_target(tmp_path):
+    proc, graph, http, store = run(tmp_path, [
+        "yes;1;Invoice;*@supplier.com;Invoice;;;forward;ap@x.de;;Please book;;;Done/Invoices;;",
+    ], [mail()])
+    stats = proc.run_once()
+    assert stats.success == 1
+    assert graph.forwarded == [("m1", ["ap@x.de"], "Please book")]
+    assert graph.folder["m1"] == "Done/Invoices"
+    assert store.get("m1")["status"] == st.DONE
+
+
+def test_mark_as_read_when_moving(tmp_path):
+    header = CSV_HEADER + ";Inbox tab;Mark as read"
+    rows = ["yes;1;Read;*;Invoice;;;move;;;;;;Done;;;any;yes",
+            "yes;2;Unread;*;;;;move;;;;;;Other;;;any;no",
+            "yes;3;Fails;*;;;;send_mail;x@x.de;S;;;;T;;;any;yes"]
+    proc, graph, *_ = run(tmp_path, rows[:2], [mail(id_="a"), mail(id_="b", subject="Hello", body="")], header=header)
+    proc.run_once()
+    assert graph.read == [("a", "inbox")] and graph.folder == {"a": "Done", "b": "Other"}
+    # a failing action: the mail goes to the error folder unread
+    proc, graph, *_ = run(tmp_path, rows[2:], [mail(id_="c")], header=header, fail_send=True)
+    proc.run_once()
+    assert graph.read == [] and graph.folder["c"] == "Errors"
+    # marking fails: only a warning, the mail is still moved
+    proc, graph, *_ = run(tmp_path, rows[:1], [mail(id_="d")], header=header)
+    graph.fail_mark_read = True
+    assert proc.run_once().success == 1 and graph.folder["d"] == "Done"
+
+
+def test_other_tab_mails_are_processed(tmp_path):
+    proc, graph, *_ = run(tmp_path, ["yes;1;R;*;;;;move;;;;;;Done;;"],
+                          [mail(id_="f", tab="focused"), mail(id_="o", tab="other")])
+    assert proc.run_once().success == 2
+    assert graph.folder == {"f": "Done", "o": "Done"}
+
+
+def test_multiple_actions(tmp_path):
+    proc, graph, http, store = run(tmp_path, [
+        'yes;1;Combo;*;Invoice;;;"send_mail; teams";boss@x.de;New: {subject};From {sender_name};IT;;Target;;',
+    ], [mail()])
+    stats = proc.run_once()
+    assert stats.success == 1
+    assert graph.sent == [(["boss@x.de"], "New: Invoice 4711", "From Supplier Ltd")]
+    url, payload = http.calls[0]
+    assert url == "https://example.invalid/hook"
+    card = payload["attachments"][0]["content"]
+    assert card["type"] == "AdaptiveCard" and card["body"][0]["text"] == "New: Invoice 4711"
+    assert graph.folder["m1"] == "Target"
+
+
+def test_failed_action_goes_to_error_folder(tmp_path):
+    proc, graph, http, store = run(tmp_path, [
+        'yes;1;Combo;*;Invoice;;;"send_mail; teams";boss@x.de;New;;IT;;Target;;',
+    ], [mail()], http_status=500)
+    stats = proc.run_once()
+    assert stats.failed == 1
+    assert graph.folder["m1"] == "Errors"
+    rec = store.get("m1")
+    assert rec["status"] == st.FAILED_MOVED
+    assert "teams" in rec["error"] and "already done: send_mail" in rec["error"]
+
+
+def test_rule_specific_error_folder(tmp_path):
+    proc, graph, *_ = run(tmp_path, ["yes;1;R;*;;;;send_mail;x@x.de;S;;;;Target;Errors/Special;"],
+                          [mail()], fail_send=True)
+    proc.run_once()
+    assert graph.folder["m1"] == "Errors/Special"
+
+
+def test_no_match_stays_and_is_not_rechecked(tmp_path):
+    proc, graph, http, store = run(tmp_path, ["yes;1;R;only@this.com;;;;move;;;;;;Target;;"], [mail()])
+    s1 = proc.run_once()
+    assert s1.no_match == 1 and graph.folder["m1"] == "inbox"
+    s2 = proc.run_once()
+    assert s2.checked == 0 and s2.skipped == 1
+
+
+def test_move_failure_retried_without_repeating_action(tmp_path):
+    proc, graph, http, store = run(tmp_path, ["yes;1;R;*;;;;send_mail;x@x.de;S;;;;Target;;"],
+                                   [mail()], fail_move_to="Target")
+    s1 = proc.run_once()
+    assert s1.move_errors == 1 and len(graph.sent) == 1
+    assert store.get("m1")["status"] == st.ACTION_OK
+    graph.fail_move_to = None
+    proc.run_once()
+    assert len(graph.sent) == 1          # the mail was NOT sent again
+    assert graph.folder["m1"] == "Target"
+    assert store.get("m1")["status"] == st.DONE
+
+
+def test_dry_run_changes_nothing(tmp_path):
+    rules = write_csv(tmp_path, "yes;1;R;*;;;;send_mail;x@x.de;S;;;;Target;;")
+    cfg = make_config(tmp_path, rules)
+    graph = FakeGraph([mail()])
+    store = st.StateStore(cfg.state_db)
+    stats = Processor(cfg, graph, store, http=FakeHttp(), dry_run=True).run_once()
+    assert stats.success == 1 and "rule 'R'" in stats.details[0]
+    assert graph.sent == [] and graph.folder["m1"] == "inbox" and store.get("m1") is None
+
+
+def test_broken_rules_file_keeps_last_good(tmp_path):
+    proc, graph, http, store = run(tmp_path, ["yes;1;R;*;;;;move;;;;;;Target;;"], [])
+    proc.reload_rules()
+    (tmp_path / "rules.csv").write_bytes(b"\xff\xfe broken")
+    assert len(proc.reload_rules().rules) == 1
+
+
+def test_inspect_explains_each_mail(tmp_path):
+    old = mail(id_="old", tab="other")
+    old["receivedDateTime"] = "2025-12-01T00:00:00Z"   # before process_since
+    proc, graph, http, store = run(tmp_path, ["yes;1;Invoices;*;Invoice;subject;;move;;;;;;Done;;"],
+                                   [old, mail(id_="new", tab="other", subject="Hello", body="")])
+    proc.run_once()
+    graph.folder["new"] = "inbox"
+    data = proc.inspect("box@x.de")
+    states = {r["id"]: (r["state"], r["tab"], r["would_match"]) for r in data["rows"]}
+    assert states["old"] == ("before_start", "other", "Invoices")
+    assert states["new"] == (st.NO_MATCH, "other", None)
+
+
+def test_stale_folder_id_is_looked_up_again(tmp_path):
+    """A folder renamed/recreated in Outlook: the cached ID is gone -> clear the cache and retry once."""
+    proc, graph, http, store = run(tmp_path, ["yes;1;R;*;;;;move;;;;;;Target;;"], [mail()])
+    calls = {"move": 0, "cleared": 0}
+    orig = graph.move_message
+
+    def move(mid, dest):
+        calls["move"] += 1
+        if calls["move"] == 1:
+            raise GraphError("ErrorItemNotFound", 404)
+        orig(mid, dest)
+    graph.move_message = move
+    graph.clear_folder_cache = lambda: calls.__setitem__("cleared", calls["cleared"] + 1)
+    assert proc.run_once().success == 1
+    assert calls == {"move": 2, "cleared": 1} and graph.folder["m1"] == "Target"

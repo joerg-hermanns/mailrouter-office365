@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}My account{% endblock %}
+{% block content %}
+<div class="page-head"><h1>My account</h1></div>
+
+<section class="card">
+  <dl class="kv">
+    <dt>User</dt><dd>{{ me.username }}{% if me.builtin %} <span class="pill muted">built-in</span>{% endif %}</dd>
+    <dt>Role</dt><dd>{{ ROLES.get(me.role, me.role) }} <span class="muted small">– {{ hints[me.role] }}</span></dd>
+    <dt>Mailboxes</dt><dd>{{ 'all' if is_admin else (mailboxes|join(', ') or 'none assigned') }}</dd>
+  </dl>
+</section>
+
+<section class="card">
+  <h2>Appearance</h2>
+  <form method="post" action="{{ url_for('set_theme') }}" class="actions">
+    <input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="next" value="{{ url_for('account') }}">
+    <div class="theme-choice">
+      {% for k, v in THEMES.items() %}
+        <label class="chip"><input type="radio" name="theme" value="{{ k }}" {{ 'checked' if theme == k }}> {{ v }}</label>
+      {% endfor %}
+    </div>
+    <button class="btn small">Save</button>
+  </form>
+  <small class="muted">Stored with your user – it applies on every device you sign in from. The button at the top switches it too.</small>
+</section>
+
+<section class="card">
+  <h2>Password</h2>
+  {% if me.builtin %}
+    <p class="muted">The built-in administrator's password is set in the <code>.env</code> file (<code>MAILROUTER_WEB_PASSWORD</code>).</p>
+  {% elif me.sso %}
+    <p class="muted">You sign in with your Microsoft account – change your password there.</p>
+  {% else %}
+  <form method="post" autocomplete="off">
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+    <div class="grid cols3">
+      <label>Current password <input type="password" name="current" required autocomplete="current-password"></label>
+      <label>New password <input type="password" name="password" required minlength="8" autocomplete="new-password"></label>
+      <label>Repeat new password <input type="password" name="password2" required autocomplete="new-password"></label>
+    </div>
+    <div class="form-actions"><button class="btn primary">Change password</button></div>
+  </form>
+  {% endif %}
+</section>
+{% endblock %}

@@ -1,0 +1,12 @@
+<dialog id="preview-dialog" class="wide-dialog">
+  <div class="section-head"><h2>Preview</h2><button type="button" class="btn small ghost" data-close>✕</button></div>
+  <dl class="kv">
+    <dt>From</dt><dd id="pv-from"></dd>
+    <dt>To</dt><dd id="pv-to"></dd>
+    <dt>Subject</dt><dd><strong id="pv-subject"></strong></dd>
+  </dl>
+  <p class="flash warn small hidden" id="pv-note"></p>
+  <iframe id="pv-html" class="mail-preview hidden" sandbox title="Mail preview"></iframe>
+  <pre id="pv-text" class="mail-preview pre hidden"></pre>
+  <p class="muted small">As the mail would look if it were sent today{{ ' – with example values for the reminder' if preview_sample }}. Unsaved changes are included.</p>
+</dialog>

@@ -1,0 +1,63 @@
+# MailRouter – base configuration
+# ${VAR} is read from environment variables (.env) so the secret is not stored in this file.
+# Everything under "Processing" can also be changed in the web UI (Settings);
+# those changes are stored in settings.json and take precedence over this file.
+
+graph:
+  tenant_id: ${MAILROUTER_TENANT_ID}
+  client_id: ${MAILROUTER_CLIENT_ID}
+  client_secret: ${MAILROUTER_CLIENT_SECRET}
+
+# Mailboxes to read (shared mailboxes work too). They are processed one after the other.
+# Each mailbox can have its own folders, otherwise the default folders below apply.
+# Can also be maintained in the web UI under Settings → Mailboxes.
+mailboxes:
+  - inbox@your-company.com
+  # - address: support@your-company.com
+  #   source: Inbox
+  #   error: Inbox/MailRouter-Errors
+  #   unmatched: Inbox/No rule
+  #   active: true
+
+# Rules – maintained in the web UI.
+# If a rules.xlsx is next to this file on first start, it is imported automatically.
+rules_file: rules.json
+
+# ------------------------------------------------------------ Processing
+folders:
+  source: Inbox                         # folder to check ("Inbox" covers both Focused and Other)
+  error: Inbox/MailRouter-Errors        # destination if an action fails
+  # unmatched: Inbox/No rule            # optional: move mails without a matching rule here
+  create_missing: true
+
+poll_interval_seconds: 300
+max_messages_per_run: 200
+
+# Mails received before this point are ignored. Empty = from the first start on.
+# process_since: 2026-11-01T00:00:00Z
+
+# After a downtime (service stopped, server off, update): which mails that arrived meanwhile are processed?
+#   all  = everything since the last processing (recommended)
+#   days = at most catch_up_days days back
+#   none = only mails that arrive after the restart
+# To reprocess the whole inbox use the button "Reprocess inbox" on the dashboard.
+catch_up: all
+catch_up_days: 7
+
+state_db: mailrouter_state.sqlite
+# How many folder levels the folder lists in the web UI show (1–50). Moving into deeper folders always works.
+folder_list_depth: 10
+
+# Keep the processing history (Processed mails) this many days (7–3650). Older entries are removed once a day.
+retention_days: 365
+
+logging:
+  file: mailrouter.log
+  level: INFO
+
+# Teams channels by name (can be maintained in the web UI under Settings)
+teams_webhooks: {}
+webhooks: {}
+# error_notification_webhook: IT alerts
+
+http_timeout_seconds: 30

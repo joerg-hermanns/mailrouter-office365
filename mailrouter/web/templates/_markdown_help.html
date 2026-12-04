@@ -1,0 +1,15 @@
+{# shared by the reminder and the template form – shown while the text format select (id="body-format") is Markdown #}
+<details class="md-help {{ '' if (t or e).format == 'markdown' else 'hidden' }}" id="md-help">
+  <summary class="small">Markdown – short help</summary>
+  <table class="table compact small">
+    <tr><td><code>**bold**</code> · <code>*italic*</code></td><td><strong>bold</strong> · <em>italic</em></td></tr>
+    <tr><td><code># Heading</code> · <code>## Smaller heading</code></td><td>headings</td></tr>
+    <tr><td><code>- item</code> or <code>1. item</code> (each on its own line)</td><td>lists</td></tr>
+    <tr><td><code>[text](https://…)</code></td><td>link with text</td></tr>
+    <tr><td><code>&gt; quote</code></td><td>quoted block</td></tr>
+    <tr><td><code>---</code></td><td>horizontal line</td></tr>
+    <tr><td><code>| A | B |</code> / <code>|---|---|</code> / <code>| 1 | 2 |</code></td><td>table</td></tr>
+    <tr><td>a single line break</td><td>stays a line break; an empty line starts a new paragraph</td></tr>
+  </table>
+  <p class="muted small">HTML tags can be used too. <code>{link}</code> becomes a clickable link.</p>
+</details>

@@ -1,0 +1,42 @@
+# Runtime data (rules, settings, users, reminders, SQLite state, backups, logs)
+data/
+*.sqlite*
+*.db
+*.log
+
+# Secrets and real configuration – only the *.example files belong in the repo
+.env
+.env.*
+!.env.example
+config.yaml
+config.yml
+!config.example.yaml
+*.pem
+*.key
+*.pfx
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.coverage
+htmlcov/
+build/
+dist/
+*.egg-info/
+
+# Editors / OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Claude Code – local settings only
+.claude/settings.local.json
+
+# Office lock files
+~$*

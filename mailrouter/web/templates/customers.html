@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block title %}Customers{% endblock %}
+{% block content %}
+<div class="page-head"><h1>Customers</h1></div>
+<p class="muted">The customer list offered in the reminder form (field <em>Customer</em>). Only administrators keep it and
+  decide per customer who may pick it (all users or chosen users). A reminder stores the customer's name – removing a customer from the list does not change
+  reminders. Use the name in reminder texts and templates with <code>{customer}</code>.</p>
+
+{% if problems %}
+<div class="flash err"><strong>Please check:</strong><ul>{% for p in problems %}<li>{{ p }}</li>{% endfor %}</ul></div>
+{% endif %}
+
+<section class="card">
+  <h2>Add customer</h2>
+  <form method="post" class="cust-add">
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+    <input name="name" value="{{ new.name }}" required maxlength="200" placeholder="Customer name" aria-label="Customer name">
+    <input name="note" value="{{ new.note }}" maxlength="500" placeholder="Note (optional, e.g. customer number)" aria-label="Note">
+    <select name="visibility" aria-label="Who may pick it" style="width:auto">
+      <option value="all" {{ 'selected' if new.visibility != 'users' }}>for all users</option>
+      <option value="users" {{ 'selected' if new.visibility == 'users' }}>only chosen users …</option>
+    </select>
+    <button class="btn primary">+ Add</button>
+  </form>
+</section>
+
+<div class="card rule-filter" id="rule-filter" data-noun="customer|customers">
+  <div class="filter-row">
+    <input type="search" id="rule-search" placeholder="Search name or note …" autocomplete="off">
+    <select id="rule-state">
+      <option value="">all customers</option>
+      <option value="tag:used">used in reminders</option>
+      <option value="tag:unused">not used</option>
+      <option value="tag:all">for all users</option>
+      <option value="tag:users">only for chosen users</option>
+    </select>
+    <span class="muted small" id="rule-count">{{ customers|length }} customers</span>
+  </div>
+</div>
+
+<section class="card flush rule-group" data-mailbox="">
+  <div class="group-head"><h2>Customer list <span class="muted group-count">{{ customers|length }} customer{{ '' if customers|length == 1 else 's' }}</span></h2></div>
+  {% if customers %}
+  <table class="table">
+    <thead><tr><th>Name</th><th>Note</th><th class="fit">Available for</th><th class="fit">Reminders</th><th class="right fit"></th></tr></thead>
+    <tbody>
+    {% for c in customers %}{% set n = usage.get(c.name|lower, 0) %}
+      <tr class="rule-row" data-search="{{ [c.name, c.note, c.users|join(' ')]|select|join(' ')|lower }}" data-state="active" data-error=""
+          data-tags="{{ 'used' if n else 'unused' }} {{ c.visibility }}">
+        <td class="main"><a href="{{ url_for('cust_edit', customer_id=c.id) }}"><strong>{{ c.name }}</strong></a></td>
+        <td class="small muted">{{ c.note }}</td>
+        <td class="fit small">{% if c.visibility == 'all' %}<span class="pill ok">all users</span>
+          {% elif c.users %}<span class="pill warn">{{ c.users|length }} user{{ '' if c.users|length == 1 else 's' }}</span><div class="muted">{{ c.users|join(', ') }}</div>
+          {% else %}<span class="pill muted">administrators only</span>{% endif %}</td>
+        <td class="fit">{% if n %}<a href="{{ url_for('reminders_page') }}" title="Search for the name on the reminders page">{{ n }}</a>{% else %}<span class="muted">–</span>{% endif %}</td>
+        <td class="right fit">
+          <div class="actions row-actions">
+            <a class="btn small" href="{{ url_for('cust_edit', customer_id=c.id) }}">Edit</a>
+            <form method="post" action="{{ url_for('cust_delete', customer_id=c.id) }}"
+                  data-confirm="Remove “{{ c.name }}” from the customer list?{{ ' ' ~ n ~ ' reminder(s) keep the name.' if n }}">
+              <input type="hidden" name="_csrf" value="{{ csrf }}"><button class="btn small danger" title="Remove">✕</button></form>
+          </div>
+        </td>
+      </tr>
+    {% endfor %}
+      <tr class="filter-empty hidden"><td colspan="5" class="empty">No customer matches the filter.</td></tr>
+    </tbody>
+  </table>
+  {% else %}
+    <p class="muted" style="padding:0 16px 14px">No customers yet – add the first one above.</p>
+  {% endif %}
+</section>
+<div class="card hidden" id="no-mailbox-selected"></div>
+{% endblock %}
+{% block scripts %}<script>MR.ruleFilter();</script>{% endblock %}

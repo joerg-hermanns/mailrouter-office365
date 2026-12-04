@@ -1,0 +1,346 @@
+"""Lean Microsoft Graph client for Office 365 mailboxes (app-only / client credentials)."""
+from __future__ import annotations
+
+import copy
+import logging
+import time
+from typing import Any, Iterator
+
+import msal
+import requests
+
+log = logging.getLogger(__name__)
+
+GRAPH = "https://graph.microsoft.com/v1.0"
+
+# Folders Graph knows by well-known names (independent of the mailbox language; German names accepted too)
+WELL_KNOWN = {
+    "inbox": "inbox", "posteingang": "inbox",
+    "archive": "archive", "archiv": "archive",
+    "deleteditems": "deleteditems", "gelöschte elemente": "deleteditems",
+    "sentitems": "sentitems", "gesendete elemente": "sentitems",
+    "junkemail": "junkemail", "junk-e-mail": "junkemail",
+    "drafts": "drafts", "entwürfe": "drafts",
+}
+
+MESSAGE_FIELDS = (
+    "id,internetMessageId,subject,from,sender,toRecipients,ccRecipients,"
+    "receivedDateTime,bodyPreview,body,hasAttachments,webLink,parentFolderId,inferenceClassification,categories"
+)
+
+
+class GraphError(Exception):
+    def __init__(self, message: str, status: int | None = None):
+        super().__init__(message)
+        self.status = status
+
+
+class GraphClient:
+    def __init__(self, tenant_id: str, client_id: str, client_secret: str,
+                 mailbox: str, timeout: int = 30, session: requests.Session | None = None):
+        self.mailbox = mailbox
+        self.timeout = timeout
+        self.session = session or requests.Session()
+        self._app = msal.ConfidentialClientApplication(
+            client_id,
+            authority=f"https://login.microsoftonline.com/{tenant_id}",
+            client_credential=client_secret,
+        )
+        self._folder_cache: dict[str, str] = {}
+
+    def for_mailbox(self, mailbox: str) -> "GraphClient":
+        """Client for another mailbox – shares token cache and HTTP session, has its own folder cache."""
+        if mailbox.lower() == self.mailbox.lower():
+            return self
+        clone = copy.copy(self)
+        clone.mailbox = mailbox
+        clone._folder_cache = {}
+        return clone
+
+    # ------------------------------------------------------------------ HTTP
+    def _token(self) -> str:
+        result = self._app.acquire_token_for_client(scopes=["https://graph.microsoft.com/.default"])
+        if "access_token" not in result:
+            raise GraphError(f"token request failed: {result.get('error_description') or result}")
+        return result["access_token"]
+
+    def request(self, method: str, url: str, *, json: Any = None, params: dict | None = None,
+                extra_headers: dict | None = None, max_retries: int = 5) -> dict | None:
+        if not url.startswith("http"):
+            url = f"{GRAPH}{url}"
+        headers = {
+            "Authorization": f"Bearer {self._token()}",
+            # Immutable IDs: a message keeps its ID even after it has been moved
+            "Prefer": 'IdType="ImmutableId", outlook.body-content-type="text"',
+        }
+        if extra_headers:
+            headers.update(extra_headers)
+        for attempt in range(max_retries + 1):
+            try:
+                resp = self.session.request(method, url, json=json, params=params,
+                                            headers=headers, timeout=self.timeout)
+            except requests.RequestException as exc:
+                if attempt == max_retries:
+                    raise GraphError(f"{method} {url}: {exc}") from exc
+                time.sleep(min(2 ** attempt, 30))
+                continue
+            if resp.status_code in (429, 500, 502, 503, 504) and attempt < max_retries:
+                wait = int(resp.headers.get("Retry-After", min(2 ** attempt, 30)))
+                log.warning("Graph %s (%s), retrying in %ss", resp.status_code, url, wait)
+                time.sleep(wait)
+                continue
+            if resp.status_code >= 400:
+                try:
+                    err = resp.json().get("error", {})
+                    msg = f"{err.get('code')}: {err.get('message')}"
+                except ValueError:
+                    msg = resp.text[:500]
+                raise GraphError(f"{method} {url} -> {resp.status_code} {msg}", resp.status_code)
+            if resp.status_code == 204 or not resp.content:
+                return None
+            return resp.json()
+        raise GraphError(f"{method} {url}: too many attempts")
+
+    def _paged(self, url: str, params: dict | None = None) -> Iterator[dict]:
+        data = self.request("GET", url, params=params)
+        while data:
+            yield from data.get("value", [])
+            next_link = data.get("@odata.nextLink")
+            data = self.request("GET", next_link) if next_link else None
+
+    @property
+    def _user(self) -> str:
+        return f"/users/{self.mailbox}"
+
+    # -------------------------------------------------------------- folders
+    def resolve_folder(self, path: str, create: bool = False) -> str:
+        """Return the folder ID for a path such as 'Inbox/Invoices/2026'."""
+        key = path.strip().strip("/").lower()
+        if key in self._folder_cache:
+            return self._folder_cache[key]
+        parts = [p.strip() for p in path.strip().strip("/").split("/") if p.strip()]
+        if not parts:
+            raise GraphError("empty folder path")
+
+        first = parts[0]
+        well_known = WELL_KNOWN.get(first.lower())
+        if well_known:
+            folder = self.request("GET", f"{self._user}/mailFolders/{well_known}", params={"$select": "id"})
+            parent_id = folder["id"]
+        else:
+            parent_id = self._find_child(None, first, create)
+
+        for name in parts[1:]:
+            parent_id = self._find_child(parent_id, name, create)
+
+        self._folder_cache[key] = parent_id
+        return parent_id
+
+    def _find_child(self, parent_id: str | None, name: str, create: bool) -> str:
+        base = f"{self._user}/mailFolders" if parent_id is None else f"{self._user}/mailFolders/{parent_id}/childFolders"
+        safe = name.replace("'", "''")
+        for f in self._paged(base, params={"$filter": f"displayName eq '{safe}'", "$select": "id,displayName"}):
+            return f["id"]
+        if not create:
+            raise GraphError(f"folder '{name}' not found")
+        log.info("Creating folder '%s'", name)
+        created = self.request("POST", base, json={"displayName": name})
+        return created["id"]
+
+    def list_folder_paths(self, max_depth: int = 50) -> list[str]:
+        """All folder paths of the mailbox, at any nesting depth (for the folder lists in the web UI).
+
+        max_depth is only a safety net against pathological trees – Outlook itself allows far less nesting.
+        As a side effect the folder IDs are cached, so moving into these folders needs no extra lookups."""
+        paths: list[str] = []
+
+        def walk(url: str, prefix: str, depth: int) -> None:
+            for f in self._paged(url, params={"$select": "id,displayName,childFolderCount", "$top": "100"}):
+                path = f"{prefix}/{f['displayName']}" if prefix else f["displayName"]
+                paths.append(path)
+                self._folder_cache[path.lower()] = f["id"]
+                if f.get("childFolderCount") and depth < max_depth:
+                    walk(f"{self._user}/mailFolders/{f['id']}/childFolders", path, depth + 1)
+
+        walk(f"{self._user}/mailFolders", "", 1)
+        return sorted(paths, key=str.lower)
+
+    def clear_folder_cache(self) -> None:
+        """Forget cached folder IDs (after folders were created, renamed or deleted in Outlook)."""
+        self._folder_cache.clear()
+
+    # ------------------------------------------------------------- messages
+    def list_message_ids(self, folder_id: str, since_iso: str | None) -> Iterator[dict]:
+        """IDs and received time only (cheap), oldest first."""
+        params = {"$select": "id,receivedDateTime", "$orderby": "receivedDateTime asc", "$top": "500"}
+        if since_iso:
+            params["$filter"] = f"receivedDateTime ge {since_iso}"
+        yield from self._paged(f"{self._user}/mailFolders/{folder_id}/messages", params=params)
+
+    def list_recent(self, folder_id: str, top: int = 50) -> list[dict]:
+        """Newest messages of a folder with a few fields (diagnostics page)."""
+        data = self.request("GET", f"{self._user}/mailFolders/{folder_id}/messages", params={
+            "$select": "id,subject,from,sender,receivedDateTime,inferenceClassification,isRead",
+            "$orderby": "receivedDateTime desc", "$top": str(min(top, 200))})
+        return (data or {}).get("value", [])
+
+    def get_headers(self, message_id: str) -> list[dict]:
+        """Internet message headers (From, Sender, Return-Path …). Only present for mails that came in via SMTP."""
+        data = self.request("GET", f"{self._user}/messages/{message_id}",
+                            params={"$select": "internetMessageHeaders"})
+        return (data or {}).get("internetMessageHeaders") or []
+
+    def get_sender_details(self, message_id: str) -> dict:
+        """Everything Graph knows about the sender of one mail (for the details view in the web UI)."""
+        return self.request("GET", f"{self._user}/messages/{message_id}", params={
+            "$select": "id,subject,receivedDateTime,from,sender,replyTo,internetMessageHeaders"}) or {}
+
+    # without IdType="ImmutableId": a webLink that contains an immutable ID cannot be opened by Outlook on the web
+    _PLAIN_IDS = {"Prefer": 'outlook.body-content-type="text"'}
+
+    def translate_id(self, immutable_id: str, target: str = "restId") -> str:
+        """Immutable ID -> the ID the mail has in its current folder."""
+        res = self.request("POST", f"{self._user}/translateExchangeIds", extra_headers=self._PLAIN_IDS,
+                           json={"inputIds": [immutable_id], "sourceIdType": "restImmutableEntryId",
+                                 "targetIdType": target}) or {}
+        items = res.get("value") or []
+        if not items or not items[0].get("targetId"):
+            raise GraphError("the mail ID could not be translated", 404)
+        return items[0]["targetId"]
+
+    def get_web_link(self, message_id: str) -> str:
+        """The current Outlook link of a mail, looked up by its immutable ID (also after it was moved).
+
+        Asked for *without* the immutable-ID preference: Outlook on the web cannot open a webLink with an immutable
+        ID ("the message might have been moved or deleted"). If Graph does not accept the immutable ID in that
+        request, it is translated to the current regular ID first."""
+        params = {"$select": "webLink"}
+        try:
+            data = self.request("GET", f"{self._user}/messages/{message_id}", params=params,
+                                extra_headers=self._PLAIN_IDS) or {}
+        except GraphError as exc:
+            if exc.status not in (400, 404):
+                raise
+            rest_id = self.translate_id(message_id)
+            data = self.request("GET", f"{self._user}/messages/{rest_id}", params=params,
+                                extra_headers=self._PLAIN_IDS) or {}
+        return data.get("webLink") or ""
+
+    def get_web_link_immutable(self, message_id: str) -> str:
+        """The webLink as Graph returns it with immutable IDs (only for the link test page)."""
+        data = self.request("GET", f"{self._user}/messages/{message_id}", params={"$select": "webLink"}) or {}
+        return data.get("webLink") or ""
+
+    def get_message(self, message_id: str) -> dict:
+        return self.request("GET", f"{self._user}/messages/{message_id}", params={"$select": MESSAGE_FIELDS})
+
+    def move_message(self, message_id: str, destination_folder_id: str) -> dict:
+        return self.request("POST", f"{self._user}/messages/{message_id}/move",
+                            json={"destinationId": destination_folder_id})
+
+    def mark_read(self, message_id: str, read: bool = True) -> None:
+        self.update_message(message_id, {"isRead": read})
+
+    def update_message(self, message_id: str, changes: dict) -> None:
+        """PATCH a message: isRead, categories, flag, importance …"""
+        self.request("PATCH", f"{self._user}/messages/{message_id}", json=changes)
+
+    def list_attachment_names(self, message_id: str) -> list[str]:
+        """File names of the real (non-inline) attachments – e.g. for rules with *.pdf."""
+        return [a.get("name") or "" for a in self._paged(f"{self._user}/messages/{message_id}/attachments",
+                                                          params={"$select": "name,isInline"})
+                if not a.get("isInline")]
+
+    def send_mail(self, to: list[str], subject: str, body: str, *, cc: list[str] | None = None,
+                  html: bool = False, sender: str | None = None) -> None:
+        message = {
+            "subject": subject,
+            "body": {"contentType": "HTML" if html else "Text", "content": body},
+            "toRecipients": [{"emailAddress": {"address": a}} for a in to],
+        }
+        if cc:
+            message["ccRecipients"] = [{"emailAddress": {"address": a}} for a in cc]
+        user = f"/users/{sender}" if sender else self._user
+        self.request("POST", f"{user}/sendMail", json={"message": message, "saveToSentItems": True})
+
+    def forward_message(self, message_id: str, to: list[str], comment: str = "") -> None:
+        self.request("POST", f"{self._user}/messages/{message_id}/forward", json={
+            "comment": comment,
+            "toRecipients": [{"emailAddress": {"address": a}} for a in to],
+        })
+
+    def reply_message(self, message_id: str, comment: str, reply_all: bool = False) -> None:
+        action = "replyAll" if reply_all else "reply"
+        self.request("POST", f"{self._user}/messages/{message_id}/{action}", json={"comment": comment})
+
+    def delete_message(self, message_id: str) -> None:
+        """Move to 'Deleted Items' – recoverable in Outlook."""
+        self.move_message(message_id, "deleteditems")
+
+    def permanent_delete_message(self, message_id: str) -> None:
+        """Delete permanently (goes to the Purges folder, no longer visible in Outlook)."""
+        self.request("POST", f"{self._user}/messages/{message_id}/permanentDelete")
+
+    # ------------------------------------------------------------ clean-up
+    def list_subfolder_ids(self, folder_id: str, max_depth: int = 50) -> list[str]:
+        """IDs of all folders below folder_id (any depth)."""
+        ids: list[str] = []
+
+        def walk(fid: str, depth: int) -> None:
+            for f in self._paged(f"{self._user}/mailFolders/{fid}/childFolders",
+                                 params={"$select": "id,childFolderCount", "$top": "100"}):
+                ids.append(f["id"])
+                if f.get("childFolderCount") and depth < max_depth:
+                    walk(f["id"], depth + 1)
+
+        walk(folder_id, 1)
+        return ids
+
+    def list_messages_before(self, folder_id: str, before_iso: str) -> Iterator[dict]:
+        """Mails of one folder received before the given time, oldest first."""
+        params = {"$select": "id,receivedDateTime", "$filter": f"receivedDateTime lt {before_iso}",
+                  "$orderby": "receivedDateTime asc", "$top": "500"}
+        yield from self._paged(f"{self._user}/mailFolders/{folder_id}/messages", params=params)
+
+    def delete_messages(self, ids: list[str], permanent: bool = False) -> tuple[int, list[str]]:
+        """Delete many mails with JSON batching (20 per request). Returns (deleted, error messages).
+
+        trash: DELETE -> Deleted Items (from Deleted Items itself: Recoverable Items, restorable in Outlook)
+        permanent: permanentDelete -> Purges, not restorable by the user. A mail that is already gone counts as deleted."""
+        deleted, errors = 0, []
+        for start in range(0, len(ids), 20):
+            chunk = ids[start:start + 20]
+            todo = {str(i): mid for i, mid in enumerate(chunk)}
+            for attempt in range(5):
+                reqs = [{"id": k, "method": "POST" if permanent else "DELETE",
+                         "url": f"{self._user}/messages/{mid}" + ("/permanentDelete" if permanent else ""),
+                         "headers": {"Prefer": 'IdType="ImmutableId"'}} for k, mid in todo.items()]
+                data = self.request("POST", "/$batch", json={"requests": reqs}) or {}
+                retry, wait = {}, 0
+                for r in data.get("responses", []):
+                    status, rid = int(r.get("status", 0)), str(r.get("id"))
+                    if rid not in todo:
+                        continue
+                    if status < 300 or status == 404:
+                        deleted += 1
+                    elif status in (429, 500, 502, 503, 504) and attempt < 4:
+                        retry[rid] = todo[rid]
+                        hdr = {k.lower(): v for k, v in (r.get("headers") or {}).items()}
+                        try:
+                            wait = max(wait, int(hdr.get("retry-after", 2 ** attempt)))
+                        except ValueError:
+                            wait = max(wait, 2 ** attempt)
+                    else:
+                        err = ((r.get("body") or {}).get("error") or {})
+                        errors.append(f"{status} {err.get('code', '')}: {err.get('message', '')}".strip())
+                answered = {str(r.get("id")) for r in data.get("responses", [])}
+                for rid in set(todo) - answered:          # should not happen – count as failed
+                    errors.append("no answer from Graph for one mail")
+                if not retry:
+                    break
+                todo = retry
+                time.sleep(min(wait, 60))
+        return deleted, errors
+
+    def set_categories(self, message_id: str, categories: list[str]) -> None:
+        self.request("PATCH", f"{self._user}/messages/{message_id}", json={"categories": categories})

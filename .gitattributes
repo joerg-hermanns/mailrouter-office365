@@ -1,0 +1,5 @@
+# Keep LF everywhere – a CRLF docker-entrypoint.sh breaks the container start
+* text=auto eol=lf
+*.xlsx binary
+*.png binary
+*.ico binary

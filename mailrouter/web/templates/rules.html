@@ -1,0 +1,195 @@
+{% extends "base.html" %}
+{% import "_reprocess.html" as reprocess with context %}
+{% block title %}Rules{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Rules</h1>
+  <div class="actions">
+    {% if can_write %}
+    <form method="post" action="{{ url_for('folders_refresh') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      <button class="btn ghost" title="Read the folders of all mailboxes again (e.g. after creating new folders in Outlook)">↻ Reload folders</button>
+    </form>
+    {% endif %}
+    {% if is_admin %}{{ reprocess.button() }}{% endif %}
+    <a class="btn ghost" href="{{ url_for('rules_simulate') }}" title="Which rule would match the newest real mails? Changes nothing.">▶ Simulate</a>
+    <a class="btn ghost" href="{{ url_for('rules_history') }}" title="All changes to the rules – restore earlier versions or deleted rules">History</a>
+    <a class="btn ghost" id="export-link" href="{{ url_for('rules_export') }}" data-base="{{ url_for('rules_export') }}"
+       title="Download the rules of the selected mailboxes as a JSON file">Export (JSON)</a>
+    {% if can_write and all_mailboxes %}
+    <button class="btn ghost" onclick="document.getElementById('import').showModal()">Import …</button>
+    <a class="btn primary" id="new-rule-link" href="{{ url_for('rule_edit') }}" data-base="{{ url_for('rule_edit') }}">+ New rule</a>
+    {% endif %}
+  </div>
+</div>
+<p class="muted">Rules are evaluated by priority (ascending) – the <strong>first matching</strong> rule is executed. Changes apply from the next run.</p>
+{% if is_admin %}{{ reprocess.banner() }}{% endif %}
+{% if not is_admin %}
+<p class="muted small">You see the rules of {{ 'your mailbox' if all_mailboxes|length == 1 else 'your mailboxes' }}:
+  {{ all_mailboxes|join(', ') or 'none assigned – ask an administrator' }}{% if not can_write %} (read-only){% endif %}.</p>
+{% endif %}
+
+{% if groups %}
+<div class="card rule-filter" id="rule-filter">
+  {% if groups|length > 1 %}
+  <div class="filter-row">
+    <span class="muted small filter-label">Mailboxes</span>
+    <div class="chips" id="mbx-chips">
+      {% for g in groups %}
+      <label class="chip-toggle {{ 'orphan' if not g.configured }}" title="{{ g.entries|length }} rule(s)">
+        <input type="checkbox" value="{{ g.mailbox }}" checked> {{ g.label }} <span class="muted">{{ g.entries|length }}</span></label>
+      {% endfor %}
+    </div>
+    <span class="filter-links small"><a href="#" data-mbx="all">all</a> · <a href="#" data-mbx="none">none</a></span>
+  </div>
+  {% endif %}
+  <div class="filter-row">
+    <input type="search" id="rule-search" placeholder="Search name, sender, keyword, action, folder, recipient …" autocomplete="off">
+    <select id="rule-state">
+      <option value="">all rules</option>
+      <option value="active">active only</option>
+      <option value="inactive">disabled only</option>
+      <option value="error">with errors</option>
+      <option value="tag:nohits">no hit in {{ stats_days }} days</option>
+      <option value="tag:never">never hit</option>
+      <option value="tag:failing">actions failed in {{ stats_days }} days</option>
+    </select>
+    <span class="muted small" id="rule-count">{{ total }} rules</span>
+  </div>
+</div>
+{% endif %}
+
+{% for g in groups %}
+<section class="card flush rule-group" data-mailbox="{{ g.mailbox }}">
+  <div class="group-head">
+    <h2>{{ g.label }}
+      {% if not g.configured %}<span class="pill err small">{{ 'not configured – rules are skipped' if g.mailbox else 'rules are skipped until a mailbox is set' }}</span>{% endif %}
+      <span class="muted small group-count">{{ g.entries|length }} {{ 'rule' if g.entries|length == 1 else 'rules' }}</span></h2>
+    {% if g.configured and can_edit(g.mailbox) %}
+      <a class="btn small ghost" href="{{ url_for('rule_edit', mailbox=g.mailbox) }}">+ Rule for this mailbox</a>
+    {% endif %}
+  </div>
+  <table class="table rules">
+    <thead><tr>
+      <th class="fit">Prio</th><th>Rule</th><th>Condition</th><th>Actions</th><th>Target</th>
+      <th class="fit" title="Mails this rule handled in the last {{ stats_days }} days">Hits</th><th class="right fit"></th>
+    </tr></thead>
+    <tbody>
+    {% for e in g.entries %}
+      {% set probs = problems.get(e.id) %}
+      {% set s = stats.get(e.id, {}) %}
+      {% set stag = [] %}
+      {% if not s.get('hits') %}{% set _ = stag.append('nohits') %}{% endif %}
+      {% if not s.get('total') %}{% set _ = stag.append('never') %}{% endif %}
+      {% if s.get('failed') %}{% set _ = stag.append('failing') %}{% endif %}
+      {% set when = describe_time(e.days, e.time_from, e.time_to) %}
+      {% set search = [e.name, e.senders|join(' '), e.keywords|join(' '), e.actions|join(' '), e.target_folder,
+                       e.error_folder, e.recipients|join(' '), e.subject, e.teams_webhook, e.webhook_url, e.priority|string,
+                       'newsletter' if e.newsletter_only else '', 'mark as read' if e.mark_read else '',
+                       ('detailed ' ~ (condition_leaves(e.condition)|map(attribute='senders')|map('join', ' ')|join(' ')) ~ ' '
+                        ~ (condition_leaves(e.condition)|map(attribute='keywords')|map('join', ' ')|join(' '))) if e.mode == 'detailed' else '']|select|join(' ')|lower %}
+      <tr class="rule-row {{ 'inactive' if not e.active }} {{ 'has-error' if probs }}" data-search="{{ search }}"
+          data-state="{{ 'active' if e.active else 'inactive' }}" data-error="{{ '1' if probs else '' }}" data-tags="{{ stag|join(' ') }}">
+        <td class="num fit">{{ e.priority }}</td>
+        <td class="main">
+          <a href="{{ url_for('rule_edit', rule_id=e.id) }}"><strong>{{ e.name or '(unnamed)' }}</strong></a>
+          {% if not e.active %}<span class="pill muted">disabled</span>{% endif %}
+          {% if probs %}<div class="err-text small">⚠ {{ probs|join('; ') }}</div>{% endif %}
+        </td>
+        <td class="small cond">
+          {% if e.newsletter_only %}<div><span class="tag" title="only if the mail headers show a newsletter">📰 newsletters only</span></div>{% endif %}
+          {% if e.inbox_tab != 'any' %}<div><span class="muted">Inbox tab:</span> {{ inbox_tabs.get(e.inbox_tab, e.inbox_tab) }}</div>{% endif %}
+          {% if when %}<div><span class="tag" title="only for mails received at these times">🕒 {{ when }}</span></div>{% endif %}
+          {% if e.mode != 'detailed' and (e.attachment != 'any' or e.attachment_names) %}<div><span class="tag">📎
+            {{ 'no attachments' if e.attachment == 'no' else (e.attachment_names|join(', ') if e.attachment_names else 'with attachments') }}</span></div>{% endif %}
+          {% if e.mode == 'detailed' %}
+          <div><span class="tag">Detailed</span> <code>{{ describe_condition(e.condition) or '–' }}</code></div>
+          <ol class="cond-list">{% for c in condition_leaves(e.condition) %}
+            <li><span class="muted">From:</span> {{ c.senders|join(', ') or 'anyone' }}{% if c.keywords %} ·
+              <span class="muted">{{ 'all' if c.keyword_logic == 'ALL' else 'any' }} of:</span> {{ c.keywords|join(', ') }}{% endif %}
+              {% if c.attachment == 'no' %} · 📎 none{% elif c.attachment_names %} · 📎 {{ c.attachment_names|join(', ') }}{% elif c.attachment == 'yes' %} · 📎 yes{% endif %}</li>
+          {% endfor %}</ol>
+          {% else %}
+          <div><span class="muted">From:</span> {{ e.senders|join(', ') or 'anyone' }}</div>
+          {% if e.keywords %}<div><span class="muted">{{ 'All' if e.keyword_logic == 'ALL' else 'Any' }} of:</span>
+            {{ e.keywords|join(', ') }} <span class="muted">({{ e.search_in }})</span></div>{% endif %}
+          {% endif %}
+        </td>
+        <td>{% for a in e.actions %}<span class="tag {{ 'tag-del' if a == 'delete' }}">{{ a }}</span>{% endfor %}</td>
+        <td class="small target">{% if 'delete' in e.actions %}🗑 {{ 'delete permanently' if e.delete_mode == 'permanent' else 'Deleted Items' }}{% else %}{{ e.target_folder }}{% if e.mark_read %}<div class="muted" title="marked as read when moved">✓ mark as read</div>{% endif %}
+          {% if e.categories %}<div class="muted" title="Outlook categories added when moved">🏷 {{ e.categories|join(', ') }}</div>{% endif %}
+          {% if e.flag %}<div class="muted">🚩 {{ 'due in ' ~ e.flag_days ~ ' d' if e.flag == 'due' else 'flagged' }}</div>{% endif %}
+          {% if e.importance %}<div class="muted">❗ importance {{ e.importance }}</div>{% endif %}{% endif %}</td>
+        <td class="fit small num" title="{{ s.get('total', 0) }} hit(s) in total{{ ', last ' ~ (s.last_hit|dt) if s.get('last_hit') }}{{ ', ' ~ s.failed ~ ' failed' if s.get('failed') }}">
+          {% if s.get('hits') %}<strong>{{ s.hits }}</strong>{% else %}<span class="muted">0</span>{% endif %}
+          {% if s.get('failed') %}<div class="err-text">✗ {{ s.failed }}</div>{% endif %}
+          <div class="muted">{{ s.last_hit|dt|truncate(10, True, '') if s.get('last_hit') else 'never' }}</div></td>
+        <td class="right fit">
+          {% if can_edit(e.mailbox) %}
+          <form method="post" action="{{ url_for('rule_op', rule_id=e.id, op='toggle') }}" class="inline">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <button class="btn small ghost" title="{{ 'Disable' if e.active else 'Enable' }}">{{ 'Off' if e.active else 'On' }}</button>
+          </form>
+          <form method="post" action="{{ url_for('rule_op', rule_id=e.id, op='duplicate') }}" class="inline">
+            <input type="hidden" name="_csrf" value="{{ csrf }}"><button class="btn small ghost" title="Duplicate">⧉</button>
+          </form>
+          <form method="post" action="{{ url_for('rule_op', rule_id=e.id, op='delete') }}" class="inline"
+                onsubmit="return confirm('Really delete rule “{{ e.name|e }}”?')">
+            <input type="hidden" name="_csrf" value="{{ csrf }}"><button class="btn small danger" title="Delete">✕</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+    {% else %}
+      <tr class="group-empty"><td colspan="7" class="empty">No rules for this mailbox yet.{% if g.configured and can_edit(g.mailbox) %}
+        <a href="{{ url_for('rule_edit', mailbox=g.mailbox) }}">Create one</a>.{% endif %}</td></tr>
+    {% endfor %}
+      <tr class="filter-empty hidden"><td colspan="7" class="empty">No rule in this mailbox matches the filter.</td></tr>
+    </tbody>
+  </table>
+</section>
+{% else %}
+<div class="card"><p class="empty">{% if is_admin %}No mailbox configured yet – add one under <a href="{{ url_for('settings') }}">Settings</a>.{% else %}No mailbox is assigned to your user – ask an administrator.{% endif %}</p></div>
+{% endfor %}
+<div class="card hidden" id="no-mailbox-selected"><p class="empty">No mailbox selected – tick one above.</p></div>
+
+<section class="card">
+  <h2>Test rules</h2>
+  <p class="muted small">Checks a sample mail against the saved active rules – without mailbox access.</p>
+  <form id="testform" class="grid test-grid">
+    <label>Sender <input name="sender" placeholder="invoice@supplier.com" required></label>
+    <label>Subject <input name="subject" placeholder="Invoice 2026-4711"></label>
+    <label>Mailbox <select name="mailbox">{% for m in all_mailboxes %}<option>{{ m }}</option>{% endfor %}</select></label>
+    <label>Inbox tab <select name="inbox_tab"><option value="focused">Focused</option><option value="other">Other</option></select></label>
+    <label class="check span2"><input type="checkbox" name="newsletter"> The sample mail is a newsletter
+      <span class="muted small">(stands in for the mail headers, which a sample mail doesn't have)</span></label>
+    <label class="span2">Body <textarea name="body" rows="2" placeholder="optional"></textarea></label>
+    <div><button class="btn primary">Test</button></div>
+    <div id="testresult" class="span2"></div>
+  </form>
+</section>
+
+{% if is_admin %}{{ reprocess.dialog() }}{% endif %}
+
+<dialog id="import" class="card">
+  <form method="post" action="{{ url_for('rules_import') }}" enctype="multipart/form-data">
+    <h2>Import rules</h2>
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+    <p class="muted small">A JSON file exported from MailRouter (“Export (JSON)”). Excel/CSV files from older versions are still accepted.</p>
+    <input type="file" name="file" accept=".json,application/json,.xlsx,.csv" required>
+    <label>Mailbox for imported rules without one
+      <select name="assign_mailbox">
+        {% for m in all_mailboxes if can_edit(m) %}<option value="{{ m }}">{{ m }}</option>{% endfor %}
+        {% if is_admin %}<option value="">none – I will assign them myself (rules are skipped until then)</option>{% endif %}
+      </select></label>
+    {% if not is_admin %}<p class="muted small">Rules for other mailboxes in the file are skipped.</p>{% endif %}
+    <label class="radio"><input type="radio" name="mode" value="append" checked> Add to the existing rules</label>
+    <label class="radio"><input type="radio" name="mode" value="replace"> Replace all existing rules{% if not is_admin %} of your mailboxes{% endif %} <span class="muted">(a backup is kept)</span></label>
+    <div class="actions right">
+      <button type="button" class="btn ghost" onclick="this.closest('dialog').close()">Cancel</button>
+      <button class="btn primary">Import</button>
+    </div>
+  </form>
+</dialog>
+{% endblock %}
+{% block scripts %}<script>MR.ruleTest(); MR.ruleFilter();</script>{% endblock %}

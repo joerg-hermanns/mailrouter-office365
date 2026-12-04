@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block title %}{{ 'New template' if is_new else t.name }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>{{ 'New template' if is_new else ('Template' if readonly else 'Edit template') }}</h1>
+  <a class="btn ghost" href="{{ url_for('tpl_list') }}">← Back</a>
+</div>
+
+{% if problems %}
+<div class="flash err">
+  <strong>Please check:</strong>
+  <ul>{% for p in problems %}<li>{{ p }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+{% if readonly %}<div class="flash warn">This template belongs to {{ t.owner }} – you may use it, but not change it.
+  <a href="{{ url_for('tpl_edit', copy=t.id) }}">Duplicate</a> it to get your own copy.</div>{% endif %}
+
+<form method="post" class="rule-form" id="templateform">
+  <input type="hidden" name="_csrf" value="{{ csrf }}">
+  {# sample values for the preview only #}
+  <input type="hidden" name="name" value="{{ t.name or 'Example reminder' }}">
+  <input type="hidden" name="target" value="{{ sample_target }}">
+  <input type="hidden" name="span" value="30">
+  <input type="hidden" name="mailbox" value="{{ sample_mailbox }}">
+  <input type="hidden" name="sample" value="1">
+  <input type="hidden" name="customer" value="Example Customer Ltd">
+  <fieldset class="plain" {{ 'disabled' if readonly }}>
+  <section class="card full">
+    <h2>Template</h2>
+    <label>Name
+      <input name="tpl_name" value="{{ t.name }}" required maxlength="200" placeholder="e.g. Certificate renewal">
+    </label>
+    <div class="section-head mt">
+      <label class="inline-select">Text format
+        <select name="format" id="body-format">
+          {% for k, v in formats.items() %}<option value="{{ k }}" {{ 'selected' if t.format == k }}>{{ v }}</option>{% endfor %}
+        </select>
+      </label>
+      <button type="button" class="btn small" id="preview-btn" data-url="{{ url_for('reminder_preview') }}" data-id="">👁 Preview</button>
+    </div>
+    <label>Text
+      <textarea name="body" rows="14" required>{{ t.body }}</textarea>
+    </label>
+    {% with ph_field="body", ph_items=placeholders %}{% include "_placeholder_chips.html" %}{% endwith %}
+    <small class="muted ph-help">Click a placeholder to insert it at the cursor; point at it to see what it stands for.</small>
+    {% include "_markdown_help.html" %}
+  </section>
+
+  <section class="card full">
+    <h2>Who may use it</h2>
+    {% for k, v in visibility.items() %}
+      <label class="radio"><input type="radio" name="visibility" value="{{ k }}" {{ 'checked' if t.visibility == k }}> {{ v|capitalize }}</label>
+    {% endfor %}
+    <div id="tpl-users" class="mt {{ '' if t.visibility == 'users' else 'hidden' }}">
+      <div class="filter-row"><input type="search" id="tpl-user-search" placeholder="Find user …" autocomplete="off" style="max-width:320px"></div>
+      <div class="mbx-checks" id="tpl-user-list">
+        {% for u in usernames %}
+          <label class="check" data-user="{{ u|lower }}"><input type="checkbox" name="users" value="{{ u }}" {{ 'checked' if u in t.users }}> {{ u }}</label>
+        {% else %}<p class="muted">There are no other users yet.</p>{% endfor %}
+      </div>
+    </div>
+    <p class="muted small">Owner: <strong>{{ t.owner }}</strong>. Administrators always see all templates. Only the owner and
+      administrators can change or delete a template; everybody it is shared with can use and duplicate it.</p>
+  </section>
+  </fieldset>
+
+  <div class="form-actions">
+    <a class="btn ghost" href="{{ url_for('tpl_list') }}">{{ 'Back' if readonly else 'Cancel' }}</a>
+    {% if not readonly %}<button class="btn primary">Save</button>{% endif %}
+  </div>
+</form>
+{% include "_preview_dialog.html" %}
+{% endblock %}
+{% block scripts %}<script>MR.templateForm();</script>{% endblock %}

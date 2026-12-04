@@ -1,0 +1,531 @@
+"""Web UI: login, CSRF, create/edit/delete rules, import/export, settings, logs, inbox check."""
+import io
+import json
+import re
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tests"))
+
+from mailrouter.config import Config  # noqa: E402
+from mailrouter.rules import read_entries  # noqa: E402
+from mailrouter.web import create_app  # noqa: E402
+
+
+@pytest.fixture
+def app(tmp_path, monkeypatch):
+    monkeypatch.setenv("MAILROUTER_WEB_PASSWORD", "secret")
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    (tmp_path / "config.yaml").write_text(
+        "graph: {tenant_id: t, client_id: c, client_secret: s}\nmailbox: box@x.de\n"
+        "teams_webhooks: {Sales: 'https://example.invalid/v'}\n", encoding="utf-8")
+    (tmp_path / "mailrouter.log").write_text(
+        "2026-11-28 10:00:00,000 INFO    mailrouter.processor: Run finished\n"
+        "2026-11-28 10:00:01,000 ERROR   mailrouter.processor: Broken\nTraceback line\n", encoding="utf-8")
+    a = create_app(tmp_path / "config.yaml")
+    a.config["TESTING"] = True
+    return a
+
+
+def csrf_of(client):
+    html = client.get("/login").get_data(as_text=True)
+    return re.search(r'name="_csrf" value="([^"]+)"', html).group(1)
+
+
+@pytest.fixture
+def client(app):
+    c = app.test_client()
+    token = csrf_of(c)
+    r = c.post("/login", data={"username": "admin", "password": "secret", "_csrf": token})
+    assert r.status_code == 302
+    with c.session_transaction() as s:
+        c.csrf = s["csrf"]
+    return c
+
+
+def test_requires_login(app):
+    c = app.test_client()
+    assert c.get("/rules").status_code == 302
+    assert c.get("/healthz").status_code == 200
+
+
+def test_wrong_password_and_csrf(app):
+    c = app.test_client()
+    token = csrf_of(c)
+    r = c.post("/login", data={"username": "admin", "password": "wrong", "_csrf": token})
+    assert "Wrong username or password" in r.get_data(as_text=True)
+    assert c.post("/login", data={"username": "admin", "password": "secret"}).status_code == 400  # no token
+
+
+def test_create_edit_toggle_delete_rule(client, tmp_path):
+    form = {"_csrf": client.csrf, "name": "Invoices", "priority": "10", "active": "on",
+            "senders": "*@supplier.com\n@partner.com", "keywords": "Invoice", "search_in": "subject",
+            "keyword_logic": "ANY", "inbox_tab": "other", "actions": ["teams", "send_mail"], "teams_webhook": "Sales",
+            "recipients": "a@x.de, b@x.de", "subject": "New: {subject}", "target_folder": "Done",
+            "mailbox": "box@x.de"}
+    r = client.post("/rules/new", data=form)
+    assert r.status_code == 302
+    entries = read_entries(tmp_path / "rules.json")
+    assert len(entries) == 1
+    e = entries[0]
+    assert e["senders"] == ["*@supplier.com", "@partner.com"] and e["inbox_tab"] == "other"
+    assert e["recipients"] == ["a@x.de", "b@x.de"] and e["actions"] == ["teams", "send_mail"]
+
+    page = client.get("/rules").get_data(as_text=True)
+    assert "Invoices" in page and 'class="pill muted">disabled' not in page and "Other only" in page
+
+    client.post(f"/rules/{e['id']}", data={**form, "name": "Invoices new"})
+    assert read_entries(tmp_path / "rules.json")[0]["name"] == "Invoices new"
+    assert list((tmp_path / "backups").glob("rules-*.json"))  # backup created
+
+    client.post(f"/rules/{e['id']}/toggle", data={"_csrf": client.csrf})
+    assert read_entries(tmp_path / "rules.json")[0]["active"] is False
+    client.post(f"/rules/{e['id']}/duplicate", data={"_csrf": client.csrf})
+    assert len(read_entries(tmp_path / "rules.json")) == 2
+    client.post(f"/rules/{e['id']}/delete", data={"_csrf": client.csrf})
+    assert [x["name"] for x in read_entries(tmp_path / "rules.json")] == ["Invoices new (copy)"]
+
+
+def test_invalid_rule_is_not_saved_without_force(client, tmp_path):
+    form = {"_csrf": client.csrf, "name": "Broken", "priority": "5", "active": "on", "senders": "*",
+            "actions": ["send_mail"], "target_folder": "X", "mailbox": "box@x.de"}
+    r = client.post("/rules/new", data=form)
+    assert r.status_code == 200 and "Recipients" in r.get_data(as_text=True)
+    assert not (tmp_path / "rules.json").exists()
+    client.post("/rules/new", data={**form, "force": "1"})
+    assert len(read_entries(tmp_path / "rules.json")) == 1
+
+
+def test_rule_test_endpoint(client):
+    client.post("/rules/new", data={"_csrf": client.csrf, "name": "R", "priority": "1", "active": "on",
+                                     "senders": "@supplier.com", "actions": ["move"], "target_folder": "Z",
+                                     "mailbox": "box@x.de"})
+    r = client.post("/rules/test", data={"_csrf": client.csrf, "sender": "x@supplier.com", "subject": "Hi"}).get_json()
+    assert r["first"]["name"] == "R"
+    r = client.post("/rules/test", data={"_csrf": client.csrf, "sender": "x@other.com"}).get_json()
+    assert r["first"] is None
+
+
+def test_json_export_and_import_roundtrip(client, tmp_path):
+    # an Excel file from an older version can still be imported once ...
+    xlsx = (ROOT / "rules.xlsx").read_bytes()
+    r = client.post("/rules/import", data={"_csrf": client.csrf, "mode": "replace",
+                                           "file": (io.BytesIO(xlsx), "rules.xlsx")},
+                    content_type="multipart/form-data")
+    assert r.status_code == 302
+    entries = read_entries(tmp_path / "rules.json")
+    assert len(entries) == 5 and sum(e["active"] for e in entries) == 4
+    assert client.get("/rules/export.xlsx").status_code == 404          # ... but export is JSON only
+    out = client.get("/rules/export.json")
+    assert out.status_code == 200 and out.mimetype == "application/json"
+    assert "attachment" in out.headers["Content-Disposition"] and ".json" in out.headers["Content-Disposition"]
+    data = json.loads(out.data)
+    assert data["version"] == 2 and len(data["rules"]) == 5
+    # re-import the JSON export: same rules again
+    r = client.post("/rules/import", data={"_csrf": client.csrf, "mode": "replace",
+                                           "file": (io.BytesIO(out.data), "export.json")},
+                    content_type="multipart/form-data")
+    assert r.status_code == 302
+    again = read_entries(tmp_path / "rules.json")
+    assert [e["name"] for e in again] == [e["name"] for e in entries]
+    bad = client.post("/rules/import", data={"_csrf": client.csrf, "mode": "append",
+                                             "file": (io.BytesIO(b"{not json"), "x.json")},
+                      content_type="multipart/form-data", follow_redirects=True)
+    assert "could not be read" in bad.get_data(as_text=True)
+    assert len(read_entries(tmp_path / "rules.json")) == 5
+    wrong = client.post("/rules/import", data={"_csrf": client.csrf, "mode": "append",
+                                               "file": (io.BytesIO(b"x"), "rules.txt")},
+                        content_type="multipart/form-data", follow_redirects=True)
+    assert "JSON file exported from MailRouter" in wrong.get_data(as_text=True)
+
+
+def test_rules_grouped_by_mailbox_with_filter_and_export_per_mailbox(tmp_path, monkeypatch):
+    monkeypatch.setenv("MAILROUTER_WEB_PASSWORD", "secret")
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    (tmp_path / "config.yaml").write_text("graph: {tenant_id: t, client_id: c, client_secret: s}\n"
+                                          "mailboxes: [a@x.de, b@x.de, c@x.de]\n", encoding="utf-8")
+    from mailrouter.rules import new_entry, save_entries
+    save_entries(tmp_path / "rules.json", [
+        {**new_entry(), "name": "Invoices A", "mailbox": "a@x.de", "actions": ["move"], "target_folder": "Z",
+         "senders": ["*@supplier.com"], "priority": 1},
+        {**new_entry(), "name": "Tickets B", "mailbox": "b@x.de", "actions": ["move"], "target_folder": "Z",
+         "priority": 2},
+        {**new_entry(), "name": "Old box rule", "mailbox": "gone@x.de", "actions": ["move"], "target_folder": "Z",
+         "priority": 3}])
+    c = create_app(tmp_path / "config.yaml").test_client()
+    c.post("/login", data={"username": "admin", "password": "secret", "_csrf": csrf_of(c)})
+    html = c.get("/rules").get_data(as_text=True)
+    # one section per mailbox, in the configured order, also for c@x.de without rules; the orphan last
+    order = [html.index(f'class="card flush rule-group" data-mailbox="{m}"')
+             for m in ("a@x.de", "b@x.de", "c@x.de", "gone@x.de")]
+    assert order == sorted(order)
+    assert "No rules for this mailbox yet" in html and "not configured – rules are skipped" in html
+    assert html.count('type="checkbox" value=') == 4 and 'id="rule-search"' in html
+    assert 'data-search="invoices a *@supplier.com move z' in html
+    assert re.search(r'href="/rules/new\?mailbox=b(@|%40)x\.de"', html)
+    # "+ Rule for this mailbox" preselects it
+    form = c.get("/rules/new?mailbox=b@x.de").get_data(as_text=True)
+    assert '<option value="b@x.de" selected>' in form
+    # export only selected mailboxes
+    data = json.loads(c.get("/rules/export.json?mailbox=a@x.de").data)
+    assert [e["name"] for e in data["rules"]] == ["Invoices A"]
+    assert len(json.loads(c.get("/rules/export.json").data)["rules"]) == 3
+
+
+def test_settings_are_saved_as_overrides(client, tmp_path):
+    r = client.post("/settings", data={
+        "_csrf": client.csrf, "source": "Inbox", "error": "Errors", "unmatched": "",
+        "poll_interval_seconds": "120", "max_messages_per_run": "50", "log_level": "DEBUG",
+        "teams_name": ["IT", ""], "teams_url": ["https://example.invalid/it", ""], "create_missing": "on",
+        "mbx_address": ["box@x.de", "support@x.de", ""], "mbx_source": ["", "Inbox/Support", ""],
+        "mbx_error": ["", "", ""], "mbx_unmatched": ["", "", ""], "mbx_active": ["0"],
+        "catch_up": "days", "catch_up_days": "14"})
+    assert r.status_code == 302
+    cfg = Config.load(tmp_path / "config.yaml")
+    assert cfg.poll_interval_seconds == 120 and cfg.error_folder == "Errors"
+    assert cfg.catch_up == "days" and cfg.catch_up_days == 14
+    assert cfg.teams_webhooks == {"IT": "https://example.invalid/it"}  # replaced, not merged
+    assert [(m.address, m.active) for m in cfg.mailboxes] == [("box@x.de", True), ("support@x.de", False)]
+    assert cfg.source_for(cfg.mailboxes[1]) == "Inbox/Support"
+    dup = client.post("/settings", data={"_csrf": client.csrf, "source": "P", "error": "F",
+                                         "poll_interval_seconds": "60", "max_messages_per_run": "10",
+                                         "mbx_address": ["a@x.de", "A@x.de"], "mbx_source": ["", ""],
+                                         "mbx_error": ["", ""], "mbx_unmatched": ["", ""]}, follow_redirects=True)
+    assert "listed twice" in dup.get_data(as_text=True)
+    bad = client.post("/settings", data={"_csrf": client.csrf, "source": "", "error": "x",
+                                         "poll_interval_seconds": "5", "max_messages_per_run": "1"},
+                      follow_redirects=True)
+    assert "at least 30" in bad.get_data(as_text=True)
+
+
+def test_logs_api(client):
+    r = client.get("/api/logs?level=ERROR").get_json()
+    assert len(r["entries"]) == 1
+    assert r["entries"][0]["message"] == "Broken\nTraceback line"
+    assert len(client.get("/api/logs?level=INFO").get_json()["entries"]) == 2
+
+
+def test_pages_render(client):
+    for url in ("/", "/rules", "/rules/new", "/messages", "/inbox", "/logs", "/settings"):
+        assert client.get(url).status_code == 200, url
+
+
+def test_delete_rule_via_form(client, tmp_path):
+    r = client.post("/rules/new", data={"_csrf": client.csrf, "name": "Status gone", "priority": "1", "active": "on",
+                                         "senders": "noreply@monitor.com", "keywords": "Status: OK",
+                                         "actions": ["delete"], "delete_mode": "permanent",
+                                         "mailbox": "box@x.de", "target_folder": ""})
+    assert r.status_code == 302
+    e = read_entries(tmp_path / "rules.json")[0]
+    assert e["actions"] == ["delete"] and e["delete_mode"] == "permanent" and e["mailbox"] == "box@x.de"
+    page = client.get("/rules").get_data(as_text=True)
+    assert "delete permanently" in page
+    t = client.post("/rules/test", data={"_csrf": client.csrf, "sender": "noreply@monitor.com",
+                                         "subject": "Status: OK", "mailbox": "other@x.de"}).get_json()
+    assert t["first"] is None   # the rule only applies to box@x.de
+
+
+def test_inbox_check_page(tmp_path, monkeypatch):
+    """The inbox check lists Focused and Other mails with their state."""
+    import mailrouter.worker as worker_mod
+    from test_mailrouter import FakeGraph, mail
+    monkeypatch.setenv("MAILROUTER_WEB_PASSWORD", "secret")
+    focused, other = mail(id_="f1", tab="focused", subject="Hello"), mail(id_="o1", tab="other", subject="Newsletter")
+    other["receivedDateTime"] = "2020-01-01T00:00:00Z"
+    fake = FakeGraph([focused, other])
+    monkeypatch.setattr(worker_mod, "GraphClient", lambda *a, **k: fake)
+    (tmp_path / "config.yaml").write_text("graph: {tenant_id: t, client_id: c, client_secret: s}\nmailbox: box@x.de\n"
+                                          "process_since: 2026-01-01T00:00:00Z\nlogging: {file: null}\n")
+    w = worker_mod.Worker(tmp_path / "config.yaml")
+    a = create_app(tmp_path / "config.yaml", worker=w)
+    c = a.test_client()
+    c.post("/login", data={"username": "admin", "password": "secret", "_csrf": csrf_of(c)})
+    html = c.get("/inbox").get_data(as_text=True)
+    assert "Newsletter" in html and "Hello" in html
+    assert "Other" in html and "Focused" in html
+    assert "Ignored – received before start date" in html and "Not processed yet" in html
+
+
+# ------------------------------------------------- mailbox is required per rule (v2.1)
+def test_rule_without_mailbox_is_rejected(client, tmp_path):
+    form = {"_csrf": client.csrf, "name": "R", "priority": "1", "active": "on", "senders": "*",
+            "actions": ["move"], "target_folder": "Z"}
+    r = client.post("/rules/new", data=form)
+    assert r.status_code == 200 and "no mailbox selected" in r.get_data(as_text=True)
+    assert not (tmp_path / "rules.json").exists()
+    assert client.post("/rules/new", data={**form, "mailbox": "box@x.de"}).status_code == 302
+
+
+def test_single_mailbox_is_preselected_for_new_rules(client):
+    html = client.get("/rules/new").get_data(as_text=True)
+    assert '<option value="box@x.de" selected>' in html
+
+
+def test_import_assigns_mailbox_to_rules_without_one(client, tmp_path):
+    csv = ("Active;Priority;Rule name;Senders;Actions;Target folder\n"
+           "yes;1;Imported;*;move;Z\n").encode()
+    client.post("/rules/import", data={"_csrf": client.csrf, "mode": "replace", "assign_mailbox": "box@x.de",
+                                       "file": (io.BytesIO(csv), "r.csv")}, content_type="multipart/form-data")
+    assert read_entries(tmp_path / "rules.json")[0]["mailbox"] == "box@x.de"
+    client.post("/rules/import", data={"_csrf": client.csrf, "mode": "replace", "assign_mailbox": "",
+                                       "file": (io.BytesIO(csv), "r.csv")}, content_type="multipart/form-data")
+    assert read_entries(tmp_path / "rules.json")[0]["mailbox"] == ""
+    assert "no mailbox selected" in client.get("/rules").get_data(as_text=True)
+
+
+def test_removing_a_mailbox_warns_about_orphaned_rules(client, tmp_path):
+    client.post("/rules/new", data={"_csrf": client.csrf, "name": "Box rule", "priority": "1", "active": "on",
+                                     "senders": "*", "actions": ["move"], "target_folder": "Z",
+                                     "mailbox": "box@x.de"})
+    r = client.post("/settings", data={"_csrf": client.csrf, "source": "Inbox", "error": "Errors",
+                                       "poll_interval_seconds": "300", "max_messages_per_run": "200",
+                                       "mbx_address": ["new@x.de"], "mbx_source": [""], "mbx_error": [""],
+                                       "mbx_unmatched": [""], "mbx_active": ["0"]}, follow_redirects=True)
+    assert "no longer configured" in r.get_data(as_text=True) and "Box rule" in r.get_data(as_text=True)
+
+
+# ------------------------------------------------------------------ retention (v2.2)
+def test_retention_setting_and_cleanup_button(tmp_path, monkeypatch):
+    import mailrouter.worker as worker_mod
+    from mailrouter import state as st
+    from test_mailrouter import FakeGraph
+    monkeypatch.setenv("MAILROUTER_WEB_PASSWORD", "secret")
+    monkeypatch.setattr(worker_mod, "GraphClient", lambda *a, **k: FakeGraph([]))
+    (tmp_path / "config.yaml").write_text("graph: {tenant_id: t, client_id: c, client_secret: s}\nmailbox: box@x.de\n"
+                                          "logging: {file: null}\n")
+    w = worker_mod.Worker(tmp_path / "config.yaml")
+    w.store.set("old", st.DONE, mailbox="box@x.de")
+    w.store.conn.execute("UPDATE messages SET updated_at = '2025-01-01T00:00:00+00:00'")
+    w.store.conn.commit()
+    a = create_app(tmp_path / "config.yaml", worker=w)
+    c = a.test_client()
+    c.post("/login", data={"username": "admin", "password": "secret", "_csrf": csrf_of(c)})
+    with c.session_transaction() as s:
+        token = s["csrf"]
+    html = c.get("/settings").get_data(as_text=True)
+    assert 'name="retention_days"' in html and 'value="365"' in html and "Database size" in html
+
+    form = {"_csrf": token, "source": "Inbox", "error": "Errors", "poll_interval_seconds": "300",
+            "max_messages_per_run": "200", "mbx_address": ["box@x.de"], "mbx_source": [""], "mbx_error": [""],
+            "mbx_unmatched": [""], "mbx_active": ["0"]}
+    bad = c.post("/settings", data={**form, "retention_days": "2"}, follow_redirects=True).get_data(as_text=True)
+    assert "7–3650 days" in bad
+    r = c.post("/settings", data={**form, "retention_days": "90"}, follow_redirects=True).get_data(as_text=True)
+    assert "shortened to 90 days – 1 older entries removed" in r
+    assert Config.load(tmp_path / "config.yaml").retention_days == 90
+    assert w.store.get("old") is None
+    r = c.post("/settings/cleanup", data={"_csrf": token}, follow_redirects=True).get_data(as_text=True)
+    assert "History cleaned up: 0 entries" in r
+
+
+# ---------------------------------------------- one mailbox per rule + its folders (v2.3)
+def test_folder_list_is_per_mailbox(tmp_path, monkeypatch):
+    import mailrouter.worker as worker_mod
+    monkeypatch.setenv("MAILROUTER_WEB_PASSWORD", "secret")
+
+    class Box:
+        def __init__(self, folders):
+            self.folders = folders
+
+        def list_folder_paths(self, max_depth=50):
+            self.depth = max_depth
+            return list(self.folders)
+
+    class Graph:
+        boxes = {"a@x.de": Box(["Inbox", "Inbox/Invoices"]), "b@x.de": Box(["Inbox", "Inbox/Support/Done"])}
+
+        def for_mailbox(self, m):
+            return self.boxes[m.lower()]
+
+    monkeypatch.setattr(worker_mod, "GraphClient", lambda *a, **k: Graph())
+    (tmp_path / "config.yaml").write_text("graph: {tenant_id: t, client_id: c, client_secret: s}\n"
+                                          "mailboxes: [a@x.de, b@x.de]\nlogging: {file: null}\n")
+    w = worker_mod.Worker(tmp_path / "config.yaml")
+    a = create_app(tmp_path / "config.yaml", worker=w)
+    c = a.test_client()
+    c.post("/login", data={"username": "admin", "password": "secret", "_csrf": csrf_of(c)})
+    assert c.get("/api/folders?mailbox=a@x.de").get_json()["folders"] == ["Inbox", "Inbox/Invoices"]
+    assert c.get("/api/folders?mailbox=B@x.de").get_json()["folders"] == ["Inbox", "Inbox/Support/Done"]
+    assert c.get("/api/folders?mailbox=evil@x.de").status_code == 404
+
+    html = c.get("/rules/new").get_data(as_text=True)
+    assert 'name="mailbox" id="mailbox-select" required' in html
+    assert '<option value="">– choose a mailbox –</option>' in html          # two mailboxes -> no preselection
+    assert html.count('class="folder-picker"') == 2 and 'name="mailboxes"' not in html
+
+
+def test_reload_folders_and_depth_setting(tmp_path, monkeypatch):
+    import mailrouter.worker as worker_mod
+    monkeypatch.setenv("MAILROUTER_WEB_PASSWORD", "secret")
+
+    class Box:
+        def __init__(self):
+            self.folders, self.calls, self.cleared, self.depth = ["Inbox"], 0, 0, None
+
+        def list_folder_paths(self, max_depth=50):
+            self.calls += 1
+            self.depth = max_depth
+            return list(self.folders)
+
+        def clear_folder_cache(self):
+            self.cleared += 1
+
+    box = Box()
+
+    class Graph:
+        def for_mailbox(self, m):
+            return box
+
+    monkeypatch.setattr(worker_mod, "GraphClient", lambda *a, **k: Graph())
+    (tmp_path / "config.yaml").write_text("graph: {tenant_id: t, client_id: c, client_secret: s}\n"
+                                          "mailbox: a@x.de\nlogging: {file: null}\n")
+    w = worker_mod.Worker(tmp_path / "config.yaml")
+    a = create_app(tmp_path / "config.yaml", worker=w)
+    c = a.test_client()
+    c.post("/login", data={"username": "admin", "password": "secret", "_csrf": csrf_of(c)})
+    with c.session_transaction() as s:
+        token = s["csrf"]
+
+    assert c.get("/api/folders?mailbox=a@x.de").get_json()["folders"] == ["Inbox"]
+    assert box.depth == 10                                      # default depth
+    box.folders.append("Inbox/New folder in Outlook")
+    assert c.get("/api/folders?mailbox=a@x.de").get_json()["folders"] == ["Inbox"]          # cached
+    r = c.get("/api/folders?mailbox=a@x.de&refresh=1").get_json()                           # ↻ in the rule form
+    assert r["folders"] == ["Inbox", "Inbox/New folder in Outlook"] and box.cleared >= 1
+
+    box.folders.append("Inbox/Another one")
+    html = c.post("/folders/refresh", data={"_csrf": token}, follow_redirects=True).get_data(as_text=True)
+    assert "a@x.de: 3 folders read." in html                    # button on the rules page / dashboard
+    assert "↻ Reload folders" in c.get("/").get_data(as_text=True)
+
+    form = {"_csrf": token, "source": "Inbox", "error": "Errors", "poll_interval_seconds": "300",
+            "max_messages_per_run": "200", "mbx_address": ["a@x.de"], "mbx_source": [""], "mbx_error": [""],
+            "mbx_unmatched": [""], "mbx_active": ["0"]}
+    bad = c.post("/settings", data={**form, "folder_list_depth": "0"}, follow_redirects=True).get_data(as_text=True)
+    assert "Folder list depth: 1–50" in bad
+    c.post("/settings", data={**form, "folder_list_depth": "25"})
+    assert Config.load(tmp_path / "config.yaml").folder_list_depth == 25
+    c.get("/api/folders?mailbox=a@x.de")                         # cache was dropped -> read with new depth
+    assert box.depth == 25
+
+
+def test_sender_details_endpoint(tmp_path, monkeypatch):
+    import mailrouter.worker as worker_mod
+    monkeypatch.setenv("MAILROUTER_WEB_PASSWORD", "secret")
+    x500 = "/O=EXCHANGELABS/OU=EXCHANGE ADMINISTRATIVE GROUP/CN=RECIPIENTS/CN=ADELE"
+
+    class Box:
+        def get_sender_details(self, mid):
+            return {"id": mid, "subject": "Hi", "from": {"emailAddress": {"name": "Adele", "address": x500}},
+                    "sender": {"emailAddress": {"name": "Adele", "address": x500}}, "replyTo": [],
+                    "internetMessageHeaders": [{"name": "From", "value": "Adele <adele@x.de>"},
+                                               {"name": "Subject", "value": "Hi"}]}
+
+    class Graph:
+        def for_mailbox(self, m):
+            return Box()
+
+    monkeypatch.setattr(worker_mod, "GraphClient", lambda *a, **k: Graph())
+    (tmp_path / "config.yaml").write_text("graph: {tenant_id: t, client_id: c, client_secret: s}\n"
+                                          "mailbox: a@x.de\nlogging: {file: null}\n")
+    w = worker_mod.Worker(tmp_path / "config.yaml")
+    c = create_app(tmp_path / "config.yaml", worker=w).test_client()
+    c.post("/login", data={"username": "admin", "password": "secret", "_csrf": csrf_of(c)})
+    r = c.get("/api/message-sender?mailbox=a@x.de&id=m1").get_json()
+    assert r["graph_from"]["address"] == x500
+    assert r["result"] == {"address": "adele@x.de", "name": "Adele", "source": "header From"}
+    assert [h["name"] for h in r["headers"]] == ["From"]          # only sender-related headers
+    assert c.get("/api/message-sender?mailbox=evil@x.de&id=m1").status_code == 404
+
+
+def test_reprocess_inbox_button(tmp_path, monkeypatch):
+    import mailrouter.worker as worker_mod
+    from test_mailrouter import FakeGraph
+    monkeypatch.setenv("MAILROUTER_WEB_PASSWORD", "secret")
+    monkeypatch.setattr(worker_mod, "GraphClient", lambda *a, **k: FakeGraph([]))
+    (tmp_path / "config.yaml").write_text("graph: {tenant_id: t, client_id: c, client_secret: s}\n"
+                                          "mailboxes: [a@x.de, b@x.de]\nlogging: {file: null}\n")
+    w = worker_mod.Worker(tmp_path / "config.yaml")
+    triggered = []
+    w.trigger = lambda dry_run=False, full_scan=None: triggered.append((dry_run, full_scan))
+    c = create_app(tmp_path / "config.yaml", worker=w).test_client()
+    c.post("/login", data={"username": "admin", "password": "secret", "_csrf": csrf_of(c)})
+    with c.session_transaction() as s:
+        token = s["csrf"]
+    html = c.get("/").get_data(as_text=True)
+    assert "Reprocess inbox" in html and 'name="reprocess_inbox_on_start"' not in c.get("/settings").get_data(as_text=True)
+
+    r = c.post("/full-scan/start", data={"_csrf": token, "mailbox": "b@x.de", "dry_run": "1"},
+               follow_redirects=True).get_data(as_text=True)
+    assert "Dry run of a full scan started for b@x.de" in r and triggered[-1] == (True, ["b@x.de"])
+    assert not w.processor.full_scan_pending("b@x.de")
+
+    r = c.post("/full-scan/start", data={"_csrf": token, "mailbox": "", "dry_run": "0"},
+               follow_redirects=True).get_data(as_text=True)
+    assert "Full scan started for a@x.de, b@x.de" in r
+    assert w.processor.full_scan_pending("a@x.de") and w.processor.full_scan_pending("b@x.de")
+    assert "Stop full scan" in r
+    c.post("/full-scan/cancel", data={"_csrf": token})
+    assert not w.processor.full_scan_pending("a@x.de")
+
+
+def test_reprocess_inbox_from_rules_page(tmp_path, monkeypatch):
+    import mailrouter.worker as worker_mod
+    from test_mailrouter import FakeGraph
+    monkeypatch.setenv("MAILROUTER_WEB_PASSWORD", "secret")
+    monkeypatch.setattr(worker_mod, "GraphClient", lambda *a, **k: FakeGraph([]))
+    (tmp_path / "config.yaml").write_text("graph: {tenant_id: t, client_id: c, client_secret: s}\n"
+                                          "mailboxes: [a@x.de, b@x.de]\nlogging: {file: null}\n")
+    w = worker_mod.Worker(tmp_path / "config.yaml")
+    app = create_app(tmp_path / "config.yaml", worker=w)
+    c = app.test_client()
+    c.post("/login", data={"username": "admin", "password": "secret", "_csrf": csrf_of(c)})
+    with c.session_transaction() as s:
+        token = s["csrf"]
+    html = c.get("/rules").get_data(as_text=True)
+    assert "⟳ Reprocess inbox …" in html and 'id="reprocess-dialog"' in html
+    assert '<option value="b@x.de">b@x.de</option>' in html and 'name="next" value="/rules"' in html
+    r = c.post("/full-scan/start", data={"_csrf": token, "mailbox": "a@x.de", "dry_run": "0", "next": "/rules"})
+    assert r.status_code == 302 and r.headers["Location"].endswith("/rules")       # back to the rules page
+    html = c.get("/rules").get_data(as_text=True)
+    assert "Full scan in progress" in html and "a@x.de" in html and "Stop full scan" in html
+    r = c.post("/full-scan/cancel", data={"_csrf": token, "next": "/rules"})
+    assert r.headers["Location"].endswith("/rules") and not w.processor.full_scan_pending("a@x.de")
+    r = c.post("/full-scan/cancel", data={"_csrf": token, "next": "//evil.example"})
+    assert r.headers["Location"].endswith("/")                                      # no open redirect
+    # power users do not get the button (it runs for whole mailboxes and is admin-only)
+    from mailrouter.users import UserStore
+    UserStore(tmp_path / "users.json").upsert("pu", "poweruser", ["a@x.de"], True, password="password1")
+    p = app.test_client()
+    p.post("/login", data={"username": "pu", "password": "password1", "_csrf": csrf_of(p)})
+    assert "Reprocess inbox" not in p.get("/rules").get_data(as_text=True)
+
+
+def test_catch_up_setting_in_ui(tmp_path, monkeypatch):
+    import mailrouter.worker as worker_mod
+    from test_mailrouter import FakeGraph
+    monkeypatch.setenv("MAILROUTER_WEB_PASSWORD", "secret")
+    monkeypatch.setattr(worker_mod, "GraphClient", lambda *a, **k: FakeGraph([]))
+    (tmp_path / "config.yaml").write_text("graph: {tenant_id: t, client_id: c, client_secret: s}\n"
+                                          "mailbox: a@x.de\ncatch_up: none\nlogging: {file: null}\n")
+    w = worker_mod.Worker(tmp_path / "config.yaml")
+    w.processor.apply_restart_policy()
+    assert w.store.get_meta("restart_floor")
+    c = create_app(tmp_path / "config.yaml", worker=w).test_client()
+    c.post("/login", data={"username": "admin", "password": "secret", "_csrf": csrf_of(c)})
+    with c.session_transaction() as s:
+        token = s["csrf"]
+    html = c.get("/settings").get_data(as_text=True)
+    assert 'name="catch_up" value="none" checked' in html
+    form = {"_csrf": token, "source": "Inbox", "error": "Errors", "poll_interval_seconds": "300",
+            "max_messages_per_run": "200", "mbx_address": ["a@x.de"], "mbx_source": [""], "mbx_error": [""],
+            "mbx_unmatched": [""], "mbx_active": ["0"]}
+    assert "Catch-up days" in c.post("/settings", data={**form, "catch_up": "days", "catch_up_days": "0"},
+                                     follow_redirects=True).get_data(as_text=True)
+    c.post("/settings", data={**form, "catch_up": "all", "catch_up_days": "7"})
+    assert Config.load(tmp_path / "config.yaml").catch_up == "all"
+    assert not w.store.get_meta("restart_floor")                 # 'catch up everything' applies right away

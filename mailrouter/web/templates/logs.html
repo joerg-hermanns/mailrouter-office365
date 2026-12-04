@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Logs{% endblock %}
+{% block mainclass %}container wide{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Logs</h1>
+  <div class="actions"><a class="btn ghost" href="{{ url_for('logs_download') }}">Download log file</a></div>
+</div>
+{% if not is_admin %}<p class="muted small">Only entries of your mailboxes are shown: {{ all_mailboxes|join(', ') or 'none assigned' }}.</p>{% endif %}
+<div class="filterbar" id="logfilter">
+  <select name="level">
+    {% for l in levels %}<option value="{{ l }}" {{ 'selected' if l == 'INFO' }}>{{ l }} and above</option>{% endfor %}
+  </select>
+  <input name="q" placeholder="Filter …">
+  <label class="check"><input type="checkbox" name="auto" checked> auto refresh</label>
+  <span class="muted small" id="logcount"></span>
+</div>
+<div class="card flush">
+  <table class="table logs"><tbody id="logbody"><tr><td class="empty">Loading …</td></tr></tbody></table>
+</div>
+{% endblock %}
+{% block scripts %}<script>MR.logViewer();</script>{% endblock %}

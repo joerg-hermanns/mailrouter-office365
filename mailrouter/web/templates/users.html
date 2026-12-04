@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block title %}Users{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Users</h1>
+  <div class="actions"><a class="btn primary" href="{{ url_for('user_edit') }}">+ New user</a></div>
+</div>
+<p class="muted">Who may log in to the web UI and what they may do.</p>
+{% if sso %}
+<div class="flash ok small">Sign-in with <strong>Microsoft (Entra ID)</strong> is on: members of the MailRouter group in Entra ID can log in.
+  On their first login they are added here as <em>read-only without mailboxes</em> – then assign a role and mailboxes.
+  You can also add a user in advance with their Microsoft user name (e.g. <code>max@company.com</code>).
+  Members of the Entra admin group are always administrators. Local logins with a password are switched off – only the built-in administrator still works as an emergency login.</div>
+{% endif %}
+<ul class="muted small">
+  {% for key, label in roles.items() %}<li><strong>{{ label }}</strong>: {{ hints[key] }}</li>{% endfor %}
+  <li>Power users and read-only users only see the processed mails, the inbox check and the log entries of their assigned mailboxes.
+    Only administrators can add mailboxes (Settings), manage users, run the clean-up and start runs.</li>
+</ul>
+
+<div class="card flush">
+<table class="table">
+  <thead><tr><th>User</th><th class="fit">Role</th><th>Mailboxes</th><th class="fit">Last login</th><th class="right fit"></th></tr></thead>
+  <tbody>
+    <tr>
+      <td class="main"><strong>{{ builtin_user }}</strong> <span class="pill muted">built-in</span><br>
+        <span class="muted small">from the .env file (MAILROUTER_WEB_USER / MAILROUTER_WEB_PASSWORD) – always works, cannot be changed here</span></td>
+      <td class="fit"><span class="pill ok">{{ roles['admin'] }}</span></td>
+      <td class="small">all</td><td class="fit small">–</td><td></td>
+    </tr>
+  {% for u in users %}
+    {% set role = 'admin' if u.sso and u.entra_admin else u.role %}
+    {% set dead = sso and not u.sso %}
+    <tr class="{{ 'inactive' if not u.active or dead }}">
+      <td class="main"><a href="{{ url_for('user_edit', username=u.username) }}"><strong>{{ u.username }}</strong></a>
+        {% if u.sso %}<span class="pill muted" title="Microsoft account (Entra ID)">Microsoft</span>{% endif %}
+        {% if not u.active %}<span class="pill muted">disabled</span>{% endif %}
+        {% if dead %}<span class="pill muted" title="local logins are off while Microsoft sign-in is on">local – inactive</span>{% endif %}
+        {% if u.sso and not u.oid %}<span class="pill warn" title="added in advance – not logged in yet">waiting for first login</span>{% endif %}
+        {% if u.name and u.name != u.username %}<br><span class="muted small">{{ u.name }}</span>{% endif %}</td>
+      <td class="fit"><span class="pill {{ 'ok' if role == 'admin' else ('warn' if role == 'poweruser' else 'muted') }}">{{ roles.get(role, role) }}</span>
+        {% if u.sso and u.entra_admin %}<br><span class="muted small">via Entra group</span>{% endif %}</td>
+      <td class="small">
+        {% if role == 'admin' %}all
+        {% else %}
+          {% for m in u.mailboxes %}<span class="{{ 'err-text' if m not in configured }}" title="{{ '' if m in configured else 'no longer configured' }}">{{ m }}</span>{{ ', ' if not loop.last }}{% else %}<span class="muted">none</span>{% endfor %}
+        {% endif %}
+      </td>
+      <td class="fit small">{{ u.last_login|dt if u.last_login else '–' }}</td>
+      <td class="right fit">
+        <a class="btn small ghost" href="{{ url_for('user_edit', username=u.username) }}">Edit</a>
+        <form method="post" action="{{ url_for('user_delete', username=u.username) }}" class="inline"
+              onsubmit="return confirm('Really delete user “{{ u.username|e }}”?')">
+          <input type="hidden" name="_csrf" value="{{ csrf }}"><button class="btn small danger" title="Delete">✕</button>
+        </form>
+      </td>
+    </tr>
+  {% else %}
+    <tr><td colspan="5" class="empty">No further users yet.{% if sso %} They appear here after their first Microsoft login – or{% endif %} <a href="{{ url_for('user_edit') }}">{{ 'add one in advance' if sso else 'Create the first one' }}</a>.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endblock %}

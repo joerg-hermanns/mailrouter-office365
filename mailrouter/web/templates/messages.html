@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block title %}Processed mails{% endblock %}
+{% block content %}
+<div class="page-head"><h1>Processed mails</h1><span class="muted">{{ total }} entries</span></div>
+
+<form class="filterbar" method="get">
+  <select name="status" onchange="this.form.submit()">
+    <option value="">All states</option>
+    {% for key, (label, cls) in STATUS_LABELS.items() %}
+      <option value="{{ key }}" {{ 'selected' if status == key }}>{{ label }}</option>
+    {% endfor %}
+  </select>
+  {% if all_mailboxes|length > 1 %}
+  <select name="mailbox" onchange="this.form.submit()">
+    <option value="">All mailboxes</option>
+    {% for m in all_mailboxes %}<option value="{{ m }}" {{ 'selected' if mailbox and mailbox|lower == m|lower }}>{{ m }}</option>{% endfor %}
+  </select>
+  {% endif %}
+  <input name="q" value="{{ q }}" placeholder="Search subject, sender, rule, error …">
+  <button class="btn">Filter</button>
+  {% if status or q or mailbox %}<a class="btn ghost" href="{{ url_for('messages') }}">Reset</a>{% endif %}
+</form>
+
+<div class="card flush">
+<table class="table">
+  <thead><tr><th class="fit">Time</th><th class="fit">State</th><th>Mail</th><th>Rule</th><th>Folder</th><th class="fit"></th></tr></thead>
+  <tbody>
+  {% for r in rows %}
+    {% set lab = STATUS_LABELS.get(r.status, (r.status, 'muted')) %}
+    <tr>
+      <td class="fit small">{{ r.updated_at|dt }}</td>
+      <td class="fit"><span class="pill {{ lab[1] }}">{{ lab[0] }}</span></td>
+      <td class="main"><strong>{{ r.subject or '(no subject)' }}</strong><br><span class="muted small">{{ sender_label(r.sender, r.sender_name) }}{% if all_mailboxes|length > 1 and r.mailbox %} → {{ r.mailbox }}{% endif %}</span>
+        {% if r.error %}<div class="err-text small pre">{{ r.error }}</div>{% endif %}</td>
+      <td class="small">{{ r.rule or '–' }}</td>
+      <td class="small target">{{ target_label(r.target) }}</td>
+      <td class="right fit">
+        {% if r.mailbox and r.target != hard_delete %}
+        <a class="btn small ghost" target="_blank" rel="noopener" title="Open this mail in Outlook on the web – where it is now"
+           href="{{ url_for('open_mail', mailbox=r.mailbox|lower, message_id=r.message_id) }}">Open ↗</a>
+        {% if is_admin %}<a class="small muted" title="Show all link variants for this mail and choose the one that works"
+           href="{{ url_for('open_mail', mailbox=r.mailbox|lower, message_id=r.message_id, test=1) }}">link test</a>{% endif %}
+        {% endif %}
+        {% if can_edit(r.mailbox) and (r.status in ('failed_moved', 'no_match', 'action_failed', 'error') or (r.status == 'deleted' and r.target != hard_delete)) %}
+        <form method="post" action="{{ url_for('message_requeue', message_id=r.message_id) }}"
+              onsubmit="return confirm('Process this mail again? It is moved back to the source folder and checked against the rules in the next run.')">
+          <input type="hidden" name="_csrf" value="{{ csrf }}">
+          <button class="btn small ghost">Process again</button>
+        </form>
+        {% endif %}
+      </td>
+    </tr>
+  {% else %}
+    <tr><td colspan="6" class="empty">No entries.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+
+{% if pages > 1 %}
+<div class="pager">
+  {% if page > 1 %}<a class="btn ghost small" href="{{ url_for('messages', status=status, q=q, mailbox=mailbox, page=page-1) }}">← Newer</a>{% endif %}
+  <span class="muted">Page {{ page }} of {{ pages }}</span>
+  {% if page < pages %}<a class="btn ghost small" href="{{ url_for('messages', status=status, q=q, mailbox=mailbox, page=page+1) }}">Older →</a>{% endif %}
+</div>
+{% endif %}
+{% endblock %}

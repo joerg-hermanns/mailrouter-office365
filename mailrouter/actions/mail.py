@@ -1,0 +1,100 @@
+"""Mail actions: send a new mail, forward / reply to the original, move only, delete."""
+from __future__ import annotations
+
+from ..graph import GraphError
+from ..templating import render
+from . import ActionContext, ActionError, register
+
+
+@register
+class SendMail:
+    """New mail to 'Recipients' with 'Subject' and 'Message' (placeholders allowed)."""
+    name = "send_mail"
+    label = "Send a new mail"
+    fields = ["recipients", "subject", "message"]
+
+    def validate(self, params: dict) -> list[str]:
+        problems = []
+        if not params.get("recipients"):
+            problems.append("'Recipients' is empty")
+        if not params.get("subject"):
+            problems.append("'Subject' is empty")
+        return problems
+
+    def run(self, ctx: ActionContext) -> str:
+        p = ctx.rule.params
+        to = [render(r, ctx.template_vars) for r in p["recipients"]]
+        subject = render(p["subject"], ctx.template_vars)
+        body = render(p.get("message") or "Automatic notification for: {subject}", ctx.template_vars)
+        try:
+            ctx.graph.send_mail(to, subject, body, cc=p.get("cc"), html=bool(p.get("html")),
+                                sender=p.get("from") or ctx.config.send_as)
+        except GraphError as exc:
+            raise ActionError(f"sending mail failed: {exc}") from exc
+        return f"mail sent to {', '.join(to)}"
+
+
+@register
+class Forward:
+    """Forward the original mail (with attachments); 'Message' is added as a comment."""
+    name = "forward"
+    label = "Forward the original (with attachments)"
+    fields = ["recipients", "message"]
+
+    def validate(self, params: dict) -> list[str]:
+        return [] if params.get("recipients") else ["'Recipients' is empty"]
+
+    def run(self, ctx: ActionContext) -> str:
+        p = ctx.rule.params
+        to = [render(r, ctx.template_vars) for r in p["recipients"]]
+        try:
+            ctx.graph.forward_message(ctx.mail.id, to, render(p.get("message", ""), ctx.template_vars))
+        except GraphError as exc:
+            raise ActionError(f"forwarding failed: {exc}") from exc
+        return f"forwarded to {', '.join(to)}"
+
+
+@register
+class Reply:
+    """Reply to the sender; 'Message' is the reply text."""
+    name = "reply"
+    label = "Reply to the sender"
+    fields = ["message"]
+
+    def validate(self, params: dict) -> list[str]:
+        return [] if params.get("message") else ["'Message' is empty"]
+
+    def run(self, ctx: ActionContext) -> str:
+        try:
+            ctx.graph.reply_message(ctx.mail.id, render(ctx.rule.params["message"], ctx.template_vars),
+                                    reply_all=bool(ctx.rule.params.get("reply_all")))
+        except GraphError as exc:
+            raise ActionError(f"reply failed: {exc}") from exc
+        return f"reply sent to {ctx.mail.sender}"
+
+
+@register
+class MoveOnly:
+    """No action – the mail is only moved to the target folder."""
+    name = "move"
+    label = "Move only (no other action)"
+    fields = []
+
+    def run(self, ctx: ActionContext) -> str:
+        return "move only"
+
+
+@register
+class Delete:
+    """Delete the mail. Always runs as the last step and replaces moving to the target folder.
+
+    The deletion itself is done by the processor (like moving), so it can be retried safely
+    after an error without repeating other actions.
+    """
+    name = "delete"
+    label = "Delete the mail (instead of moving it)"
+    fields = ["delete_mode"]
+    terminal = True
+
+    def run(self, ctx: ActionContext) -> str:
+        return "will be deleted"

@@ -1,0 +1,298 @@
+{% extends "base.html" %}
+{% block title %}Settings{% endblock %}
+{% block content %}
+<div class="page-head"><h1>Settings</h1></div>
+
+{% if c %}
+<section class="card">
+  <h2>Connection</h2>
+  <p class="muted small">These values come from <code>{{ config_path }}</code> and environment variables and are read when the container starts.</p>
+  <dl class="kv">
+    <dt>Tenant ID</dt><dd class="mono">{{ c.tenant_id }}</dd>
+    <dt>Client ID</dt><dd class="mono">{{ c.client_id }}</dd>
+    <dt>Client secret</dt><dd>{{ '•' * 8 }} (set)</dd>
+    <dt>Rules file</dt><dd class="mono">{{ c.rules_file }}</dd>
+  </dl>
+  <form method="post" action="{{ url_for('test_connection') }}">
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+    <button class="btn">Test connection to all mailboxes</button>
+  </form>
+</section>
+
+<form method="post" class="rule-form" id="settingsform">
+  <input type="hidden" name="_csrf" value="{{ csrf }}">
+  <section class="card full">
+    <h2>Mailboxes</h2>
+    <p class="muted small">All mailboxes are checked one after the other in every run. Empty folder fields = default folders (below).
+      The app registration needs access to every mailbox (see README).</p>
+    <div class="mbx-head muted small"><span>Address</span><span>Source folder</span><span>Error folder</span><span>No rule</span><span>Active</span><span></span></div>
+    <div class="kvrows" id="mbx-rows">
+      {% for m in c.mailboxes %}
+      <div class="kvrow mbx"><input name="mbx_address" value="{{ m.address }}" placeholder="mailbox@company.com" required>
+        <input name="mbx_source" value="{{ m.source or '' }}" placeholder="default">
+        <input name="mbx_error" value="{{ m.error or '' }}" placeholder="default">
+        <input name="mbx_unmatched" value="{{ m.unmatched or '' }}" placeholder="default">
+        <input type="checkbox" name="mbx_active" value="{{ loop.index0 }}" {{ 'checked' if m.active }} title="active">
+        <button type="button" class="btn small danger" data-remove>✕</button></div>
+      {% endfor %}
+    </div>
+    <button type="button" class="btn small" data-add="mbx">+ Mailbox</button>
+  </section>
+
+  <section class="card">
+    <h2>Processing</h2>
+    <div class="grid cols3">
+      <label>Default source folder <input name="source" value="{{ c.source_folder }}" list="folders" required>
+        <small><code>Inbox</code> covers both Focused and Other.</small></label>
+      <label>Default error folder <input name="error" value="{{ c.error_folder }}" list="folders" required></label>
+      <label>Default folder for unmatched mails <input name="unmatched" value="{{ c.unmatched_folder or '' }}" list="folders" placeholder="empty = leave them in place"></label>
+      <label>Interval (seconds) <input type="number" name="poll_interval_seconds" min="30" value="{{ c.poll_interval_seconds }}"></label>
+      <label>Max. mails per run <input type="number" name="max_messages_per_run" min="1" max="5000" value="{{ c.max_messages_per_run }}"></label>
+      <label>Folder list depth (levels)
+        <input type="number" name="folder_list_depth" min="{{ depth_min }}" max="{{ depth_max }}" value="{{ c.folder_list_depth }}">
+        <small>How deep folder lists in the rule form go (1 = top level only). Moving into deeper folders always works.</small></label>
+      <label>Log level
+        <select name="log_level">{% for l in levels %}<option {{ 'selected' if l == c.log_level }}>{{ l }}</option>{% endfor %}</select></label>
+      <label class="span2">Sender for action “send_mail” <input name="send_as" value="{{ c.send_as or '' }}" placeholder="empty = the mailbox the mail arrived in"></label>
+    </div>
+    <label class="check"><input type="checkbox" name="create_missing" {{ 'checked' if c.create_missing_folders }}> create missing folders automatically</label>
+    <fieldset class="radio-group mt">
+      <legend>After a downtime (service stopped, server off, update …)</legend>
+      <label class="radio"><input type="radio" name="catch_up" value="all" {{ 'checked' if c.catch_up == 'all' }}>
+        <span><strong>Catch up everything</strong> since the last processing <span class="muted">(recommended)</span></span></label>
+      <label class="radio"><input type="radio" name="catch_up" value="days" {{ 'checked' if c.catch_up == 'days' }}>
+        <span><strong>Catch up at most</strong>
+          <input type="number" name="catch_up_days" class="inline-num" min="{{ catch_up_min }}" max="{{ catch_up_max }}" value="{{ c.catch_up_days }}"> days</span></label>
+      <label class="radio"><input type="radio" name="catch_up" value="none" {{ 'checked' if c.catch_up == 'none' }}>
+        <span><strong>Only new mails</strong> that arrive after the restart</span></label>
+      <small class="muted">Mails that are skipped this way stay where they are. They can still be processed with
+        <em>Reprocess inbox</em> on the dashboard. Takes effect on the next start of the service.</small>
+    </fieldset>
+    <datalist id="folders"></datalist>
+  </section>
+
+  <section class="card">
+    <h2>Processing history</h2>
+    <div class="grid cols3">
+      <label>Keep history (days)
+        <input type="number" name="retention_days" min="{{ retention_min }}" max="{{ retention_max }}" value="{{ c.retention_days }}">
+        <small>Entries under <em>Processed mails</em> older than this are removed once a day.</small></label>
+      <div class="span2 small muted">
+        {% if db %}
+        <dl class="kv">
+          <dt>Entries</dt><dd>{{ '{:,}'.format(db.count) }}</dd>
+          <dt>Database size</dt><dd>{{ '%.1f'|format(db.size_bytes / 1048576) }} MB</dd>
+          <dt>Oldest entry</dt><dd>{{ db.oldest|dt if db.oldest else '–' }}</dd>
+          <dt>Last clean-up</dt><dd>{{ last_cleanup|dt if last_cleanup else 'not yet' }}</dd>
+        </dl>
+        {% endif %}
+        Mails received before the retention period are no longer checked against the rules (their history is gone),
+        unless a full scan runs. Entries whose move/delete is still pending are always kept.
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Teams channels</h2>
+    <p class="muted small">Workflows webhook URL: in the Teams channel ••• → <em>Workflows</em> → “Post to a channel when a webhook request is received”. Rules only use the name.</p>
+    <div class="kvrows" id="teams-rows">
+      {% for name, url in c.teams_webhooks.items() %}
+      <div class="kvrow"><input name="teams_name" value="{{ name }}" placeholder="Name"><input name="teams_url" value="{{ url }}" placeholder="https://…">
+        <button type="button" class="btn small ghost" data-test-teams>Test</button><button type="button" class="btn small danger" data-remove>✕</button></div>
+      {% endfor %}
+    </div>
+    <button type="button" class="btn small" data-add="teams">+ Channel</button>
+    <label class="mt"><span>Error notification to Teams <span class="muted">(name or URL, optional)</span></span>
+      <input name="error_notification_webhook" value="{{ c.error_notification_webhook or '' }}" list="teams-names"></label>
+    <datalist id="teams-names">{% for n in c.teams_webhooks %}<option value="{{ n }}">{% endfor %}</datalist>
+  </section>
+
+  <section class="card" id="notifications">
+    <h2>Notifications by e-mail</h2>
+    <p class="muted small">Sent via Microsoft Graph from the sender mailbox below – the app registration needs <em>Mail.Send</em> for it (already needed for rules).
+      Several recipients: separate with commas. Events are collected briefly and sent as one mail, so attacks or recurring errors do not flood the inbox.</p>
+    <div class="grid cols3">
+      <label>Sender mailbox
+        <select name="notify_sender">
+          {% for m in c.mailboxes %}<option value="{{ m.address }}" {{ 'selected' if (c.notify_sender or c.mailbox)|lower == m.address|lower }}>{{ m.address }}</option>{% endfor %}
+          {% if c.notify_sender and c.notify_sender|lower not in c.mailboxes|map(attribute='address')|map('lower')|list %}
+            <option value="{{ c.notify_sender }}" selected>{{ c.notify_sender }} (not a configured mailbox)</option>{% endif %}
+        </select></label>
+    </div>
+    <div class="grid cols2 mt">
+      <div>
+        <label class="check"><input type="checkbox" name="login_notify_enabled" {{ 'checked' if c.login_notify_enabled }}>
+          <span><strong>Mail on every login</strong> – successful and failed</span></label>
+        <label>Admin address <input name="login_notify_to" value="{{ c.login_notify_to|join(', ') }}" placeholder="admin@company.com"></label>
+        <small class="muted">At most one mail per {{ login_window }} seconds; several logins in that time are listed in one mail.</small>
+        <div><button type="button" class="btn small ghost mt" data-test-notify="login">Send test mail</button> <span class="small" data-test-result="login"></span></div>
+      </div>
+      <div>
+        <label class="check"><input type="checkbox" name="error_notify_enabled" {{ 'checked' if c.error_notify_enabled }}>
+          <span><strong>Mail on errors</strong> – everything logged as an error</span></label>
+        <label>Recipient <input name="error_notify_to" value="{{ c.error_notify_to|join(', ') }}" placeholder="it@company.com"></label>
+        <small class="muted">Failed actions, unreachable mailboxes, failed clean-ups, … Collected for {{ error_window // 60 }} minutes; the same error is reported at most once per {{ error_repeat // 60 }} minutes.</small>
+        <div><button type="button" class="btn small ghost mt" data-test-notify="error">Send test mail</button> <span class="small" data-test-result="error"></span></div>
+      </div>
+    </div>
+    <div class="mt status-mail">
+      <label class="check"><input type="checkbox" name="status_notify_enabled" {{ 'checked' if c.status_notify_enabled }}>
+        <span><strong>Daily status mail</strong> – a few lines on what MailRouter did since the last one and whether everything is normal</span></label>
+      <div class="grid cols2">
+        <label>Administrator
+          <input name="status_notify_to" value="{{ c.status_notify_to|join(', ') }}" list="admin-addresses"
+                 placeholder="{{ admin_addresses[0][0] if admin_addresses else 'admin@company.com' }}" autocomplete="off">
+          <datalist id="admin-addresses">{% for addr, nm in admin_addresses %}<option value="{{ addr }}">{{ nm }}</option>{% endfor %}</datalist>
+          <small class="muted">Pick an administrator from the list (Microsoft accounts) or type an address; several separated by commas.</small>
+        </label>
+        <label>Send at
+          <input type="time" name="status_notify_time" value="{{ c.status_notify_time }}" step="60" style="max-width:160px">
+          <small class="muted">Once a day ({{ tz if tz is defined else 'container time' }}). If MailRouter was off at that time, the mail follows when it is running again.</small>
+        </label>
+      </div>
+      <p class="muted small">Contains: mails processed / without rule / failed, reminder mails sent and overdue reminders, clean-up,
+        logins, number of errors and warnings with the three most frequent errors, and the state of the service.
+        Last status mail: {{ status_last|dt if status_last else 'none yet' }}.</p>
+      <div><button type="button" class="btn small ghost" data-test-notify="status">Send status mail now</button> <span class="small" data-test-result="status"></span></div>
+    </div>
+    <p class="muted small">The tests use the <em>saved</em> settings – save first after a change. Mails name this MailRouter
+      “<strong>{{ instance }}</strong>” (from <code>MAILROUTER_BASE_URL</code>; set <code>MAILROUTER_INSTANCE_NAME</code> for another name).</p>
+  </section>
+
+  <section class="card">
+    <h2>Other webhooks</h2>
+    <div class="kvrows" id="hook-rows">
+      {% for name, url in c.webhooks.items() %}
+      <div class="kvrow"><input name="hook_name" value="{{ name }}" placeholder="Name"><input name="hook_url" value="{{ url }}" placeholder="https://…">
+        <button type="button" class="btn small danger" data-remove>✕</button></div>
+      {% endfor %}
+    </div>
+    <button type="button" class="btn small" data-add="hook">+ Webhook</button>
+  </section>
+
+  <div class="form-actions"><button class="btn primary">Save settings</button></div>
+</form>
+<p class="muted small">Stored in <code>settings.json</code> next to config.yaml; overrides the values from config.yaml.</p>
+
+<form method="post" action="{{ url_for('settings_reminder_text') }}" id="reminderdefaultform" class="mt">
+  <input type="hidden" name="_csrf" value="{{ csrf }}">
+  {# example values for the preview only #}
+  <input type="hidden" name="name" value="Example reminder">
+  <input type="hidden" name="customer" value="Example Customer Ltd">
+  <input type="hidden" name="target" value="{{ sample_target }}">
+  <input type="hidden" name="span" value="30">
+  <input type="hidden" name="mailbox" value="{{ c.mailbox }}">
+  <input type="hidden" name="sample" value="1">
+  <section class="card" id="reminder-default">
+    <div class="section-head">
+      <h2>Default text for new reminders</h2>
+      {% if rd.custom %}<span class="pill ok">changed</span>{% else %}<span class="pill muted">built-in text</span>{% endif %}
+    </div>
+    <p class="muted small">Pre-filled in every new reminder and used by “restore the default text” in the reminder form.
+      Existing reminders keep their text. Saved separately from the settings above.</p>
+    <div class="section-head">
+      <label class="inline-select">Text format
+        <select name="format" id="body-format">
+          {% for k, v in formats.items() %}<option value="{{ k }}" {{ 'selected' if rd.format == k }}>{{ v }}</option>{% endfor %}
+        </select>
+      </label>
+      <button type="button" class="btn small" id="preview-btn" data-url="{{ url_for('reminder_preview') }}" data-id="">👁 Preview</button>
+    </div>
+    <label>Text
+      <textarea name="body" rows="12" required>{{ rd.body }}</textarea>
+    </label>
+    {% with ph_field="body", ph_items=placeholders %}{% include "_placeholder_chips.html" %}{% endwith %}
+    <small class="muted ph-help">Click a placeholder to insert it at the cursor; point at it to see what it stands for.</small>
+    {% set t = rd %}{% include "_markdown_help.html" %}
+    <div class="form-actions mt">
+      {% if rd.custom %}<button class="btn ghost" name="action" value="reset" formnovalidate
+              data-confirm-click="Reset the default text to the built-in text?">Reset to built-in text</button>{% endif %}
+      <button class="btn primary" name="action" value="save">Save default text</button>
+    </div>
+  </section>
+</form>
+{% include "_preview_dialog.html" %}
+<form method="post" action="{{ url_for('cleanup_now') }}" class="mt"
+      onsubmit="return confirm('Remove all history entries older than {{ c.retention_days }} days now?')">
+  <input type="hidden" name="_csrf" value="{{ csrf }}">
+  <button class="btn ghost small">Clean up history now</button>
+</form>
+
+<section class="card mt" id="monitoring">
+  <div class="section-head">
+    <h2>Monitoring (PRTG)</h2>
+    {% if mon.token or mon.push_enabled %}<span class="pill ok">on</span>{% else %}<span class="pill muted">off</span>{% endif %}
+  </div>
+  <p class="muted small">MailRouter delivers its state and current figures in the PRTG format – channel <em>Health</em>
+    (0 = OK, 1 = warning, 2 = error, with limits so the sensor turns yellow / red), service running, minutes since the
+    last run, mails processed / failed / without rule in 24 h, errors logged, rules with errors, reminders overdue /
+    due / escalated / failed, database size … The sensor message says what is wrong.</p>
+  <div class="grid cols2">
+    <div>
+      <h3>1 · PRTG fetches the data <span class="muted small">(sensor “HTTP Data Advanced”)</span></h3>
+      {% if mon.token %}
+        <span class="field-label">URL for the sensor</span>
+        <div class="code-block">{{ base_url }}/api/prtg?token={{ mon.token }}</div>
+        <small class="muted">Also: <code>&amp;format=xml</code> for XML, <code>/api/health?token=…</code> for plain JSON
+          (HTTP 503 on error – e.g. for Uptime Kuma). The token can also be sent as header <code>X-MailRouter-Token</code>.
+          {% if access_active %}<strong>The access list is on:</strong> add the address of the PRTG probe under
+          <a href="{{ url_for('access_page') }}">Access</a>.{% endif %}</small>
+      {% else %}
+        <p class="small">Switched off – create a token to switch it on.</p>
+      {% endif %}
+      <form method="post" action="{{ url_for('settings_monitoring') }}" class="form-actions">
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        {% if mon.token %}<button class="btn ghost small" name="op" value="token_off" data-confirm-click="Switch the endpoint off? PRTG sensors using it will fail.">Switch off</button>{% endif %}
+        <button class="btn small" name="op" value="token" {% if mon.token %}data-confirm-click="Create a new token? The old URL stops working."{% endif %}>{{ 'New token' if mon.token else 'Create token' }}</button>
+      </form>
+    </div>
+    <form method="post" action="{{ url_for('settings_monitoring') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      <h3>2 · MailRouter sends the data <span class="muted small">(sensor “HTTP Push Data Advanced”)</span></h3>
+      <label class="check"><input type="checkbox" name="push_enabled" {{ 'checked' if mon.push_enabled }}> Send to PRTG regularly</label>
+      <label>Push URL
+        <input name="push_url" value="{{ mon.push_url }}" placeholder="http://prtg-probe:5050/YOUR-SENSOR-TOKEN" autocomplete="off">
+        <small>Probe address, port of the sensor (default 5050, HTTPS 5051) and the sensor's identification token.</small></label>
+      <div class="grid cols2">
+        <label>Every
+          <span class="inline-field"><input type="number" name="push_interval" min="{{ push_min }}" max="{{ push_max }}" value="{{ mon.push_interval }}" class="inline-num"> seconds</span></label>
+        <label class="check mt"><input type="checkbox" name="push_verify_tls" {{ 'checked' if mon.push_verify_tls }}> check the HTTPS certificate</label>
+      </div>
+      {% if push_state %}
+      <p class="small">{% if push_state.last_error %}<span class="pill err">failing</span> {{ push_state.last_error }}
+        {% elif push_state.last_ok %}<span class="pill ok">ok</span> last sent {{ push_state.last_ok|dt }}
+        {% else %}<span class="muted">not sent yet</span>{% endif %}</p>
+      {% endif %}
+      <div class="form-actions">
+        <button class="btn ghost small" name="op" value="test">Send now (test)</button>
+        <button class="btn primary small" name="op" value="save">Save</button>
+      </div>
+      <small class="muted">In PRTG set the sensor's “no incoming data” timeout to a few intervals. The channel limits are
+        taken over when PRTG creates the channels; change them in PRTG afterwards if needed.</small>
+    </form>
+  </div>
+</section>
+
+<section class="card mt" id="backup">
+  <h2>Backup &amp; restore</h2>
+  <p class="muted small">One ZIP file with all settings and lists: settings, rules and their history, reminders, templates,
+    customers, mail recipients, clean-up folders, users and the access list. Not included: <code>config.yaml</code> /
+    environment variables (Graph secret) and the processing history database.</p>
+  <div class="form-actions" style="justify-content:flex-start">
+    <a class="btn" href="{{ url_for('settings_backup') }}">⬇ Download backup</a>
+  </div>
+  <form method="post" action="{{ url_for('settings_restore') }}" enctype="multipart/form-data" class="mt"
+        data-confirm="Restore this backup? All files contained in it replace the current ones (the current files are kept in data/backups first).">
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+    <span class="field-label">Restore a backup</span>
+    <div class="filter-row"><input type="file" name="file" accept=".zip" required>
+      <button class="btn danger">Restore</button></div>
+    <small class="muted">Only the files contained in the backup are replaced. Users who are logged in stay logged in
+      as long as their account exists in the backup.</small>
+  </form>
+</section>
+{% else %}
+<div class="card"><p>The configuration could not be loaded. Please check config.yaml and the environment variables and restart the container.</p></div>
+{% endif %}
+{% endblock %}
+{% block scripts %}<script>MR.settingsPage(); MR.loadFolders('folders'); MR.reminderDefaultForm();</script>{% endblock %}

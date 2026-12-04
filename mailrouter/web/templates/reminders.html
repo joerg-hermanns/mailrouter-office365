@@ -1,0 +1,163 @@
+{% extends "base.html" %}
+{% block title %}Reminders{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Reminders</h1>
+  <div class="actions">
+    <a class="btn ghost" id="export-link" href="{{ url_for('reminders_ics') }}" data-base="{{ url_for('reminders_ics') }}"
+       title="Due dates of the selected mailboxes as a calendar file (.ics) – open it in Outlook or import it into a calendar">📅 Calendar (.ics)</a>
+    {% if can_write %}<button class="btn ghost" type="button" onclick="document.getElementById('rem-import').showModal()">Import …</button>{% endif %}
+    {% if can_write %}<a class="btn primary" id="new-rule-link" data-base="{{ url_for('reminder_edit') }}" href="{{ url_for('reminder_edit') }}">+ New reminder</a>{% endif %}
+  </div>
+</div>
+<p class="muted">Sends reminder mails before a due date – from the mailbox of the reminder to the recipients you choose.
+  Per reminder you set from when mails start and how often they come in up to five steps (e.g. from 30 days before:
+  weekly, from 7 days before: daily). Each reminder is sent at its own time of day ({{ tz }}).
+  <strong>Done</strong> sets the next due date to today + time span.</p>
+
+{% if paused %}<div class="flash warn">Automatic processing is paused – no reminders are sent until it is resumed.</div>{% endif %}
+
+{% if not groups %}
+  <div class="card"><p class="muted">No mailbox is assigned to your user – ask an administrator.</p></div>
+{% else %}
+<div class="card rule-filter" id="rule-filter" data-key="mailrouter.reminders.mailboxes" data-noun="reminder|reminders">
+  {% if groups|length > 1 %}
+  <div class="filter-row">
+    <span class="muted small filter-label">Mailboxes</span>
+    <div class="chips" id="mbx-chips">
+      {% for grp in groups %}
+      <label class="chip-toggle {{ 'orphan' if not grp.configured }}" title="{{ grp.rows|length }} reminder(s)">
+        <input type="checkbox" value="{{ grp.mailbox }}" checked> {{ grp.mailbox }} <span class="muted">{{ grp.rows|length }}</span></label>
+      {% endfor %}
+    </div>
+    <span class="filter-links small"><a href="#" data-mbx="all">all</a> · <a href="#" data-mbx="none">none</a></span>
+  </div>
+  {% endif %}
+  <div class="filter-row">
+    <input type="search" id="rule-search" placeholder="Search name, customer, recipient, text, due date …" autocomplete="off">
+    <select id="rule-state">
+      <option value="">all reminders</option>
+      <option value="tag:overdue">overdue</option>
+      <option value="tag:soon">due within 7 days</option>
+      <option value="tag:window">reminders running</option>
+      <option value="tag:later">not yet started</option>
+      <option value="active">active only</option>
+      <option value="inactive">disabled only</option>
+      <option value="error">with errors</option>
+    </select>
+    <select id="rule-customer" title="Show only the reminders of one customer">
+      <option value="">all customers</option>
+      {% for c in customers %}<option value="{{ c.key }}">{{ c.name }} ({{ c.count }})</option>{% endfor %}
+      {% if without_customer %}<option value="-">without customer ({{ without_customer }})</option>{% endif %}
+    </select>
+    <span class="muted small" id="rule-count">{{ total }} reminders</span>
+  </div>
+</div>
+{% endif %}
+
+{% for grp in groups %}
+<section class="card flush rule-group" data-mailbox="{{ grp.mailbox }}">
+  <div class="group-head">
+    <h2>{{ grp.mailbox }} <span class="muted group-count">{{ grp.rows|length }} reminder{{ '' if grp.rows|length == 1 else 's' }}</span>
+      {% if not grp.configured %}<span class="pill err">not configured – nothing is sent</span>{% endif %}</h2>
+    {% if grp.configured and can_edit(grp.mailbox) %}
+      <a class="btn small ghost" href="{{ url_for('reminder_edit', mailbox=grp.mailbox) }}">+ Reminder for this mailbox</a>{% endif %}
+  </div>
+  {% if grp.rows %}
+  <table class="table">
+    <thead><tr><th>Reminder</th><th class="fit">Due</th><th class="fit">Time span</th><th>Recipients</th>
+      <th class="fit">Next mail</th><th class="fit">Last mail</th><th class="right fit"></th></tr></thead>
+    <tbody>
+    {% for cg in grp.customers %}
+      <tr class="sub-head" data-customer="{{ cg.key }}"><td colspan="7">
+        {% if cg.name %}👤 <strong>{{ cg.name }}</strong>{% else %}<span class="muted">Without customer</span>{% endif %}
+        <span class="muted small sub-count">{{ cg.rows|length }} reminder{{ '' if cg.rows|length == 1 else 's' }}</span></td></tr>
+    {% for r in cg.rows %}{% set e = r.e %}
+      {% set due_de = e.target[8:10] ~ '.' ~ e.target[5:7] ~ '.' ~ e.target[:4] if e.target else '' %}
+      {% set search = [e.name, e.customer, r.targets|map('join', ' ')|join(' '), e.body, e.target, due_de, r.status, e.send_time,
+                       e.span|string ~ ' days', e.done_by]|select|join(' ')|lower %}
+      {% set due = [] %}
+      {% if r.left is not none %}
+        {% if r.left < 0 %}{% set _ = due.append('overdue') %}{% endif %}
+        {% if 0 <= r.left <= 7 %}{% set _ = due.append('soon') %}{% endif %}
+        {% if r.in_window %}{% set _ = due.append('window') %}{% else %}{% set _ = due.append('later') %}{% endif %}
+      {% endif %}
+      <tr class="rule-row {{ 'inactive' if not e.active }} {{ 'has-error' if r.problems or e.last_error }}" data-search="{{ search }}"
+          data-customer="{{ cg.key }}"
+          data-state="{{ 'active' if e.active else 'inactive' }}" data-error="{{ '1' if r.problems or e.last_error else '' }}"
+          data-tags="{{ due|join(' ') }}">
+        <td class="main"><a href="{{ url_for('reminder_edit', entry_id=e.id) }}"><strong>{{ e.name }}</strong></a>
+          {% if not e.active %}<span class="pill muted">disabled</span>{% endif %}
+          {% if r.problems %}<div class="err-text small">⚠ {{ r.problems|join('; ') }}</div>{% endif %}
+          {% if e.last_error %}<div class="err-text small">⚠ last mail failed: {{ e.last_error }}</div>{% endif %}
+          {% if e.done_at %}<div class="muted small">last done {{ e.done_at|dt }}{{ ' by ' ~ e.done_by if e.done_by }}</div>{% endif %}</td>
+        <td class="fit">{{ e.target[8:10] ~ '.' ~ e.target[5:7] ~ '.' ~ e.target[:4] if e.target else '–' }}<br>
+          {% if r.left is none %}<span class="pill err">invalid</span>
+          {% elif r.left < 0 %}<span class="pill err">{{ r.status }}</span>
+          {% elif r.left <= 7 %}<span class="pill warn">{{ r.status }}</span>
+          {% elif r.in_window %}<span class="pill ok">{{ r.status }}</span>
+          {% else %}<span class="pill muted">{{ r.status }}</span>{% endif %}</td>
+        <td class="fit">{{ e.span }} days
+          <div class="muted small" title="{{ e.steps|map(attribute='before')|join(' / ') }} days before: every {{ e.steps|map(attribute='every')|join(' / ') }} days">mails from {{ e.start }} d before</div></td>
+        <td class="small">{% for addr, nm in r.targets %}<span class="nowrap" title="{{ addr }}">{{ nm }}</span>{{ ', ' if not loop.last }}{% endfor %}
+          {% if r.inactive %}<div class="muted">inactive, no mails: {{ r.inactive|join(', ') }}</div>{% endif %}</td>
+        <td class="fit small">{% if r.next %}{{ 'today' if r.next.date() == today else r.next.strftime('%d.%m.%Y') }}, {{ r.next.strftime('%H:%M') }}{% else %}<span class="muted">–</span>{% endif %}
+          <div class="muted">send time {{ e.send_time }}</div></td>
+        <td class="fit small">{% if e.last_sent %}{{ e.last_sent[8:10] ~ '.' ~ e.last_sent[5:7] ~ '.' ~ e.last_sent[:4] }}
+          <div class="muted">{{ e.sent_count }} sent</div>{% else %}<span class="muted">–</span>{% endif %}</td>
+        <td class="right fit">
+          <div class="actions row-actions">
+            <form method="post" action="{{ url_for('reminder_op', entry_id=e.id, op='done') }}"
+                  data-confirm="Mark “{{ e.name }}” as done? The new due date will be today + {{ e.span }} days.">
+              <input type="hidden" name="_csrf" value="{{ csrf }}"><button class="btn small primary" title="Done – new due date = today + {{ e.span }} days">✓ Done</button></form>
+            {% if can_edit(e.mailbox) %}
+            <form method="post" action="{{ url_for('reminder_op', entry_id=e.id, op='send') }}"
+                  data-confirm="Send this reminder now to {{ r.targets|map(attribute=1)|join(', ') or 'nobody (no active recipient)' }}? Every recipient gets an own mail.">
+              <input type="hidden" name="_csrf" value="{{ csrf }}"><button class="btn small" title="Send the reminder mail now">✉</button></form>
+            <form method="post" action="{{ url_for('reminder_op', entry_id=e.id, op='toggle') }}">
+              <input type="hidden" name="_csrf" value="{{ csrf }}"><button class="btn small">{{ 'Off' if e.active else 'On' }}</button></form>
+            <form method="post" action="{{ url_for('reminder_op', entry_id=e.id, op='delete') }}"
+                  data-confirm="Delete the reminder “{{ e.name }}”?">
+              <input type="hidden" name="_csrf" value="{{ csrf }}"><button class="btn small danger" title="Delete">✕</button></form>
+            {% endif %}
+          </div>
+        </td>
+      </tr>
+    {% endfor %}
+    {% endfor %}
+      <tr class="filter-empty hidden"><td colspan="7" class="empty">No reminder in this mailbox matches the filter.</td></tr>
+    </tbody>
+  </table>
+  {% else %}
+    <p class="muted" style="padding:0 16px 14px">No reminders for this mailbox yet.</p>
+  {% endif %}
+</section>
+{% endfor %}
+<div class="card hidden" id="no-mailbox-selected"><p class="empty">No mailbox selected – tick one above.</p></div>
+
+{% if can_write %}
+<dialog id="rem-import" class="card">
+  <form method="post" action="{{ url_for('reminders_import') }}" enctype="multipart/form-data">
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+    <h2>Import reminders</h2>
+    <p class="small">A CSV file (separated by <code>;</code> or <code>,</code>) or an Excel file, one reminder per row.
+      Columns (German names work too): <code>mailbox</code>, <code>name</code>, <code>customer</code>, <code>due</code>
+      (DD.MM.YYYY), <code>span</code> (days), <code>send time</code>, <code>recipients</code>, optional <code>start</code>,
+      <code>subject</code>, <code>text</code>.</p>
+    <ul class="small muted">
+      <li>Recipients must be in the <em>Mail recipients</em> list (by e-mail address) and available to you.</li>
+      <li>Without <code>mailbox</code> the reminders go to your mailbox if you have exactly one.</li>
+      <li>Without <code>text</code> the default text is used; the schedule is the default one.</li>
+      <li>Rows with errors are skipped and listed – the others are imported.</li>
+    </ul>
+    <p><a href="{{ url_for('reminders_import_sample') }}">Download a sample file</a></p>
+    <input type="file" name="file" accept=".csv,.xlsx" required>
+    <div class="form-actions">
+      <button type="button" class="btn ghost" onclick="this.closest('dialog').close()">Cancel</button>
+      <button class="btn primary">Import</button>
+    </div>
+  </form>
+</dialog>
+{% endif %}
+{% endblock %}
+{% block scripts %}<script>MR.ruleFilter();</script>{% endblock %}

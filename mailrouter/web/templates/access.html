@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% block title %}Access{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Access</h1>
+  <form method="post" action="{{ url_for('access_refresh') }}">
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+    <button class="btn ghost" title="Look up all DNS names again now">↻ Resolve DNS names</button>
+  </form>
+</div>
+<p class="muted">MailRouter can only be used from the addresses listed here – everybody else gets “Access denied”, even before the login page.
+  Enter IP addresses, networks (e.g. <code>192.168.10.0/24</code>) or <strong>DNS names</strong> (e.g. <code>home.dyndns.org</code>).
+  DNS names are looked up every {{ refresh }} seconds and right away when an unknown address knocks – so dynamic addresses work.</p>
+
+{% if problems %}
+<div class="flash err"><strong>Not saved:</strong>
+  <ul>{% for p in problems %}<li>{{ p }}</li>{% endfor %}</ul></div>
+{% endif %}
+{% if file_problems %}
+<div class="flash warn"><strong>Lines in the file that are ignored:</strong>
+  <ul>{% for p in file_problems %}<li>{{ p }}</li>{% endfor %}</ul></div>
+{% endif %}
+
+<section class="card">
+  <dl class="kv">
+    <dt>State</dt><dd>{% if active %}<span class="pill ok">active</span>{% else %}<span class="pill muted">off – no restriction</span>{% endif %}</dd>
+    <dt>Your address</dt><dd><code>{{ my_ip }}</code>
+      {% if not active %}<span class="muted small">– allowed (list not active)</span>
+      {% elif my_ok %}<span class="pill ok">allowed</span> <span class="muted small">via {{ my_entry }}</span>
+      {% else %}<span class="pill err">not in the list</span>{% endif %}
+      <div class="muted small">Behind a reverse proxy this is the address from its X-Forwarded-For header. If it shows the proxy's address, see “Client IP behind the proxy” in the README.</div></dd>
+    <dt>File</dt><dd><code>{{ path }}</code>
+      <div class="muted small">Can also be edited with a text editor, even while MailRouter is stopped – the way back in if you lock yourself out. Changes apply within a few seconds.</div></dd>
+  </dl>
+</section>
+
+<form method="post" id="accessform">
+  <input type="hidden" name="_csrf" value="{{ csrf }}">
+  <section class="card">
+    <label class="check"><input type="checkbox" name="enabled" {{ 'checked' if enabled }}> Restrict access to the addresses below</label>
+    <div class="kvrows acc-rows" id="acc-rows">
+      <div class="kvrow acc acc-head muted small"><span>IP address, network or DNS name</span><span>Note</span><span>Currently resolves to</span><span></span></div>
+      {% for r in rows %}
+      <div class="kvrow acc">
+        <input name="acc_value" value="{{ r.value }}" placeholder="192.168.10.0/24 or home.dyndns.org">
+        <input name="acc_note" value="{{ r.note }}" placeholder="e.g. office">
+        <span class="small">
+          {% if r.dns %}
+            {% if r.ips %}{{ r.ips|join(', ') }}{% else %}<span class="err-text">–</span>{% endif %}
+            {% if r.error %}<br><span class="err-text">{{ 'lookup failed – last addresses kept' if r.ips else 'cannot be resolved' }}: {{ r.error }}</span>{% endif %}
+            {% if r.age is not none %}<br><span class="muted">looked up {{ r.age|int }} s ago</span>{% endif %}
+          {% else %}<span class="muted">–</span>{% endif %}
+        </span>
+        <button type="button" class="btn small danger" data-acc-remove title="Remove">✕</button>
+      </div>
+      {% endfor %}
+    </div>
+    <div class="actions">
+      <button type="button" class="btn small" data-acc-add>+ Entry</button>
+      <button type="button" class="btn small ghost" data-acc-add="{{ my_ip }}" data-note="my address">+ My address ({{ my_ip }})</button>
+    </div>
+    <p class="muted small">When saving, MailRouter checks that your current address is still allowed, so you cannot lock yourself out from here.
+      An empty list or the switch turned off means: no restriction. The health check <code>/healthz</code> is always reachable.</p>
+  </section>
+  <div class="form-actions">
+    <a class="btn ghost" href="{{ url_for('access_page') }}">Cancel</a>
+    <button class="btn primary">Save</button>
+  </div>
+</form>
+{% endblock %}
+{% block scripts %}
+<script>
+(() => {
+  const rows = document.getElementById('acc-rows');
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  document.addEventListener('click', (ev) => {
+    const t = ev.target;
+    if (t.matches('[data-acc-add]')) {
+      rows.insertAdjacentHTML('beforeend', `<div class="kvrow acc">
+        <input name="acc_value" value="${esc(t.dataset.accAdd || '')}" placeholder="192.168.10.0/24 or home.dyndns.org">
+        <input name="acc_note" value="${esc(t.dataset.note || '')}" placeholder="e.g. office"><span class="small muted">new</span>
+        <button type="button" class="btn small danger" data-acc-remove title="Remove">✕</button></div>`);
+      if (!t.dataset.accAdd) rows.lastElementChild.querySelector('input').focus();
+    } else if (t.matches('[data-acc-remove]')) {
+      t.closest('.kvrow').remove();
+    }
+  });
+})();
+</script>
+{% endblock %}

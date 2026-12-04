@@ -1,0 +1,191 @@
+"""Demo mode: starts the web UI with simulated mailboxes (no Microsoft 365 needed).
+
+    python tools/demo_server.py /tmp/mailrouter-demo     # then http://localhost:8080, admin / demo
+"""
+import os
+import random
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from mailrouter import graph as graph_mod  # noqa: E402
+from mailrouter.graph import GraphError  # noqa: E402
+
+SAMPLES = [
+    ("invoice@supplier-example.com", "Supplier Example Ltd", "Invoice INV-2026-1187", "Please find our invoice attached.", "focused"),
+    ("monitoring@your-company.com", "Monitoring", "CRITICAL: server srv-db01 down", "Ping timeout for 3 minutes.", "focused"),
+    ("purchasing@customer-example.com", "Customer Example Inc", "Order 4471", "We hereby order … order number 4471", "focused"),
+    ("newsletter@shop.com", "Shop", "Your weekly deals", "This week only …", "other"),
+    ("max@partner.com", "Max Partner", "Meeting next week?", "Hi, does Tuesday work?", "focused"),
+    ("noreply@backup-example.com", "Backup", "Status: OK – backup completed successfully", "All good.", "other"),
+    ("noreply@backup-example.com", "Backup", "Status: OK – backup completed successfully", "All good.", "other"),
+]
+
+
+class DemoGraph:
+    """Replaces GraphClient – creates a few new mails in every run."""
+
+    def __init__(self, *a, **kw):
+        self.mailbox = "inbox@your-company.com"
+        self.msgs, self.folder, self.n = {}, {}, 0
+        self._boxes = {}
+        # two "problem" mails: Graph 'from' holds an Exchange-internal address (X500) / no address at all
+        x500 = "/O=EXCHANGELABS/OU=EXCHANGE ADMINISTRATIVE GROUP (FYDIBOHF23SPDLT)/CN=RECIPIENTS/CN=7F3A-BACKUPSRV"
+        mid = self._add("", "Backup Server", "Nightly job finished", "OK", "other", datetime.now(timezone.utc))
+        self.msgs[mid]["from"] = {"emailAddress": {"name": "Backup Server", "address": x500}}
+        self.headers = {mid: []}
+        mid = self._add("", "Scanner", "Scan from MFP-2", "PDF attached", "focused", datetime.now(timezone.utc))
+        self.msgs[mid]["from"] = {"emailAddress": {"name": "Scanner"}}
+        self.headers[mid] = [{"name": "From", "value": "Scanner <scan@mfp-2.your-company.com>"},
+                             {"name": "Return-Path", "value": "<scan@mfp-2.your-company.com>"}]
+        # a few older mails (before the start date) in the Other tab – visible on the inbox check page
+        for i, (addr, name, subj, body, _tab) in enumerate(SAMPLES[3:6]):
+            self._add(addr, name, subj, body, "other", datetime.now(timezone.utc) - timedelta(days=10 + i))
+
+    def _add(self, addr, name, subj, body, tab, received):
+        self.n += 1
+        mid = f"demo-{self.mailbox.split('@')[0]}-{self.n}"
+        self.msgs[mid] = {"id": mid, "subject": subj, "from": {"emailAddress": {"address": addr, "name": name}},
+                          "body": {"content": body}, "bodyPreview": body, "inferenceClassification": tab,
+                          "receivedDateTime": received.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                          "webLink": "https://outlook.office.com/", "internetMessageId": f"<{mid}@demo>"}
+        self.folder[mid] = "Inbox"
+        return mid
+
+    def for_mailbox(self, mailbox):
+        if mailbox.lower() == self.mailbox.lower():
+            return self
+        if mailbox not in self._boxes:
+            b = DemoGraph()
+            b.mailbox = mailbox
+            self._boxes[mailbox] = b
+        return self._boxes[mailbox]
+
+    def resolve_folder(self, path, create=False):
+        return path
+
+    extra_folders: list = []   # demo: folders "created in Outlook" later (see /tmp/<demo>/new_folders.txt)
+
+    def list_folder_paths(self, max_depth=50):
+        if self.mailbox.startswith("support"):
+            paths = ["Archive", "Inbox", "Inbox/Done", "Inbox/Done/Orders", "Inbox/No rule", "Inbox/Tickets",
+                     "Inbox/Tickets/Closed"]
+        else:
+            paths = ["Archive", "Inbox", "Inbox/Done", "Inbox/Done/Invoices", "Inbox/Done/Invoices/2026",
+                     "Inbox/Done/Invoices/2026/Q4", "Inbox/Done/Invoices/2026/Q4/Supplier A",
+                     "Inbox/Done/Monitoring", "Inbox/MailRouter-Errors"]
+            extra = Path(os.environ.get("DEMO_DIR", "/tmp")) / "new_folders.txt"
+            if extra.exists():
+                paths += [p.strip() for p in extra.read_text().splitlines() if p.strip()]
+        return sorted([p for p in paths if p.count("/") < max_depth], key=str.lower)
+
+    def list_message_ids(self, folder_id, since):
+        for _ in range(random.randint(1, 4)):
+            addr, name, subj, body, tab = random.choice(SAMPLES)
+            self._add(addr, name, subj, body, tab, datetime.now(timezone.utc))
+        return [{"id": i} for i, f in self.folder.items()
+                if f == folder_id and (since is None or self.msgs[i]["receivedDateTime"] >= since)]
+
+    def list_recent(self, folder_id, top=50):
+        ids = [i for i, f in self.folder.items() if f == folder_id]
+        return sorted((self.msgs[i] for i in ids), key=lambda m: m["receivedDateTime"], reverse=True)[:top]
+
+    def get_message(self, mid):
+        return self.msgs[mid]
+
+    def get_headers(self, mid):
+        default = [{"name": "From", "value": f"{self.msgs[mid]['from']['emailAddress'].get('name', '')} "
+                                            f"<{self.msgs[mid]['from']['emailAddress'].get('address', '')}>"}]
+        return getattr(self, "headers", {}).get(mid, default)
+
+    def get_sender_details(self, mid):
+        return {**self.msgs[mid], "sender": self.msgs[mid]["from"], "replyTo": [],
+                "internetMessageHeaders": self.get_headers(mid)}
+
+    def move_message(self, mid, dest):
+        self.folder[mid] = dest
+
+    def update_message(self, mid, changes):
+        self.msgs[mid].update(changes)
+
+    def list_attachment_names(self, mid):
+        return ["invoice.pdf"] if self.msgs[mid].get("hasAttachments") else []
+
+    def delete_message(self, mid):
+        self.folder[mid] = "deleteditems"
+
+    def permanent_delete_message(self, mid):
+        self.folder[mid] = "purged"
+
+    # folder clean-up (demo: every folder holds a few hundred old mails)
+    def list_subfolder_ids(self, folder_id):
+        return [p for p in self.list_folder_paths() if p.lower().startswith(folder_id.lower() + "/")]
+
+    def list_messages_before(self, folder_id, before_iso):
+        gone = getattr(self, "_purged", set())
+        rnd = random.Random(folder_id)
+        for i in range(rnd.randint(0, 400)):
+            mid = f"old-{folder_id}-{i}"
+            if mid not in gone:
+                yield {"id": mid, "receivedDateTime": before_iso}
+
+    def delete_messages(self, ids, permanent=False):
+        if not hasattr(self, "_purged"):
+            self._purged = set()
+        self._purged.update(ids)
+        return len(ids), []
+
+    def send_mail(self, *a, **kw):
+        if random.random() < 0.25:
+            raise GraphError("ErrorSendAsDenied: no permission (simulated)", 403)
+
+    def forward_message(self, *a, **kw):
+        pass
+
+    def reply_message(self, *a, **kw):
+        pass
+
+
+class DemoSession:
+    def post(self, *a, **kw):
+        return type("R", (), {"status_code": 202 if random.random() > 0.2 else 500, "text": "simulated"})()
+
+    request = post
+
+
+def main():
+    data = Path(sys.argv[1] if len(sys.argv) > 1 else "/tmp/mailrouter-demo")
+    data.mkdir(parents=True, exist_ok=True)
+    os.environ["DEMO_DIR"] = str(data)
+    (data / "config.yaml").write_text(
+        "graph: {tenant_id: demo-tenant, client_id: demo-client, client_secret: demo}\n"
+        "mailboxes: [inbox@your-company.com, {address: support@your-company.com, unmatched: Inbox/No rule}]\n"
+        "rules_file: rules.json\npoll_interval_seconds: 60\n"
+        "folders: {source: Inbox, error: Inbox/MailRouter-Errors}\n"
+        "teams_webhooks: {IT alerts: 'https://example.invalid/it', Sales: 'https://example.invalid/sales'}\n",
+        encoding="utf-8")
+    xlsx = Path(__file__).resolve().parents[1] / "rules.xlsx"
+    if xlsx.exists() and not (data / "rules.json").exists():
+        (data / "rules.xlsx").write_bytes(xlsx.read_bytes())
+    if not (data / "folder_cleanup.json").exists():
+        from mailrouter import cleanup as fc
+        fc.save(data / "folder_cleanup.json", {"run_hour": 3, "entries": [
+            {**fc.new_entry(), "mailbox": "inbox@your-company.com", "folder": "Inbox/Done/Monitoring", "days": 30},
+            {**fc.new_entry(), "mailbox": "inbox@your-company.com", "folder": "Inbox/Done/Invoices", "days": 3650,
+             "subfolders": True, "mode": "permanent"},
+            {**fc.new_entry(), "mailbox": "support@your-company.com", "folder": "Inbox/Tickets/Closed", "days": 180,
+             "active": False}]})
+    os.environ.setdefault("MAILROUTER_WEB_PASSWORD", "demo")
+    graph_mod.GraphClient = DemoGraph
+    import mailrouter.worker as worker_mod
+    worker_mod.GraphClient = DemoGraph
+    import mailrouter.processor as proc_mod
+    proc_mod.requests.Session = DemoSession
+    from mailrouter.__main__ import main as cli
+    sys.exit(cli(["-c", str(data / "config.yaml"), "serve", "--port", os.environ.get("PORT", "8080")]))
+
+
+if __name__ == "__main__":
+    main()

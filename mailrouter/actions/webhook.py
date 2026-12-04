@@ -1,0 +1,51 @@
+"""Generic HTTP webhook: sends the mail data as JSON to any system
+(ticketing, Power Automate, n8n, your own backend …)."""
+from __future__ import annotations
+
+import requests
+
+from ..templating import render
+from . import ActionContext, ActionError, register
+from .teams import resolve_url
+
+
+@register
+class Webhook:
+    name = "webhook"
+    label = "HTTP webhook (JSON)"
+    fields = ["webhook_url", "message"]
+
+    def validate(self, params: dict) -> list[str]:
+        problems = [] if params.get("webhook_url") else ["'Webhook' is empty"]
+        method = str(params.get("method", "POST")).upper()
+        if method not in ("POST", "PUT", "PATCH"):
+            problems.append(f"method '{method}' not allowed (POST/PUT/PATCH)")
+        return problems
+
+    def run(self, ctx: ActionContext) -> str:
+        p = ctx.rule.params
+        url = resolve_url(p["webhook_url"], ctx.config.webhooks)
+        if not url:
+            raise ActionError(f"webhook '{p['webhook_url']}' is neither a URL nor configured in settings")
+        payload = {
+            "rule": ctx.rule.name,
+            "mailbox": ctx.template_vars.get("mailbox"),
+            "sender": ctx.mail.sender,
+            "sender_name": ctx.mail.sender_name,
+            "subject": ctx.mail.subject,
+            "received": ctx.mail.received,
+            "inbox_tab": ctx.mail.inbox_tab,
+            "body": ctx.mail.body,
+            "link": ctx.template_vars.get("link"),
+            "internet_message_id": ctx.mail.raw.get("internetMessageId"),
+            "message": render(p.get("message", ""), ctx.template_vars),
+        }
+        headers = {k: render(str(v), ctx.template_vars) for k, v in (p.get("headers") or {}).items()}
+        try:
+            resp = ctx.http.request(str(p.get("method", "POST")).upper(), url, json=payload,
+                                    headers=headers, timeout=ctx.config.http_timeout_seconds)
+        except requests.RequestException as exc:
+            raise ActionError(f"webhook not reachable: {exc}") from exc
+        if resp.status_code >= 300:
+            raise ActionError(f"webhook returned {resp.status_code}: {resp.text[:300]}")
+        return f"webhook {resp.status_code}"

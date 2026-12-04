@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}{{ 'New recipient' if is_new else r.name }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>{{ 'New recipient' if is_new else 'Edit recipient' }}</h1>
+  <a class="btn ghost" href="{{ url_for('rcpt_list') }}">← Back</a>
+</div>
+
+{% if problems %}
+<div class="flash err"><strong>Please check:</strong><ul>{% for p in problems %}<li>{{ p }}</li>{% endfor %}</ul></div>
+{% endif %}
+
+<form method="post" id="recipientform">
+  <input type="hidden" name="_csrf" value="{{ csrf }}">
+  <section class="card">
+    <h2>Recipient</h2>
+    <div class="grid cols2">
+      <label>E-mail address <input type="email" name="email" value="{{ r.email }}" required placeholder="anna.muster@company.com"></label>
+      <label>Display name <input name="name" value="{{ r.name }}" required maxlength="200" placeholder="Anna Muster">
+        <small>Inserted for <code>{username}</code> in this recipient's mail.</small></label>
+    </div>
+    <label class="check"><input type="checkbox" name="active" {{ 'checked' if r.active }}> active
+      <span class="muted small">– inactive recipients are not offered in the reminder form and get no mails</span></label>
+  </section>
+
+  <section class="card">
+    <h2>Who may use it</h2>
+    {% for k, v in visibility.items() %}
+      <label class="radio"><input type="radio" name="visibility" value="{{ k }}" {{ 'checked' if r.visibility == k }}> {{ v|capitalize }}</label>
+    {% endfor %}
+    <div id="tpl-users" class="mt {{ '' if r.visibility == 'users' else 'hidden' }}">
+      <div class="filter-row"><input type="search" id="tpl-user-search" placeholder="Find user …" autocomplete="off" style="max-width:320px"></div>
+      <div class="mbx-checks" id="tpl-user-list">
+        {% for u in usernames %}
+          <label class="check" data-user="{{ u|lower }}"><input type="checkbox" name="users" value="{{ u }}" {{ 'checked' if u in r.users }}> {{ u }}</label>
+        {% else %}<p class="muted">There are no users yet.</p>{% endfor %}
+      </div>
+      <p class="muted small">None ticked = only administrators may use this recipient.</p>
+    </div>
+    <p class="muted small">Administrators can always use every active recipient. A recipient that is already set in a
+      reminder stays there even if the user who edits the reminder may not pick it.</p>
+  </section>
+
+  <div class="form-actions">
+    <a class="btn ghost" href="{{ url_for('rcpt_list') }}">Cancel</a>
+    <button class="btn primary">Save</button>
+  </div>
+</form>
+{% endblock %}
+{% block scripts %}<script>MR.visibilityUsers();</script>{% endblock %}

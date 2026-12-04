@@ -1,0 +1,860 @@
+/* MailRouter – small helpers for the web UI (no external libraries) */
+const MR = (() => {
+  const csrf = () => document.querySelector('meta[name=csrf-token]').content;
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  async function post(url, data) {
+    const body = new URLSearchParams(data);
+    const r = await fetch(url, { method: 'POST', body, headers: { 'X-CSRF-Token': csrf() } });
+    return r.json();
+  }
+
+  function pollStatus() {
+    const tick = async () => {
+      try {
+        const s = await (await fetch('/api/status')).json();
+        const el = document.getElementById('st-state');
+        const wasBusy = el.dataset.busy === '1';
+        let pill = !s.running ? '<span class="pill err">stopped</span>'
+          : s.busy ? '<span class="pill warn">running …</span>'
+          : s.paused ? '<span class="pill warn">paused</span>' : '<span class="pill ok">active</span>';
+        el.innerHTML = pill;
+        el.dataset.busy = s.busy ? '1' : '0';
+        document.getElementById('st-next').textContent = s.next_run || '–';
+        if (wasBusy && !s.busy) location.reload(); // run finished -> show results
+      } catch (e) { /* ignorieren */ }
+    };
+    tick();
+    setInterval(tick, 3000);
+  }
+
+  function ruleForm() {
+    const boxes = [...document.querySelectorAll('input[name=actions]')];
+    const update = () => {
+      const needed = new Set(boxes.filter((b) => b.checked).flatMap((b) => b.dataset.fields.split(',').filter(Boolean)));
+      const deletes = boxes.some((b) => b.checked && b.value === 'delete');
+      const tw = document.getElementById('target-wrap');
+      tw.classList.toggle('hidden', deletes);
+      tw.dataset.required = deletes ? '0' : '1';
+      tw.querySelector('.fp-select').required = !deletes && !tw.querySelector('.fp-select').classList.contains('hidden');
+      document.getElementById('delete-note').classList.toggle('hidden', !deletes);
+      document.querySelectorAll('.action-fields [data-field]').forEach((el) => {
+        const inp = el.querySelector('input,textarea');
+        const show = needed.has(el.dataset.field) || (inp && inp.value.trim() !== '');
+        el.classList.toggle('hidden', !show);
+      });
+    };
+    boxes.forEach((b) => b.addEventListener('change', update));
+    update();
+  }
+
+  /* Folder pickers: a select with the folders of the selected mailbox, plus "New folder …".
+     The real form value lives in a hidden input. Falls back to a text field if the list cannot be loaded. */
+  function folderPickers() {
+    const mailboxSel = document.getElementById('mailbox-select');
+    const pickers = [...document.querySelectorAll('.folder-picker')];
+    const NEW = '__new__';
+
+    const setup = (p) => {
+      const sel = p.querySelector('.fp-select');
+      const inp = p.querySelector('.fp-input');
+      const hidden = p.querySelector('input[type=hidden]');
+      const sync = () => {
+        const isNew = sel.value === NEW || sel.classList.contains('hidden');
+        inp.classList.toggle('hidden', !isNew);
+        inp.required = isNew && p.dataset.required === '1';
+        hidden.value = isNew ? inp.value.trim() : sel.value;
+      };
+      sel.addEventListener('change', () => { if (sel.value === NEW) { inp.value = ''; inp.focus(); } sync(); });
+      inp.addEventListener('input', sync);
+      p._sync = sync;
+    };
+
+    const fill = (p, folders, keepValue, error) => {
+      const sel = p.querySelector('.fp-select');
+      const inp = p.querySelector('.fp-input');
+      const status = p.querySelector('.fp-status');
+      const current = keepValue ? p.querySelector('input[type=hidden]').value : '';
+      if (error) {                                   // list not available -> free text
+        sel.classList.add('hidden'); sel.required = false;
+        inp.classList.remove('hidden'); inp.value = current;
+        status.textContent = `Folder list not available (${error}) – enter the path.`;
+        status.classList.add('err-text');
+        p._sync(); return;
+      }
+      sel.classList.remove('hidden'); status.classList.remove('err-text');
+      const opts = [`<option value="">${esc(p.dataset.empty || '– choose a folder –')}</option>`];
+      const known = new Set(folders.map((f) => f.toLowerCase()));
+      const existingOnly = p.dataset.existingOnly === '1';   // e.g. clean-up: only folders that exist
+      if (current && !known.has(current.toLowerCase())) {
+        opts.push(`<option value="${esc(current)}">${esc(current)} (${existingOnly ? 'not found in this mailbox' : 'does not exist yet – will be created'})</option>`);
+      }
+      folders.forEach((f) => opts.push(`<option value="${esc(f)}">${esc(f)}</option>`));
+      if (!existingOnly) opts.push(`<option value="${NEW}">+ New folder …</option>`);
+      sel.innerHTML = opts.join('');
+      const match = [...sel.options].find((o) => o.value.toLowerCase() === current.toLowerCase());
+      sel.value = match ? match.value : '';
+      sel.required = p.dataset.required === '1';
+      inp.value = '';
+      p._sync();
+    };
+
+    const load = async (keepValue, refresh = false) => {
+      const mbx = mailboxSel.value;
+      if (!mbx) {
+        pickers.forEach((p) => {
+          const sel = p.querySelector('.fp-select');
+          sel.classList.remove('hidden');
+          sel.innerHTML = '<option value="">– choose a mailbox first –</option>';
+          p.querySelector('.fp-input').classList.add('hidden');
+          if (!keepValue) p.querySelector('input[type=hidden]').value = '';
+        });
+        return;
+      }
+      pickers.forEach((p) => { p.querySelector('.fp-select').innerHTML = '<option value="">loading folders …</option>'; });
+      let folders = [], error = null;
+      try {
+        const r = await (await fetch(`/api/folders?mailbox=${encodeURIComponent(mbx)}${refresh ? '&refresh=1' : ''}`)).json();
+        folders = r.folders || [];
+        if (r.error || !folders.length) error = r.error || 'no folders returned';
+      } catch (e) { error = 'connection problem'; }
+      pickers.forEach((p) => fill(p, folders, keepValue, error));
+    };
+
+    pickers.forEach(setup);
+    // first load keeps the saved folder; switching the mailbox resets the choice (folders differ per mailbox)
+    mailboxSel.addEventListener('change', () => load(false));
+    const btn = document.getElementById('reload-folders');
+    if (btn) btn.addEventListener('click', async () => {
+      // keep what is currently chosen (also a just typed new folder) while re-reading the list
+      pickers.forEach((p) => p._sync && p._sync());
+      btn.disabled = true; btn.textContent = '↻ Reading …';
+      await load(true, true);
+      btn.disabled = false; btn.textContent = '↻ Reload folders';
+    });
+    load(true);
+  }
+
+  async function loadFolders(listId) {
+    const dl = document.getElementById(listId);
+    if (!dl) return;
+    try {
+      const r = await (await fetch('/api/folders')).json();
+      dl.innerHTML = (r.folders || []).map((f) => `<option value="${esc(f)}">`).join('');
+    } catch (e) { /* offline */ }
+  }
+
+  function ruleTest() {
+    const form = document.getElementById('testform');
+    const out = document.getElementById('testresult');
+    form.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const r = await post('/rules/test', Object.fromEntries(new FormData(form)));
+      if (r.first) {
+        out.innerHTML = `<div class="result ok">✓ Match: <a href="/rules/${esc(r.first.id)}"><strong>${esc(r.first.name)}</strong></a>
+          → ${r.first.actions.map((a) => `<span class="tag">${esc(a)}</span>`).join('')} → <code>${esc(r.first.target)}</code>
+          ${r.others.length ? `<div class="small muted">Would also match (lower priority): ${r.others.map(esc).join(', ')}</div>` : ''}</div>`;
+      } else {
+        out.innerHTML = '<div class="result none">No active rule matches – the mail would stay where it is.</div>';
+      }
+    });
+  }
+
+  function logViewer() {
+    const bar = document.getElementById('logfilter');
+    const body = document.getElementById('logbody');
+    const count = document.getElementById('logcount');
+    let timer;
+    const load = async () => {
+      const level = bar.querySelector('[name=level]').value;
+      const q = bar.querySelector('[name=q]').value;
+      const r = await (await fetch(`/api/logs?level=${encodeURIComponent(level)}&q=${encodeURIComponent(q)}`)).json();
+      body.innerHTML = r.entries.length ? r.entries.map((e) => `<tr class="row-${esc(e.level)}">
+          <td class="nowrap">${esc(e.time)}</td><td class="lvl lvl-${esc(e.level)}">${esc(e.level)}</td>
+          <td class="nowrap muted">${esc(e.logger.replace('mailrouter.', ''))}</td><td class="msg">${esc(e.message)}</td></tr>`).join('')
+        : '<tr><td class="empty">No entries.</td></tr>';
+      count.textContent = `${r.entries.length} entries (newest first)`;
+    };
+    const schedule = () => { clearInterval(timer); if (bar.querySelector('[name=auto]').checked) timer = setInterval(load, 5000); };
+    bar.querySelector('[name=level]').addEventListener('change', load);
+    let deb; bar.querySelector('[name=q]').addEventListener('input', () => { clearTimeout(deb); deb = setTimeout(load, 300); });
+    bar.querySelector('[name=auto]').addEventListener('change', schedule);
+    load(); schedule();
+  }
+
+  function settingsPage() {
+    const tpl = (kind) => kind === 'mbx' ? `<div class="kvrow mbx"><input name="mbx_address" placeholder="mailbox@company.com" required>
+        <input name="mbx_source" placeholder="default"><input name="mbx_error" placeholder="default">
+        <input name="mbx_unmatched" placeholder="default"><input type="checkbox" name="mbx_active" checked title="active">
+        <button type="button" class="btn small danger" data-remove>✕</button></div>`
+      : `<div class="kvrow"><input name="${kind}_name" placeholder="Name"><input name="${kind}_url" placeholder="https://…">
+      ${kind === 'teams' ? '<button type="button" class="btn small ghost" data-test-teams>Test</button>' : ''}
+      <button type="button" class="btn small danger" data-remove>✕</button></div>`;
+    // folder suggestions per mailbox row: only folders that exist in that mailbox
+    document.querySelectorAll('#mbx-rows .kvrow.mbx').forEach(async (row, i) => {
+      const addr = row.querySelector('[name=mbx_address]').value.trim();
+      if (!addr) return;
+      const id = `folders-mbx-${i}`;
+      row.insertAdjacentHTML('beforeend', `<datalist id="${id}"></datalist>`);
+      ['mbx_source', 'mbx_error', 'mbx_unmatched'].forEach((n) => row.querySelector(`[name=${n}]`).setAttribute('list', id));
+      try {
+        const r = await (await fetch(`/api/folders?mailbox=${encodeURIComponent(addr)}`)).json();
+        document.getElementById(id).innerHTML = (r.folders || []).map((f) => `<option value="${esc(f)}">`).join('');
+      } catch (e) { /* no suggestions */ }
+    });
+    const form = document.getElementById('settingsform');
+    if (form) form.addEventListener('submit', () => {
+      // checkbox value = row index, so the server can match it to the right row
+      document.querySelectorAll('#mbx-rows .kvrow').forEach((row, i) => { row.querySelector('[name=mbx_active]').value = i; });
+    });
+    document.addEventListener('click', async (ev) => {
+      const t = ev.target;
+      if (t.matches('[data-add]')) {
+        document.getElementById(`${t.dataset.add}-rows`).insertAdjacentHTML('beforeend', tpl(t.dataset.add));
+      } else if (t.matches('[data-remove]')) {
+        t.closest('.kvrow').remove();
+      } else if (t.matches('[data-test-notify]')) {
+        const which = t.dataset.testNotify;
+        const out = document.querySelector(`[data-test-result="${which}"]`);
+        t.disabled = true; out.textContent = 'sending …'; out.className = 'small muted';
+        try {
+          const r = await post('/settings/test-notification', { which });
+          out.textContent = r.message; out.className = `small ${r.ok ? 'ok-text' : 'err-text'}`;
+        } catch (e) { out.textContent = String(e); out.className = 'small err-text'; }
+        t.disabled = false;
+      } else if (t.matches('[data-test-teams]')) {
+        const url = t.closest('.kvrow').querySelector('input[name=teams_url]').value;
+        t.disabled = true; t.textContent = '…';
+        const r = await post('/settings/test-teams', { url });
+        t.disabled = false; t.textContent = r.ok ? '✓ sent' : '✗ error';
+        if (!r.ok) alert(r.message);
+      }
+    });
+  }
+
+  function senderDetails(mailbox) {
+    const dlg = document.getElementById('sender-dialog');
+    if (!dlg) return;
+    const body = document.getElementById('sender-body');
+    const fmt = (ea) => (ea && (ea.name || ea.address))
+      ? `${esc(ea.name || '')} <code>${esc(ea.address || '(empty)')}</code>` : '<span class="err-text">(empty)</span>';
+    document.addEventListener('click', async (ev) => {
+      const id = ev.target.dataset && ev.target.dataset.senderDetails;
+      if (!id) return;
+      body.innerHTML = 'Loading …';
+      dlg.showModal();
+      try {
+        const r = await (await fetch(`/api/message-sender?mailbox=${encodeURIComponent(mailbox)}&id=${encodeURIComponent(id)}`)).json();
+        if (r.error) { body.innerHTML = `<div class="flash err">${esc(r.error)}</div>`; return; }
+        const res = r.result;
+        body.innerHTML = `
+          <p><strong>${esc(r.subject || '(no subject)')}</strong></p>
+          <div class="result ${res.address ? 'ok' : 'none'}">MailRouter uses:
+            ${res.address ? `<code>${esc(res.address)}</code>` : '<span class="err-text">no address</span>'}
+            ${res.name ? ` – name “${esc(res.name)}”` : ''} <span class="muted">(source: ${esc(res.source)})</span></div>
+          <p class="small">Newsletter: ${r.newsletter && r.newsletter.length
+            ? `<strong>yes</strong> <span class="muted">– ${r.newsletter.map(esc).join('; ')}</span>`
+            : '<strong>no</strong> <span class="muted">– rules with “Only process if newsletter detected” would not apply</span>'}</p>
+          <h3>Graph fields</h3>
+          <table class="table compact">
+            <tr><td class="nowrap">from</td><td>${fmt(r.graph_from)}</td></tr>
+            <tr><td class="nowrap">sender</td><td>${fmt(r.graph_sender)}</td></tr>
+            <tr><td class="nowrap">replyTo</td><td>${r.graph_reply_to.length ? r.graph_reply_to.map(fmt).join('<br>') : '–'}</td></tr>
+          </table>
+          <h3>Internet headers</h3>
+          ${r.has_headers ? `<table class="table compact">${r.headers.map((h) =>
+            `<tr><td class="nowrap">${esc(h.name)}</td><td class="mono pre">${esc(h.value)}</td></tr>`).join('') || '<tr><td>none of the sender headers present</td></tr>'}</table>`
+          : '<p class="muted">No internet headers – typical for mails sent inside your own organisation (Exchange-internal).</p>'}`;
+      } catch (e) { body.innerHTML = '<div class="flash err">Could not load the details.</div>'; }
+    });
+  }
+
+  /* Rules page: show only selected mailboxes, search text, state filter. The mailbox choice is remembered
+     in this browser; search and state are not (so nobody wonders later why rules are "missing"). */
+  function ruleFilter() {
+    const box = document.getElementById('rule-filter');
+    if (!box) return;
+    // also used on the reminders page: storage key and wording come from the filter card
+    const KEY = box.dataset.key || 'mailrouter.rules.mailboxes';
+    const [one, many] = (box.dataset.noun || 'rule|rules').split('|');
+    const noun = (n) => (n === 1 ? one : many);
+    const chips = [...document.querySelectorAll('#mbx-chips input[type=checkbox]')];
+    const search = document.getElementById('rule-search');
+    const state = document.getElementById('rule-state');
+    const count = document.getElementById('rule-count');
+    const customer = document.getElementById('rule-customer');       // reminders page only
+    const groups = [...document.querySelectorAll('.rule-group')];
+    const noneMsg = document.getElementById('no-mailbox-selected');
+    const exportLink = document.getElementById('export-link');
+    const newLink = document.getElementById('new-rule-link');
+    const total = document.querySelectorAll('.rule-row').length;
+
+    try {                                            // restore the remembered mailbox selection
+      const saved = JSON.parse(localStorage.getItem(KEY) || 'null');
+      if (Array.isArray(saved) && saved.some((m) => chips.some((c) => c.value === m))) {
+        chips.forEach((c) => { c.checked = saved.includes(c.value); });
+      }
+    } catch (e) { /* storage blocked – show all */ }
+
+    const apply = () => {
+      const selected = chips.length ? chips.filter((c) => c.checked).map((c) => c.value) : null;
+      const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
+      const want = state.value;
+      const cust = customer ? customer.value : '';
+      let shown = 0;
+      groups.forEach((g) => {
+        const visible = !selected || selected.includes(g.dataset.mailbox);
+        g.classList.toggle('hidden', !visible);
+        if (!visible) return;
+        let inGroup = 0;
+        const rows = [...g.querySelectorAll('.rule-row')];
+        rows.forEach((r) => {
+          const matches = () => {
+            if (!want) return true;
+            if (want === 'error') return r.dataset.error === '1';
+            if (want.startsWith('tag:')) return (r.dataset.tags || '').split(' ').includes(want.slice(4));
+            return r.dataset.state === want;
+          };
+          const ok = words.every((w) => r.dataset.search.includes(w)) && matches()
+            && (!cust || r.dataset.customer === cust);
+          r.classList.toggle('hidden', !ok);
+          if (ok) inGroup += 1;
+        });
+        // customer sub-headings: hide the ones without a visible reminder, show "n of m"
+        g.querySelectorAll('.sub-head').forEach((h) => {
+          const mine = rows.filter((r) => r.dataset.customer === h.dataset.customer);
+          const vis = mine.filter((r) => !r.classList.contains('hidden')).length;
+          h.classList.toggle('hidden', !vis);
+          h.querySelector('.sub-count').textContent = vis === mine.length
+            ? `${mine.length} ${noun(mine.length)}` : `${vis} of ${mine.length} ${many}`;
+        });
+        shown += inGroup;
+        const filtering = words.length || want || cust;
+        const empty = g.querySelector('.filter-empty');
+        if (empty) empty.classList.toggle('hidden', !(rows.length && !inGroup));
+        g.querySelector('.group-count').textContent = filtering && rows.length
+          ? `${inGroup} of ${rows.length} ${many}` : `${rows.length} ${noun(rows.length)}`;
+        // while searching, hide mailboxes without hits entirely
+        if (filtering && !inGroup) g.classList.add('hidden');
+      });
+      noneMsg.classList.toggle('hidden', !(selected && !selected.length));
+      count.textContent = shown === total ? `${total} ${noun(total)}` : `${shown} of ${total} ${many} shown`;
+      // export the selected mailboxes; "+ New rule" preselects the mailbox if exactly one is selected
+      const params = new URLSearchParams();
+      if (selected && selected.length < chips.length) selected.forEach((m) => params.append('mailbox', m));
+      if (exportLink) exportLink.href = exportLink.dataset.base + (params.toString() ? `?${params}` : '');
+      if (newLink) newLink.href = newLink.dataset.base + (selected && selected.length === 1 ? `?mailbox=${encodeURIComponent(selected[0])}` : '');
+      if (chips.length) {
+        try { localStorage.setItem(KEY, JSON.stringify(selected)); } catch (e) { /* ignore */ }
+      }
+    };
+    chips.forEach((c) => c.addEventListener('change', apply));
+    search.addEventListener('input', apply);
+    state.addEventListener('change', apply);
+    if (customer) customer.addEventListener('change', apply);
+    box.querySelectorAll('[data-mbx]').forEach((a) => a.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      chips.forEach((c) => { c.checked = a.dataset.mbx === 'all'; });
+      apply();
+    }));
+    search.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') { search.value = ''; apply(); } });
+    apply();
+  }
+
+  /* reminder form: due date <-> time span are linked (span = due date - today, due date = today + span) */
+  function reminderForm() {
+    const box = document.getElementById('due-fields');
+    if (!box) return;
+    const target = document.getElementById('target');
+    const span = document.getElementById('span');
+    const info = document.getElementById('due-info');
+    const name = document.querySelector('input[name=name]');
+    const preview = document.getElementById('subject-preview');
+    const DAY = 86400000;
+    const parse = (s) => { const [y, m, d] = s.split('-').map(Number); return Date.UTC(y, m - 1, d); };
+    const fmt = (t) => new Date(t).toISOString().slice(0, 10);
+    const today = parse(box.dataset.today);
+    const left = () => (target.value ? Math.round((parse(target.value) - today) / DAY) : null);
+    const tag = (n) => n > 1 ? `Noch ${n} Tage` : n === 1 ? 'Noch 1 Tag' : n === 0 ? 'Heute fällig'
+      : n === -1 ? 'Überfällig seit 1 Tag' : `Überfällig seit ${-n} Tagen`;
+    const show = () => {
+      const n = left();
+      if (n === null) { info.textContent = ''; return; }
+      const de = target.value.split('-').reverse().join('.');
+      const startEl = document.getElementById('sched-start');
+      const s = Number(startEl ? startEl.value : span.value) || 0;
+      info.textContent = n < 0 ? `Overdue since ${-n} day(s).`
+        : `Due on ${de} – ${n} day(s) from today. ` +
+          (n <= s ? 'Reminders start at the next send time.' : `Reminders start on ${fmt(parse(target.value) - s * DAY).split('-').reverse().join('.')}.`);
+      if (preview) {
+        const own = (subj && subj.value.trim()) || '';
+        const status = n > 1 ? `noch ${n} Tage` : n === 1 ? 'noch 1 Tag' : n === 0 ? 'heute fällig'
+          : n === -1 ? 'seit 1 Tag überfällig' : `seit ${-n} Tagen überfällig`;
+        const values = { name: name.value || 'Name', customer: cust ? cust.value : '', days: String(n), target: de, status };
+        preview.textContent = own ? own.replace(/\{(\w+)\}/g, (m, k) => (k in values ? values[k] : m))
+          : `${name.value || 'Name'} [${tag(n)}]`;
+      }
+    };
+    const subj = document.getElementById('subject-input');
+    const cust = document.querySelector('input[name=customer]');
+    if (subj) subj.addEventListener('input', show);
+    if (cust) cust.addEventListener('input', show);
+    target.addEventListener('input', () => {
+      const n = left();
+      if (n !== null && n >= 1) span.value = n;
+      show();
+    });
+    span.addEventListener('input', () => {
+      const s = parseInt(span.value, 10);
+      if (s >= 1) target.value = fmt(today + s * DAY);
+      show();
+    });
+    name.addEventListener('input', show);
+
+    markdownHelp();
+    mailPreview(document.getElementById('reminderform'));
+    templatePicker();
+    recipientPicker();
+    scheduleCheck(show);
+    const reset = document.getElementById('reset-body');
+    if (reset) reset.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      const tpl = document.getElementById('default-body');
+      document.querySelector('textarea[name=body]').value = tpl.innerHTML
+        .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+      const sel = document.getElementById('body-format');
+      if (sel && tpl.dataset.format) { sel.value = tpl.dataset.format; sel.dispatchEvent(new Event('change')); }
+    });
+    show();
+  }
+
+  /* reminder form: "start sending" + up to 5 rows "from X days before: every Y days" – each row needs fewer days
+     than the row above, the first row not more than "start sending". Wrong fields are marked and block saving. */
+  function scheduleCheck(onChange) {
+    const box = document.getElementById('schedule');
+    if (!box) return;
+    const start = document.getElementById('sched-start');
+    const out = document.getElementById('sched-problems');
+    const rows = [...box.querySelectorAll('tr[data-step]')];
+    const check = () => {
+      const problems = [];
+      const all = [start, ...box.querySelectorAll('input[name=step_before], input[name=step_every]')];
+      all.forEach((el) => { el.classList.remove('bad'); el.setCustomValidity(''); });
+      const bad = (el, msg) => { el.classList.add('bad'); el.setCustomValidity(msg); problems.push(msg); };
+      const st = parseInt(start.value, 10);
+      if (!(st >= 1)) bad(start, '“Start sending” must be at least 1 day before the due date.');
+      let prev = null;
+      let used = 0;
+      rows.forEach((tr) => {
+        const n = tr.dataset.step;
+        const b = tr.querySelector('input[name=step_before]');
+        const e = tr.querySelector('input[name=step_every]');
+        if (b.value === '' && e.value === '') return;
+        used += 1;
+        const bv = parseInt(b.value, 10);
+        const ev = parseInt(e.value, 10);
+        if (b.value === '' || !(bv >= 0)) { bad(b, `Row ${n}: enter the days before the due date.`); return; }
+        if (e.value === '' || !(ev >= 1)) bad(e, `Row ${n}: send every … days must be at least 1.`);
+        if (prev === null && st >= 1 && bv > st) bad(b, `Row ${n}: ${bv} days is earlier than “start sending” (${st} days).`);
+        if (prev !== null && bv >= prev) bad(b, `Row ${n}: ${bv} days must be fewer than the row above (${prev} days).`);
+        prev = bv;
+      });
+      if (!used) {
+        const first = rows[0].querySelector('input[name=step_before]');
+        bad(first, 'Enter at least one send interval.');
+      }
+      out.textContent = problems.join(' ');
+      out.classList.toggle('hidden', !problems.length);
+      if (onChange) onChange();
+    };
+    box.addEventListener('input', check);
+    check();
+  }
+
+  /* reminder form: recipient list with search and a counter */
+  function recipientPicker() {
+    const list = document.getElementById('rcpt-list');
+    if (!list) return;
+    const count = document.getElementById('rcpt-count');
+    const search = document.getElementById('rcpt-search');
+    const boxes = [...list.querySelectorAll('input[type=checkbox]')];
+    const upd = () => {
+      const n = boxes.filter((b) => b.checked).length;
+      count.textContent = n ? `– ${n} selected` : '– none selected';
+    };
+    boxes.forEach((b) => b.addEventListener('change', upd));
+    if (search) search.addEventListener('input', () => {
+      const w = search.value.toLowerCase().trim();
+      list.querySelectorAll('label[data-search]').forEach((l) => l.classList.toggle('hidden', !!w && !l.dataset.search.includes(w)));
+    });
+    upd();
+  }
+
+  /* Rule form, mode "Detailed": tree of brackets (AND/OR) and sub-rules (senders + keywords). The tree is kept as
+     JSON in the hidden field "condition"; the formula ((1 OR 2) AND 3) is shown live. */
+  function conditionEditor() {
+    const tree = document.getElementById('cond-tree');
+    if (!tree) return;
+    const hidden = document.getElementById('cond-json');
+    const formula = document.getElementById('cond-formula');
+    const labels = JSON.parse(document.getElementById('cond-labels').textContent);
+    const maxDepth = Number(tree.dataset.maxDepth) || 4;
+    const maxLeaves = Number(tree.dataset.maxLeaves) || 20;
+    const simple = document.getElementById('cond-simple');
+    const detailed = document.getElementById('cond-detailed');
+    const form = tree.closest('form');
+    const field = (name) => form.querySelector(`[name="${name}"]`);
+    const lines = (s) => String(s || '').split('\n').map((x) => x.trim()).filter(Boolean);
+    const leaf = (o = {}) => ({ type: 'cond', senders: [], keywords: [], search_in: 'subject+body', keyword_logic: 'ANY',
+      attachment: 'any', attachment_names: [], ...o });
+    const flagSel = document.getElementById('flag-select');
+    const flagDays = document.getElementById('flag-days-wrap');
+    if (flagSel && flagDays) flagSel.addEventListener('change', () => flagDays.classList.toggle('hidden', flagSel.value !== 'due'));
+    const group = (op = 'or', items = []) => ({ type: 'group', op, items });
+    let root = null;
+    try { root = JSON.parse(hidden.value || 'null'); } catch (e) { root = null; }
+    if (root && root.type !== 'group') root = group('or', [root]);
+
+    const countLeaves = (n) => (n.type === 'group' ? n.items.reduce((s, i) => s + countLeaves(i), 0) : 1);
+    const describe = (n) => {
+      let k = 0;
+      const walk = (x, top) => {
+        if (x.type !== 'group') { k += 1; return String(k); }
+        const parts = x.items.map((i) => walk(i, false));
+        const text = parts.join(` ${x.op.toUpperCase()} `) || '(empty)';
+        return top || parts.length === 1 ? text : `(${text})`;
+      };
+      return n ? walk(n, true) : '–';
+    };
+    const sync = () => {
+      hidden.value = root ? JSON.stringify(root) : '';
+      formula.textContent = describe(root);
+    };
+
+    const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
+    const select = (options, value, onChange) => {
+      const s = el('select');
+      Object.entries(options).forEach(([k, v]) => { const o = el('option', null, esc(v)); o.value = k; o.selected = k === value; s.appendChild(o); });
+      s.addEventListener('change', () => onChange(s.value));
+      return s;
+    };
+    const button = (text, title, onClick, cls = 'btn small ghost') => {
+      const b = el('button', cls, text); b.type = 'button'; b.title = title;
+      b.addEventListener('click', onClick);
+      return b;
+    };
+
+    let counter = 0;
+    const renderLeaf = (n, parent) => {
+      counter += 1;
+      const box = el('div', 'cl');
+      const head = el('div', 'cl-head');
+      head.appendChild(el('strong', null, `Sub-rule ${counter}`));
+      head.appendChild(button('✕', 'Remove this sub-rule', () => { parent.items.splice(parent.items.indexOf(n), 1); render(); }, 'btn small danger'));
+      box.appendChild(head);
+      const grid = el('div', 'grid cols2');
+      const ta = (label, key, ph) => {
+        const l = el('label', null, esc(label));
+        const t = el('textarea'); t.rows = 3; t.placeholder = ph; t.value = (n[key] || []).join('\n');
+        t.addEventListener('input', () => { n[key] = lines(t.value); sync(); });
+        l.appendChild(t);
+        return l;
+      };
+      grid.appendChild(ta('Senders', 'senders', 'one pattern per line – empty = any'));
+      grid.appendChild(ta('Keywords', 'keywords', 'one keyword per line – empty = any'));
+      const l1 = el('label', null, 'Search keywords in');
+      l1.appendChild(select(labels.search_in, n.search_in, (v) => { n.search_in = v; sync(); }));
+      const l2 = el('label', null, 'Keyword logic');
+      l2.appendChild(select(labels.logic, n.keyword_logic, (v) => { n.keyword_logic = v; sync(); }));
+      grid.appendChild(l1);
+      grid.appendChild(l2);
+      const l3 = el('label', null, 'Attachments');
+      l3.appendChild(select(labels.attachment, n.attachment || 'any', (v) => { n.attachment = v; sync(); }));
+      const l4 = el('label', null, 'Attachment file names <span class="muted">(optional)</span>');
+      const names = el('input'); names.placeholder = '*.pdf; re:^INV-\\d+'; names.value = (n.attachment_names || []).join('; ');
+      names.addEventListener('input', () => { n.attachment_names = names.value.split(/[;\n]/).map((x) => x.trim()).filter(Boolean); sync(); });
+      l4.appendChild(names);
+      grid.appendChild(l3);
+      grid.appendChild(l4);
+      box.appendChild(grid);
+      return box;
+    };
+
+    const renderGroup = (g, depth, parent) => {
+      const box = el('div', `cg depth-${Math.min(depth, 4)}`);
+      const head = el('div', 'cg-head');
+      head.appendChild(el('span', 'cg-title', parent ? 'Bracket' : 'Rule matches if'));
+      head.appendChild(select({ or: 'OR – one of them matches', and: 'AND – all of them match' }, g.op,
+        (v) => { g.op = v; render(); }));
+      const full = countLeaves(root) >= maxLeaves;
+      const add = button('+ Sub-rule', 'Add a sub-rule here', () => { g.items.push(leaf()); render(); }, 'btn small');
+      add.disabled = full;
+      head.appendChild(add);
+      if (depth < maxDepth) {
+        const br = button('+ Bracket', 'Add a bracket (group) here', () => { g.items.push(group(g.op === 'or' ? 'and' : 'or', [leaf()])); render(); }, 'btn small');
+        br.disabled = full;
+        head.appendChild(br);
+      }
+      if (parent) {
+        head.appendChild(button('✕ Remove bracket', 'Remove this bracket with everything in it',
+          () => { parent.items.splice(parent.items.indexOf(g), 1); render(); }, 'btn small danger'));
+        if (g.items.length) {
+          head.appendChild(button('Unwrap', 'Remove the bracket but keep its sub-rules',
+            () => { parent.items.splice(parent.items.indexOf(g), 1, ...g.items); render(); }));
+        }
+      }
+      box.appendChild(head);
+      const body = el('div', 'cg-body');
+      if (!g.items.length) body.appendChild(el('p', 'muted small', 'Empty – add a sub-rule or a bracket.'));
+      g.items.forEach((item, i) => {
+        if (i > 0) body.appendChild(el('div', `cg-op op-${g.op}`, g.op.toUpperCase()));
+        body.appendChild(item.type === 'group' ? renderGroup(item, depth + 1, g) : renderLeaf(item, g));
+      });
+      box.appendChild(body);
+      return box;
+    };
+
+    function render() {
+      counter = 0;
+      tree.innerHTML = '';
+      if (root) tree.appendChild(renderGroup(root, 1, null));
+      sync();
+    }
+
+    // Simple <-> Detailed: a new detailed rule starts with the simple condition as its first sub-rule
+    const modes = [...form.querySelectorAll('input[name=mode]')];
+    const applyMode = () => {
+      const isDetailed = modes.some((m) => m.checked && m.value === 'detailed');
+      if (isDetailed && (!root || !countLeaves(root))) {
+        root = group('or', [leaf({
+          senders: lines(field('senders').value), keywords: lines(field('keywords').value),
+          search_in: field('search_in').value, keyword_logic: field('keyword_logic').value,
+          attachment: field('attachment').value,
+          attachment_names: field('attachment_names').value.split(/[;\n]/).map((x) => x.trim()).filter(Boolean) })]);
+        render();
+      }
+      simple.classList.toggle('hidden', isDetailed);
+      detailed.classList.toggle('hidden', !isDetailed);
+    };
+    modes.forEach((m) => m.addEventListener('change', applyMode));
+    render();
+    applyMode();
+  }
+
+  /* text format select: the Markdown help is only shown for Markdown */
+  function markdownHelp() {
+    const formatSel = document.getElementById('body-format');
+    const help = document.getElementById('md-help');
+    if (formatSel && help) formatSel.addEventListener('change', () => help.classList.toggle('hidden', formatSel.value !== 'markdown'));
+  }
+
+  /* reminder form: pick a template (search + list) and copy its text into the reminder with "Use template" */
+  function templatePicker() {
+    const data = document.getElementById('tpl-data');
+    const sel = document.getElementById('tpl-select');
+    if (!data || !sel) return;
+    const templates = JSON.parse(data.textContent || '[]');
+    const search = document.getElementById('tpl-search');
+    const use = document.getElementById('tpl-use');
+    const info = document.getElementById('tpl-info');
+    const body = document.querySelector('textarea[name=body]');
+    const formatSel = document.getElementById('body-format');
+    const render = () => {
+      const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
+      const keep = sel.value;
+      sel.innerHTML = '';
+      templates.filter((t) => words.every((w) => `${t.name} ${t.body} ${t.owner}`.toLowerCase().includes(w)))
+        .forEach((t) => {
+          const o = document.createElement('option');
+          o.value = t.id;
+          o.textContent = `${t.name}  ·  ${t.format === 'markdown' ? 'Markdown' : 'Text'}  ·  ${t.owner}`;
+          sel.appendChild(o);
+        });
+      if ([...sel.options].some((o) => o.value === keep)) sel.value = keep;
+      else if (sel.options.length === 1) sel.selectedIndex = 0;
+      if (!sel.options.length) {
+        const o = document.createElement('option');
+        o.disabled = true;
+        o.textContent = 'No template matches the search';
+        sel.appendChild(o);
+      }
+      update();
+    };
+    const current = () => templates.find((t) => t.id === sel.value);
+    const update = () => {
+      const t = current();
+      use.disabled = !t;
+      info.textContent = t ? `“${t.name}” – ${t.body.replace(/\s+/g, ' ').slice(0, 140)}${t.body.length > 140 ? ' …' : ''}`
+        : 'Choose a template – “Use template” replaces the text and the text format above.';
+    };
+    const apply = () => {
+      const t = current();
+      if (!t) return;
+      const cur = body.value.trim();
+      if (cur && cur !== t.body.trim() && !window.confirm(`Replace the current text with the template “${t.name}”?`)) return;
+      body.value = t.body;
+      if (formatSel) { formatSel.value = t.format; formatSel.dispatchEvent(new Event('change')); }
+      body.dispatchEvent(new Event('input'));
+      info.textContent = `Template “${t.name}” copied into the text – save the reminder to keep it.`;
+    };
+    search.addEventListener('input', render);
+    search.addEventListener('keydown', (ev) => {
+      if (ev.key === 'ArrowDown') { ev.preventDefault(); sel.focus(); if (sel.selectedIndex < 0) sel.selectedIndex = 0; update(); }
+      if (ev.key === 'Enter') { ev.preventDefault(); apply(); }
+      if (ev.key === 'Escape') { search.value = ''; render(); }
+    });
+    sel.addEventListener('change', update);
+    sel.addEventListener('dblclick', apply);
+    sel.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); apply(); } });
+    use.addEventListener('click', apply);
+    render();
+  }
+
+  /* settings page: default text for new reminders (own form with help, preview and reset) */
+  function reminderDefaultForm() {
+    const form = document.getElementById('reminderdefaultform');
+    if (!form) return;
+    markdownHelp();
+    mailPreview(form);
+    form.querySelectorAll('[data-confirm-click]').forEach((b) => b.addEventListener('click', (ev) => {
+      if (!window.confirm(b.dataset.confirmClick)) ev.preventDefault();
+    }));
+  }
+
+  /* template form: user list only for "chosen users", with a search */
+  function templateForm() {
+    markdownHelp();
+    mailPreview(document.getElementById('templateform'));
+    visibilityUsers();
+  }
+
+  /* "only chosen users": show the user list (with a search) only for that choice – templates and recipients */
+  function visibilityUsers() {
+    const box = document.getElementById('tpl-users');
+    if (!box) return;
+    const radios = [...document.querySelectorAll('input[name=visibility]')];
+    radios.forEach((r) => r.addEventListener('change', () => box.classList.toggle('hidden', !radios.some((x) => x.checked && x.value === 'users'))));
+    const q = document.getElementById('tpl-user-search');
+    if (q) q.addEventListener('input', () => {
+      const w = q.value.toLowerCase().trim();
+      document.querySelectorAll('#tpl-user-list [data-user]').forEach((l) => l.classList.toggle('hidden', !!w && !l.dataset.user.includes(w)));
+    });
+  }
+
+  /* preview: render the unsaved form on the server, show HTML in a sandboxed frame (no scripts, no same origin) */
+  function mailPreview(form) {
+    const btn = document.getElementById('preview-btn');
+    const dlg = document.getElementById('preview-dialog');
+    if (form && btn && dlg) {
+      dlg.querySelector('[data-close]').addEventListener('click', () => dlg.close());
+      btn.addEventListener('click', async () => {
+        const fd = new FormData();
+        fd.append('_csrf', csrf());
+        fd.append('id', btn.dataset.id || '');
+        for (const el of form.elements) {
+          if (!el.name || el.name === '_csrf') continue;
+          if ((el.type === 'checkbox' || el.type === 'radio') && !el.checked) continue;
+          fd.append(el.name, el.value);
+        }
+        btn.disabled = true;
+        try {
+          const r = await fetch(btn.dataset.url, { method: 'POST', body: fd, headers: { 'X-CSRF-Token': csrf() } });
+          const d = await r.json();
+          if (!r.ok) { alert(d.error || 'Preview failed'); return; }
+          document.getElementById('pv-from').textContent = d.sender;
+          document.getElementById('pv-to').textContent = d.to;
+          document.getElementById('pv-subject').textContent = d.subject;
+          const note = document.getElementById('pv-note');
+          note.textContent = d.link_note || '';
+          note.classList.toggle('hidden', !d.link_note);
+          const pre = document.getElementById('pv-text');
+          pre.classList.toggle('hidden', d.html);
+          pre.textContent = d.html ? '' : d.body;
+          if (!dlg.open) dlg.showModal();
+          // a fresh frame every time, filled while the dialog is visible – a reused frame whose content was
+          // changed while the dialog was closed stays blank in Chrome/Edge
+          const old = document.getElementById('pv-html');
+          const frame = document.createElement('iframe');
+          frame.id = 'pv-html';
+          frame.className = 'mail-preview' + (d.html ? '' : ' hidden');
+          frame.title = 'Mail preview';
+          frame.setAttribute('sandbox', '');               // no scripts, no access to MailRouter
+          old.replaceWith(frame);
+          if (d.html) frame.srcdoc = d.body;
+        } catch (err) {
+          alert('Preview failed: ' + err);
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    }
+  }
+
+  /* light / dark / automatic: the topbar button cycles and stores the choice with the user */
+  function themeToggle() {
+    const form = document.getElementById('theme-form');
+    if (!form) return;
+    const order = ['auto', 'light', 'dark'];
+    form.addEventListener('submit', () => {
+      const cur = document.documentElement.dataset.theme || 'auto';
+      const next = order[(order.indexOf(cur) + 1) % order.length];
+      form.querySelector('input[name=theme]').value = next;
+      document.documentElement.dataset.theme = next;
+    });
+  }
+  themeToggle();
+
+  /* top menu groups: click/tap toggles, Escape or a click outside closes (hover works via CSS) */
+  function navMenus() {
+    const groups = [...document.querySelectorAll('.nav-group')];
+    const setOpen = (g, open) => {
+      g.classList.toggle('open', open);
+      g.classList.toggle('closed', !open && g.contains(document.activeElement));   // close although focused
+      g.querySelector('.nav-parent').setAttribute('aria-expanded', open ? 'true' : 'false');
+    };
+    groups.forEach((g) => {
+      g.querySelector('.nav-parent').addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const open = !g.classList.contains('open');
+        groups.forEach((o) => { if (o !== g) setOpen(o, false); });
+        setOpen(g, open);
+      });
+      g.addEventListener('mouseleave', () => g.classList.remove('closed'));
+      g.addEventListener('focusout', () => setTimeout(() => {
+        if (!g.contains(document.activeElement)) { g.classList.remove('open', 'closed'); }
+      }, 0));
+    });
+    document.addEventListener('click', () => groups.forEach((g) => setOpen(g, false)));
+    document.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape') groups.forEach((g) => { if (g.classList.contains('open') || g.contains(document.activeElement)) { setOpen(g, false); g.querySelector('.nav-parent').blur(); } });
+    });
+  }
+  navMenus();
+
+  return { senderDetails, pollStatus, ruleForm, folderPickers, loadFolders, ruleTest, logViewer, settingsPage,
+           ruleFilter, reminderForm, templateForm, reminderDefaultForm, visibilityUsers, conditionEditor };
+})();
+
+/* clickable placeholders: insert "{name}" etc. at the cursor position of the field they belong to */
+document.addEventListener('mousedown', (ev) => {
+  if (ev.target.closest && ev.target.closest('.ph-chip')) ev.preventDefault();   // keep the cursor in the field
+});
+document.addEventListener('click', (ev) => {
+  const chip = ev.target.closest && ev.target.closest('.ph-chip');
+  if (!chip || chip.disabled) return;
+  const scope = chip.closest('form') || document;
+  const field = scope.querySelector(`[name="${chip.closest('.ph-chips').dataset.field}"]`);
+  if (!field || field.disabled || field.readOnly) return;
+  const text = chip.dataset.ph;
+  const start = field.selectionStart ?? field.value.length;
+  const end = field.selectionEnd ?? start;
+  field.focus();
+  field.setRangeText(text, start, end, 'end');
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+});
+
+/* forms with data-confirm="…" ask before submitting (text is HTML-escaped by the template, so quotes are safe) */
+document.addEventListener('submit', (ev) => {
+  const msg = ev.target.dataset && ev.target.dataset.confirm;
+  if (msg && !window.confirm(msg)) ev.preventDefault();
+});

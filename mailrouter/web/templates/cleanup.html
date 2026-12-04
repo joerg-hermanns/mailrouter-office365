@@ -1,0 +1,150 @@
+{% extends "base.html" %}
+{% block title %}Clean-up{% endblock %}
+{% block head %}{% if busy %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Folder clean-up</h1>
+  <div class="actions">
+    <form method="post" action="{{ url_for('cleanup_run') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="dry_run" value="1">
+      <button class="btn ghost" {{ 'disabled' if busy or not entries }} title="Only counts – nothing is deleted">Preview</button>
+    </form>
+    <form method="post" action="{{ url_for('cleanup_run') }}"
+          data-confirm="Delete all mails older than the configured age in all active folders now?">
+      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      <button class="btn danger" {{ 'disabled' if busy or not entries }}>🗑 Run clean-up now</button>
+    </form>
+    <a class="btn primary" id="new-rule-link" data-base="{{ url_for('cleanup_edit') }}" href="{{ url_for('cleanup_edit') }}">+ Add folder</a>
+  </div>
+</div>
+<p class="muted">Deletes mails older than a chosen age from chosen folders – per mailbox. Runs automatically once a day; the
+  buttons start it right away. The age counts from when a mail was received.</p>
+
+{% if busy %}<div class="flash">⏳ Clean-up is running … this page refreshes by itself.</div>{% endif %}
+
+<div class="card">
+  <form method="post" action="{{ url_for('cleanup_schedule') }}" class="actions">
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+    <span>Runs daily at</span>
+    <select name="run_hour" style="width:auto">
+      {% for h in range(24) %}<option value="{{ h }}" {{ 'selected' if h == data.run_hour }}>{{ '%02d'|format(h) }}:00</option>{% endfor %}
+    </select>
+    <span class="muted small">({{ tz }})</span>
+    <button class="btn small">Save</button>
+    <span class="muted small">· next automatic run: <strong>{{ next_run|dt if next_run else '– (no active folder)' }}</strong>
+      · last: {{ last_day or 'never' }}
+      {% if paused %}· <span class="err-text">automatic processing is paused – the daily clean-up waits too</span>{% endif %}
+      · at most {{ max_per_folder }} mails per folder and run – a bigger backlog is worked off over the next runs</span>
+  </form>
+</div>
+
+{% if groups %}
+<div class="card rule-filter" id="rule-filter" data-key="mailrouter.cleanup.mailboxes" data-noun="folder|folders">
+  {% if groups|length > 1 %}
+  <div class="filter-row">
+    <span class="muted small filter-label">Mailboxes</span>
+    <div class="chips" id="mbx-chips">
+      {% for grp in groups %}
+      <label class="chip-toggle {{ 'orphan' if not grp.configured }}" title="{{ grp.entries|length }} folder(s)">
+        <input type="checkbox" value="{{ grp.mailbox }}" checked> {{ grp.mailbox }} <span class="muted">{{ grp.entries|length }}</span></label>
+      {% endfor %}
+    </div>
+    <span class="filter-links small"><a href="#" data-mbx="all">all</a> · <a href="#" data-mbx="none">none</a></span>
+  </div>
+  {% endif %}
+  <div class="filter-row">
+    <input type="search" id="rule-search" placeholder="Search folder, age, last result …" autocomplete="off">
+    <select id="rule-state">
+      <option value="">all folders</option>
+      <option value="active">active only</option>
+      <option value="inactive">disabled only</option>
+      <option value="error">with errors</option>
+      <option value="tag:trash">to Deleted Items</option>
+      <option value="tag:permanent">deleted permanently</option>
+      <option value="tag:subfolders">with subfolders</option>
+      <option value="tag:deleted">deleted mails in the last run</option>
+    </select>
+    <span class="muted small" id="rule-count">{{ entries|length }} folders</span>
+  </div>
+</div>
+{% else %}
+<div class="card"><p class="empty">No mailbox configured yet – add one under <a href="{{ url_for('settings') }}">Settings</a>.</p></div>
+{% endif %}
+
+{% for grp in groups %}
+<section class="card flush rule-group" data-mailbox="{{ grp.mailbox }}">
+  <div class="group-head">
+    <h2>{{ grp.mailbox }} <span class="muted group-count">{{ grp.entries|length }} folder{{ '' if grp.entries|length == 1 else 's' }}</span>
+      {% if not grp.configured %}<span class="pill err">not configured – skipped</span>{% endif %}</h2>
+    {% if grp.configured %}<a class="btn small ghost" href="{{ url_for('cleanup_edit', mailbox=grp.mailbox) }}">+ Folder for this mailbox</a>{% endif %}
+  </div>
+  {% if grp.entries %}
+<table class="table">
+  <thead><tr><th>Folder</th><th class="fit">Older than</th><th class="fit">How</th><th>Last result</th><th class="right fit"></th></tr></thead>
+  <tbody>
+  {% for e in grp.entries %}
+    {% set probs = problems.get(e.id) %}
+    {% set last = last_per_entry.get(e.id) %}
+    {% set last_text = (last[1].summary(last[0].dry_run) ~ (' preview' if last[0].dry_run else '')) if last else '' %}
+    {% set tags = [e.mode, 'subfolders' if e.subfolders else '', 'deleted' if last and not last[0].dry_run and last[1].deleted else '']|select|join(' ') %}
+    {% set search = [e.folder, e.days|string ~ ' days', modes.get(e.mode, e.mode), 'permanently' if e.mode == 'permanent' else 'deleted items',
+                     'subfolders' if e.subfolders else '', last_text, probs|join(' ') if probs else '']|select|join(' ')|lower %}
+    <tr class="rule-row {{ 'inactive' if not e.active }} {{ 'has-error' if probs }}" data-search="{{ search }}"
+        data-state="{{ 'active' if e.active else 'inactive' }}" data-error="{{ '1' if probs or (last and (last[1].error or last[1].failed)) else '' }}"
+        data-tags="{{ tags }}">
+      <td class="main"><a href="{{ url_for('cleanup_edit', entry_id=e.id) }}"><strong>{{ e.folder }}</strong></a>
+        {% if e.subfolders %}<span class="tag">+ subfolders</span>{% endif %}
+        {% if not e.active %}<span class="pill muted">disabled</span>{% endif %}
+        {% if probs %}<div class="err-text small">⚠ {{ probs|join('; ') }}</div>{% endif %}</td>
+      <td class="fit">{{ e.days }} days</td>
+      <td class="fit">{% if e.mode == 'permanent' %}<span class="pill err">permanently</span>{% else %}<span class="pill muted">Deleted Items</span>{% endif %}</td>
+      <td class="small">{% if last %}{% set run, r = last %}
+          <span class="muted">{{ run.finished|dt }}{{ ' · preview' if run.dry_run }}:</span>
+          <span class="{{ 'err-text' if r.error or r.failed }}">{{ r.summary(run.dry_run) }}</span>
+        {% else %}<span class="muted">–</span>{% endif %}</td>
+      <td class="right fit">
+        <div class="actions row-actions">
+          <form method="post" action="{{ url_for('cleanup_op', entry_id=e.id, op='preview') }}">
+            <input type="hidden" name="_csrf" value="{{ csrf }}"><button class="btn small" {{ 'disabled' if busy }} title="Count only">Preview</button></form>
+          <form method="post" action="{{ url_for('cleanup_op', entry_id=e.id, op='run') }}"
+                data-confirm="Delete mails older than {{ e.days }} days in “{{ e.folder }}” ({{ e.mailbox }}) now?">
+            <input type="hidden" name="_csrf" value="{{ csrf }}"><button class="btn small danger" {{ 'disabled' if busy }} title="Run now for this folder">🗑</button></form>
+          <form method="post" action="{{ url_for('cleanup_op', entry_id=e.id, op='toggle') }}">
+            <input type="hidden" name="_csrf" value="{{ csrf }}"><button class="btn small">{{ 'Off' if e.active else 'On' }}</button></form>
+          <form method="post" action="{{ url_for('cleanup_op', entry_id=e.id, op='delete') }}"
+                data-confirm="Remove this entry? No mails are deleted by this.">
+            <input type="hidden" name="_csrf" value="{{ csrf }}"><button class="btn small danger" title="Remove entry">✕</button></form>
+        </div>
+      </td>
+    </tr>
+  {% endfor %}
+    <tr class="filter-empty hidden"><td colspan="5" class="empty">No folder in this mailbox matches the filter.</td></tr>
+  </tbody>
+</table>
+  {% else %}
+    <p class="muted" style="padding:0 16px 14px">No folders for this mailbox yet.</p>
+  {% endif %}
+</section>
+{% endfor %}
+<div class="card hidden" id="no-mailbox-selected"><p class="empty">No mailbox selected – tick one above.</p></div>
+
+<section class="card">
+  <h2>Recent clean-up runs</h2>
+  {% if history %}
+  <table class="table compact">
+    <thead><tr><th class="fit">Finished</th><th class="fit">Trigger</th><th>Result</th></tr></thead>
+    <tbody>
+    {% for run in history %}
+      <tr><td class="fit small">{{ run.finished|dt }}</td><td class="fit small">{{ run.trigger }}</td>
+        <td class="small"><strong class="{{ 'err-text' if run.total_failed or run.error }}">{{ run.summary() }}</strong>
+          {% if run.results %}<ul class="details">{% for r in run.results %}
+            <li>{{ r.mailbox }} · {{ r.folder }} ({{ r.days }} days): <span class="{{ 'err-text' if r.error or r.failed }}">{{ r.summary(run.dry_run) }}</span>
+              {% if r.errors %}<br><span class="err-text">{{ r.errors|join(' · ') }}</span>{% endif %}</li>
+          {% endfor %}</ul>{% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted">No clean-up has run yet.</p>{% endif %}
+</section>
+{% endblock %}
+{% block scripts %}<script>MR.ruleFilter();</script>{% endblock %}

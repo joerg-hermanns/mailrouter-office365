@@ -1,0 +1,129 @@
+"""Text templates for reminders (reminder_templates.json next to the rules file).
+
+    {"version": 1, "templates": [
+        {"id": "…", "name": "Certificate", "body": "…", "format": "markdown", "owner": "anna",
+         "visibility": "private" | "users" | "all", "users": ["ben"], "created": "…", "updated": "…"}]}
+
+Who sees a template (and may use it in a reminder): the owner, administrators, and – depending on the visibility –
+everybody or the chosen users. Only the owner and administrators may change or delete it.
+"""
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+from .reminders import FORMATS, LOCK
+
+FILE_NAME = "reminder_templates.json"
+NAME_MAX = 200
+VISIBILITY = {
+    "private": "only me",
+    "users": "me and chosen users",
+    "all": "all users",
+}
+
+
+def templates_path(config) -> Path:
+    return Path(config.rules_file).parent / FILE_NAME
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def new_template(owner: str = "") -> dict:
+    return {"id": uuid.uuid4().hex[:12], "name": "", "body": "", "format": "markdown", "owner": owner,
+            "visibility": "private", "users": [], "created": None, "updated": None}
+
+
+def normalize(raw: dict) -> dict:
+    t = new_template()
+    t["id"] = str(raw.get("id") or t["id"])
+    t["name"] = str(raw.get("name") or "").strip()[:NAME_MAX]
+    t["body"] = str(raw.get("body") or "").replace("\r\n", "\n")
+    t["format"] = str(raw.get("format") or "text").strip().lower()
+    t["owner"] = str(raw.get("owner") or "").strip()
+    vis = str(raw.get("visibility") or "private").strip().lower()
+    t["visibility"] = vis if vis in VISIBILITY else "private"
+    users = raw.get("users") or []
+    if isinstance(users, str):
+        users = users.replace(";", ",").split(",")
+    t["users"] = sorted({str(u).strip() for u in users if str(u).strip()}, key=str.lower) \
+        if t["visibility"] == "users" else []
+    t["created"] = raw.get("created") or None
+    t["updated"] = raw.get("updated") or None
+    return t
+
+
+def validate(t: dict) -> list[str]:
+    problems = []
+    if not t.get("name"):
+        problems.append("the template needs a name")
+    if not str(t.get("body") or "").strip():
+        problems.append("the text is empty")
+    if t.get("format") not in FORMATS:
+        problems.append(f"unknown text format {t.get('format')!r}")
+    if t.get("visibility") == "users" and not t.get("users"):
+        problems.append("choose at least one user – or make the template private or available to all users")
+    return problems
+
+
+def load(path: Path) -> list[dict]:
+    if not path.exists():
+        return []
+    raw = json.loads(path.read_text(encoding="utf-8") or "{}")
+    return [normalize(t) for t in raw.get("templates", []) if isinstance(t, dict)]
+
+
+def save(path: Path, templates: list[dict]) -> None:
+    out = {"version": 1, "templates": [normalize(t) for t in templates]}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".templates-", suffix=".json")
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        json.dump(out, fh, indent=2, ensure_ascii=False)
+    os.replace(tmp, path)
+
+
+def is_owner(t: dict, username: str) -> bool:
+    return bool(username) and t.get("owner", "").lower() == username.lower()
+
+
+def visible_to(t: dict, username: str, admin: bool = False) -> bool:
+    if admin or is_owner(t, username):
+        return True
+    if t.get("visibility") == "all":
+        return True
+    return t.get("visibility") == "users" and username.lower() in {u.lower() for u in t.get("users", [])}
+
+
+def editable_by(t: dict, username: str, admin: bool = False) -> bool:
+    return admin or is_owner(t, username)
+
+
+def upsert(path: Path, t: dict) -> dict:
+    """Create or replace a template (by id) – keeps 'created', sets 'updated'."""
+    with LOCK:
+        items = load(path)
+        old = next((x for x in items if x["id"] == t["id"]), None)
+        t = normalize({**t, "created": (old or {}).get("created") or _now(), "updated": _now()})
+        items = [t if x["id"] == t["id"] else x for x in items] if old else items + [t]
+        save(path, items)
+        return t
+
+
+def delete(path: Path, template_id: str) -> bool:
+    with LOCK:
+        items = load(path)
+        rest = [x for x in items if x["id"] != template_id]
+        if len(rest) == len(items):
+            return False
+        save(path, rest)
+        return True
+
+
+def sort_key(t: dict):
+    return t.get("name", "").lower()

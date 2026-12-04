@@ -1,0 +1,91 @@
+{% extends "base.html" %}
+{% block title %}{{ 'New user' if is_new else u.username }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>{{ 'New user' if is_new else 'Edit user' }}</h1>
+  <a class="btn ghost" href="{{ url_for('users_list') }}">← Back</a>
+</div>
+
+{% if problems %}
+<div class="flash err">
+  <strong>Please check:</strong>
+  <ul>{% for p in problems %}<li>{{ p }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+
+<form method="post" autocomplete="off">
+  <input type="hidden" name="_csrf" value="{{ csrf }}">
+  <section class="card">
+    <h2>Login</h2>
+    {% if is_sso %}
+    <div class="grid cols2">
+      <label>Microsoft user name <input name="username" value="{{ u.username }}" required autocomplete="off"
+                                        {{ 'readonly' if u.oid }} placeholder="max@company.com" pattern="[A-Za-z0-9._@\-]{2,64}">
+        <small>{% if u.oid %}comes from Entra ID{% if u.name %} – {{ u.name }}{% endif %}{% else %}the user's sign-in name in Entra ID (UPN){% endif %}</small></label>
+    </div>
+    <p class="muted small">The password is managed by Microsoft. Whether this user may sign in at all is decided by the MailRouter group in Entra ID.</p>
+    {% else %}
+    {% if sso %}<div class="flash warn small">This is a local login – it cannot be used while Microsoft sign-in is on.</div>{% endif %}
+    <div class="grid cols3">
+      <label>User name <input name="username" value="{{ u.username }}" required autocomplete="off"
+                              pattern="[A-Za-z0-9._@\-]{2,64}">
+        <small>letters, digits and . _ @ -</small></label>
+      <label>{{ 'Password' if is_new else 'New password' }}
+        <input type="password" name="password" autocomplete="new-password" {{ 'required' if is_new }} minlength="8">
+        <small>{{ 'at least 8 characters' if is_new else 'leave empty to keep the current one' }}</small></label>
+      <label>Repeat password <input type="password" name="password2" autocomplete="new-password"></label>
+    </div>
+    {% endif %}
+    <label class="check"><input type="checkbox" name="active" {{ 'checked' if u.active }}> Login enabled</label>
+    <label class="mt" style="max-width:320px">Appearance
+      <select name="theme">
+        {% for k, v in THEMES.items() %}<option value="{{ k }}" {{ 'selected' if (u.theme or 'auto') == k }}>{{ v }}</option>{% endfor %}
+      </select>
+      <small>The user can change it any time themselves.</small>
+    </label>
+  </section>
+
+  <section class="card">
+    <h2>Role</h2>
+    {% if u.sso and u.entra_admin %}<div class="flash ok small">This user is in the <strong>admin group in Entra ID</strong> and therefore an administrator, whatever is selected here. Remove them from that group to use the role below (applies at their next login).</div>{% endif %}
+    {% for key, label in roles.items() %}
+      <label class="radio"><input type="radio" name="role" value="{{ key }}" {{ 'checked' if u.role == key }} required>
+        <span><strong>{{ label }}</strong> <span class="muted small">– {{ hints[key] }}</span></span></label>
+    {% endfor %}
+  </section>
+
+  <section class="card" id="mbx-card">
+    <h2>Mailboxes</h2>
+    <p class="muted small">Which mailboxes this user may see (read-only) or manage rules for (power user). Administrators always see all mailboxes.
+      None selected = the user sees nothing.</p>
+    <div class="mbx-checks">
+      {% for m in mailboxes %}
+        <label class="check"><input type="checkbox" name="mailboxes" value="{{ m|lower }}" {{ 'checked' if m|lower in u.mailboxes }}> {{ m }}</label>
+      {% else %}
+        <p class="muted">No mailbox configured yet – add one under <a href="{{ url_for('settings') }}">Settings</a>.</p>
+      {% endfor %}
+      {% for m in orphaned %}
+        <label class="check"><input type="checkbox" name="mailboxes" value="{{ m }}" checked> {{ m }} <span class="err-text small">(no longer configured)</span></label>
+      {% endfor %}
+    </div>
+  </section>
+
+  <div class="form-actions">
+    <a class="btn ghost" href="{{ url_for('users_list') }}">Cancel</a>
+    <button class="btn primary">Save</button>
+  </div>
+</form>
+{% endblock %}
+{% block scripts %}
+<script>
+(() => {
+  const card = document.getElementById('mbx-card');
+  const sync = () => {
+    const admin = document.querySelector('input[name=role][value=admin]').checked;
+    card.style.opacity = admin ? .5 : 1;
+  };
+  document.querySelectorAll('input[name=role]').forEach(r => r.addEventListener('change', sync));
+  sync();
+})();
+</script>
+{% endblock %}

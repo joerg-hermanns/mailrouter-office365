@@ -1,0 +1,148 @@
+{% extends "base.html" %}
+{% import "_reprocess.html" as reprocess with context %}
+{% block title %}Dashboard{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Dashboard</h1>
+  <div class="actions">
+    <form method="post" action="{{ url_for('run') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="dry_run" value="1">
+      <button class="btn" title="Read the mailboxes and show what would happen – no actions, nothing is moved">Dry run</button>
+    </form>
+    <form method="post" action="{{ url_for('run') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      <button class="btn primary">Run now</button>
+    </form>
+    <form method="post" action="{{ url_for('folders_refresh') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="next" value="{{ url_for('dashboard') }}">
+      <button class="btn ghost" title="Read the folders of all mailboxes again (e.g. after creating new folders in Outlook)">↻ Reload folders</button>
+    </form>
+    {{ reprocess.button() }}
+    <form method="post" action="{{ url_for('pause') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      <input type="hidden" name="paused" value="{{ '0' if status.paused else '1' }}">
+      <button class="btn {{ 'primary' if status.paused else 'ghost' }}">{{ 'Resume' if status.paused else 'Pause' }}</button>
+    </form>
+  </div>
+</div>
+
+<div class="grid cards4">
+  <div class="card stat">
+    <div class="label">Service</div>
+    <div class="value" id="st-state">
+      {% if not status.running %}<span class="pill err">stopped</span>
+      {% elif status.busy %}<span class="pill warn">running …</span>
+      {% elif status.paused %}<span class="pill warn">paused</span>
+      {% else %}<span class="pill ok">active</span>{% endif %}
+    </div>
+    <div class="sub">Next run: <span id="st-next">{{ status.next_run or '–' }}</span></div>
+    {% if c %}<div class="sub">{{ c.active_mailboxes|length }} {{ 'mailbox' if c.active_mailboxes|length == 1 else 'mailboxes' }}, every {{ c.poll_interval_seconds }} s:
+      {% for m in c.active_mailboxes %}<br><strong>{{ m.address }}</strong>{% endfor %}</div>{% endif %}
+  </div>
+  <div class="card stat">
+    <div class="label">Done (24 h)</div>
+    <div class="value ok-text">{{ counts_24h.get('done', 0) + counts_24h.get('deleted', 0) }}</div>
+    <div class="sub">of which deleted {{ counts_24h.get('deleted', 0) }} · total {{ counts_all.get('done', 0) + counts_all.get('deleted', 0) }}</div>
+  </div>
+  <div class="card stat">
+    <div class="label">Errors (24 h)</div>
+    <div class="value {{ 'err-text' if counts_24h.get('failed_moved', 0) }}">{{ counts_24h.get('failed_moved', 0) + counts_24h.get('action_failed', 0) }}</div>
+    <div class="sub">total {{ counts_all.get('failed_moved', 0) + counts_all.get('action_failed', 0) }}
+      · <a href="{{ url_for('messages', status='failed_moved') }}">show</a></div>
+  </div>
+  <div class="card stat">
+    <div class="label">No matching rule (24 h)</div>
+    <div class="value">{{ counts_24h.get('no_match', 0) }}</div>
+    <div class="sub">{{ active_rules }} active rules · <a href="{{ url_for('rules_list') }}">Rules</a></div>
+  </div>
+</div>
+
+{{ reprocess.banner() }}
+
+<section class="card flush" id="dash-reminders">
+  <div class="group-head">
+    <h2>Reminders <span class="muted group-count">
+      {% if overdue %}<span class="pill err">{{ overdue }} overdue</span>{% endif %}
+      {% if due_soon %}<span class="pill warn">{{ due_soon }} due within 7 days</span>{% endif %}
+      {% if not overdue and not due_soon %}nothing due within 7 days{% endif %}</span></h2>
+    <a class="btn small ghost" href="{{ url_for('reminders_page') }}">All reminders</a>
+  </div>
+  {% if reminder_groups %}
+  <table class="table compact">
+    <tbody>
+    {% for customer, items in reminder_groups %}
+      <tr class="sub-head"><td colspan="4">{% if customer %}👤 <strong>{{ customer }}</strong>{% else %}<span class="muted">Without customer</span>{% endif %}
+        <span class="muted small sub-count">{{ items|length }}</span></td></tr>
+      {% for r in items %}
+      <tr><td><a href="{{ url_for('reminder_edit', entry_id=r.e.id) }}"><strong>{{ r.e.name }}</strong></a>
+          {% if r.escalated %}<span class="pill warn" title="the escalation recipients get the mails too">escalated</span>{% endif %}</td>
+        <td class="fit small">{{ r.e.target[8:10] ~ '.' ~ r.e.target[5:7] ~ '.' ~ r.e.target[:4] }}</td>
+        <td class="fit"><span class="pill {{ 'err' if r.left < 0 else 'warn' }}">{{ r.status }}</span></td>
+        <td class="fit small muted">{{ r.e.mailbox }}</td></tr>
+      {% endfor %}
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+</section>
+
+{% set maxhits = hits_days|map(attribute=1)|max %}
+<section class="card">
+  <h2>Rule hits – last 14 days <span class="muted small">{{ hits_days|map(attribute=1)|sum }} in total</span></h2>
+  <div class="spark" role="img" aria-label="Rule hits per day, last 14 days">
+    {% for day, n in hits_days %}
+      <div class="spark-bar" title="{{ day[8:10] }}.{{ day[5:7] }}.: {{ n }} hit{{ '' if n == 1 else 's' }}">
+        <span style="height: {{ (n / maxhits * 100)|round(0) if maxhits else 0 }}%"></span>
+        <small>{{ day[8:10] }}</small></div>
+    {% endfor %}
+  </div>
+</section>
+
+{% if rule_errors %}
+<div class="card warn-box">
+  <h3>{{ rule_errors|length }} invalid rule(s) – they are skipped</h3>
+  <ul>{% for e in rule_errors %}<li>{{ e }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+
+<div class="grid cols2">
+  <section class="card">
+    <h2>Last run</h2>
+    {% if w and w.last %}
+      <p class="muted">{{ w.last.trigger }}{{ ' (dry run)' if w.last.dry_run }} · {{ w.last.finished|dt }}</p>
+      {% if w.last.error %}<div class="flash err">{{ w.last.error }}</div>{% endif %}
+      {% if w.last.stats %}
+        <p><strong>{{ w.last.stats }}</strong></p>
+        {% if w.last.stats.details %}
+          <ul class="details">{% for d in w.last.stats.details[:50] %}<li>{{ d }}</li>{% endfor %}</ul>
+        {% else %}<p class="muted">No new mails.</p>{% endif %}
+      {% endif %}
+    {% else %}
+      <p class="muted">No run since the service started.</p>
+    {% endif %}
+  </section>
+  <section class="card">
+    <h2>Recent errors</h2>
+    {% if recent_errors %}
+      <table class="table compact">
+        {% for r in recent_errors %}
+        <tr><td class="nowrap">{{ r.updated_at|dt }}</td>
+            <td><strong>{{ r.subject or '(no subject)' }}</strong><br><span class="muted">{{ sender_label(r.sender, r.sender_name) }} · {{ r.rule }}</span>
+            <div class="err-text small">{{ r.error }}</div></td></tr>
+        {% endfor %}
+      </table>
+    {% else %}<p class="muted">No errors. 🎉</p>{% endif %}
+    {% if w and w.history|length > 1 %}
+    <h3>History</h3>
+    <table class="table compact">
+      {% for h in w.history[:10] %}
+      <tr><td class="nowrap">{{ h.finished|dt }}</td><td>{{ h.trigger }}{{ ' · dry' if h.dry_run }}</td>
+          <td class="small">{{ h.error or h.stats }}</td></tr>
+      {% endfor %}
+    </table>
+    {% endif %}
+  </section>
+</div>
+{{ reprocess.dialog() }}
+{% endblock %}
+{% block scripts %}<script>MR.pollStatus();</script>{% endblock %}

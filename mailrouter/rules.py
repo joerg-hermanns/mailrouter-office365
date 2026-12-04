@@ -1,0 +1,886 @@
+"""Load, validate, store and match rules.
+
+The canonical format is a JSON file maintained by the web UI. Excel (.xlsx) and CSV can be
+imported/exported. Values written by earlier German versions (action names, column headers,
+'Betreff', 'EINE', 'papierkorb', …) are still accepted and translated on load.
+"""
+from __future__ import annotations
+
+import csv
+import fnmatch
+import hashlib
+import json
+import logging
+import os
+import re
+import shutil
+import tempfile
+import uuid
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Callable
+
+log = logging.getLogger(__name__)
+
+# Table column header -> field of the canonical format (case-insensitive; German headers still accepted)
+COLUMNS = {
+    "active": "active", "aktiv": "active",
+    "priority": "priority", "priorität": "priority", "prioritaet": "priority",
+    "rule name": "name", "name": "name", "regelname": "name",
+    "senders": "senders", "sender": "senders", "absender": "senders",
+    "keywords": "keywords", "stichworte": "keywords",
+    "search in": "search_in", "suchen_in": "search_in",
+    "keyword logic": "keyword_logic", "stichwort_logik": "keyword_logic",
+    "actions": "actions", "aktionen": "actions",
+    "recipients": "recipients", "empfänger": "recipients", "empfaenger": "recipients",
+    "subject": "subject", "betreff": "subject",
+    "message": "message", "nachricht": "message",
+    "teams webhook": "teams_webhook", "teams_webhook": "teams_webhook",
+    "webhook url": "webhook_url", "webhook_url": "webhook_url",
+    "target folder": "target_folder", "zielordner": "target_folder",
+    "error folder": "error_folder", "fehlerordner": "error_folder",
+    "mailbox": "mailbox", "mailboxes": "mailbox", "postfächer": "mailbox", "postfaecher": "mailbox", "postfach": "mailbox",
+    "delete mode": "delete_mode", "löschmodus": "delete_mode", "loeschmodus": "delete_mode",
+    "inbox tab": "inbox_tab",
+    "newsletter only": "newsletter_only", "only newsletter": "newsletter_only", "nur newsletter": "newsletter_only",
+    "mark read": "mark_read", "mark as read": "mark_read", "als gelesen markieren": "mark_read",
+    "attachment": "attachment", "attachment names": "attachment_names", "weekdays": "days", "days": "days",
+    "time from": "time_from", "time to": "time_to", "categories": "categories", "flag": "flag",
+    "flag days": "flag_days", "importance": "importance",
+    "extra json": "extra", "extra_json": "extra",
+}
+# Excel export: field -> column header
+HEADERS = {
+    "active": "Active", "priority": "Priority", "name": "Rule name", "senders": "Senders",
+    "keywords": "Keywords", "search_in": "Search in", "keyword_logic": "Keyword logic",
+    "inbox_tab": "Inbox tab", "actions": "Actions", "recipients": "Recipients", "subject": "Subject",
+    "message": "Message", "teams_webhook": "Teams webhook", "webhook_url": "Webhook URL",
+    "target_folder": "Target folder", "error_folder": "Error folder", "mailbox": "Mailbox",
+    "delete_mode": "Delete mode", "extra": "Extra JSON",
+}
+
+TRUE_VALUES = {"yes", "y", "x", "1", "true", "on", "active", "ja", "j", "wahr", "aktiv"}
+
+SEARCH_IN = {"subject": ("subject",), "body": ("body",), "subject+body": ("subject", "body")}
+SEARCH_IN_ALIASES = {"": "subject+body", "both": "subject+body", "betreff": "subject", "text": "body",
+                     "betreff+text": "subject+body", "beides": "subject+body"}
+SEARCH_IN_LABELS = {"subject+body": "Subject and body", "subject": "Subject only", "body": "Body only"}
+
+KEYWORD_LOGIC = {"ANY": "at least one keyword (OR)", "ALL": "all keywords (AND)"}
+KEYWORD_LOGIC_ALIASES = {"EINE": "ANY", "ALLE": "ALL", "OR": "ANY", "AND": "ALL"}
+
+INBOX_TABS = {"any": "Focused and Other", "focused": "Focused only", "other": "Other only"}
+RULE_MODES = {"simple": "Simple", "detailed": "Detailed"}
+INBOX_TAB_ALIASES = {"": "any", "alle": "any", "beide": "any", "relevant": "focused", "sonstige": "other"}
+
+# attachments (simple rules and the sub-rules of detailed rules)
+ATTACHMENT = {"any": "with or without attachments", "yes": "only with attachments", "no": "only without attachments"}
+# time condition (whole rule): weekdays and a time window of the received time, local time
+WEEKDAYS = {"mon": "Mon", "tue": "Tue", "wed": "Wed", "thu": "Thu", "fri": "Fri", "sat": "Sat", "sun": "Sun"}
+# what happens to the mail when it is moved to the target folder
+IMPORTANCE = {"": "unchanged", "low": "low", "normal": "normal", "high": "high"}
+FLAGS = {"": "unchanged", "flagged": "flag (no due date)", "due": "flag with due date"}
+_HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+
+DELETE_ACTION = "delete"
+DELETE_MODES = {"trash": "Move to Deleted Items (recoverable)",
+                "permanent": "Delete permanently (not recoverable)"}
+DELETE_MODE_ALIASES = {"": "trash", "papierkorb": "trash", "endgültig": "permanent", "endgueltig": "permanent"}
+
+ACTION_ALIASES = {
+    "mail": "send_mail", "weiterleiten": "forward", "antworten": "reply",
+    "verschieben": "move", "löschen": DELETE_ACTION, "loeschen": DELETE_ACTION,
+}
+# German keys in 'Extra JSON' from earlier versions
+EXTRA_ALIASES = {"absender": "from", "allen_antworten": "reply_all", "link_anzeigen": "show_link",
+                 "methode": "method", "header": "headers"}
+
+
+def split_list(value: Any) -> list[str]:
+    if isinstance(value, list):
+        return [str(v).strip() for v in value if str(v).strip()]
+    return [p.strip() for p in re.split(r"[;\n]", str(value or "")) if p.strip()]
+
+
+# ===================================================================== model
+@dataclass
+class Rule:
+    row: int
+    name: str
+    priority: int
+    senders: list[str]
+    keywords: list[str]
+    search_in: tuple[str, ...]
+    keyword_logic: str            # "ANY" or "ALL"
+    actions: list[str]
+    target_folder: str
+    error_folder: str | None = None
+    params: dict[str, Any] = field(default_factory=dict)
+    id: str = ""
+    mailbox: str = ""                                    # the mailbox the rule applies to (required)
+    delete_mode: str | None = None                       # set if the rule deletes the mail
+    inbox_tab: str = "any"                               # any / focused / other
+    newsletter_only: bool = False                        # only if the headers show a newsletter
+    mark_read: bool = False                              # mark the mail as read when moving it to the target folder
+    condition: dict | None = None                        # detailed rule: tree of sub-rules (else senders/keywords)
+    attachment: str = "any"                              # simple rule: any / yes / no
+    attachment_names: list[str] = field(default_factory=list)   # simple rule: file name patterns (imply "yes")
+    days: list[str] = field(default_factory=list)        # weekdays (empty = every day) – received time, local
+    time_from: str = ""                                  # HH:MM, empty = 00:00
+    time_to: str = ""                                    # HH:MM, empty = 24:00; earlier than from = over midnight
+    categories: list[str] = field(default_factory=list)  # Outlook categories added when moving
+    flag: str = ""                                       # "" / flagged / due
+    flag_days: int = 0                                   # due date = day of processing + n days
+    importance: str = ""                                 # "" / low / normal / high
+
+    @property
+    def marks(self) -> bool:
+        """Does the mail get changed (read, categories, flag, importance) before it is moved?"""
+        return not self.deletes and bool(self.mark_read or self.categories or self.flag or self.importance)
+
+    @property
+    def deletes(self) -> bool:
+        return self.delete_mode is not None
+
+    def applies_to(self, mailbox: str | None) -> bool:
+        """mailbox=None means 'not known' (e.g. a test without mailbox) – then only sender/keywords count."""
+        if mailbox is None:
+            return True
+        return mailbox.lower() == self.mailbox.lower()
+
+    def matches(self, mail: "MailView", mailbox: str | None = None) -> bool:
+        # newsletter check last: it may need the mail headers (one more Graph request per mail)
+        if not (self.applies_to(mailbox) and self._tab_matches(mail)
+                and time_matches(self.days, self.time_from, self.time_to, mail.received_local)):
+            return False
+        if self.condition is not None:                   # detailed: ((1 OR 2) AND (3 OR 4)) OR 5 …
+            hit = evaluate_condition(self.condition, mail)
+        else:                                            # simple: senders, keywords, attachments
+            hit = (self._sender_matches(mail.sender, mail.sender_name) and self._keywords_match(mail)
+                   and attachments_match(self.attachment, self.attachment_names, mail))
+        return hit and (not self.newsletter_only or mail.is_newsletter)
+
+    def _tab_matches(self, mail: "MailView") -> bool:
+        return self.inbox_tab == "any" or not mail.inbox_tab or mail.inbox_tab == self.inbox_tab
+
+    def _sender_matches(self, sender: str, sender_name: str = "") -> bool:
+        return sender_matches(self.senders, sender, sender_name)
+
+    def _keywords_match(self, mail: "MailView") -> bool:
+        return keywords_match(self.keywords, self.search_in, self.keyword_logic, mail)
+
+
+def sender_matches(senders: list[str], sender: str, sender_name: str = "") -> bool:
+    """Same patterns everywhere: simple rules and the sub-rules of detailed rules."""
+    if not senders:
+        return True
+    sender = sender.lower()
+    for pattern in senders:
+        p = pattern.lower()
+        if p.startswith("name:"):  # match the display name, e.g. name:Backup Server or name:*Monitoring*
+            needle = p[5:].strip()
+            name = (sender_name or "").lower()
+            if any(ch in needle for ch in "*?[") and fnmatch.fnmatchcase(name, needle):
+                return True
+            if needle and needle == name:
+                return True
+        elif p.startswith("re:"):
+            if re.search(pattern[3:], sender, re.IGNORECASE):
+                return True
+        elif p == "*":
+            return True
+        elif p.startswith("@"):  # domain incl. subdomains: @company.com also matches x@sales.company.com
+            if sender.endswith(p) or sender.endswith("." + p[1:]):
+                return True
+        elif any(ch in p for ch in "*?["):
+            if fnmatch.fnmatchcase(sender, p):
+                return True
+        elif sender == p:
+            return True
+    return False
+
+
+def keywords_match(keywords: list[str], search_in: tuple[str, ...], logic: str, mail: "MailView") -> bool:
+    if not keywords:
+        return True
+    haystack = "\n".join(getattr(mail, f) for f in search_in).lower()
+    hits = [_keyword_hit(k, haystack) for k in keywords]
+    return all(hits) if logic == "ALL" else any(hits)
+
+
+def _keyword_hit(keyword: str, haystack: str) -> bool:
+    if keyword.lower().startswith("re:"):
+        return re.search(keyword[3:], haystack, re.IGNORECASE | re.MULTILINE) is not None
+    return keyword.lower() in haystack
+
+
+def attachments_match(mode: str, patterns: list[str], mail: "MailView") -> bool:
+    """mode any/yes/no; file name patterns (*.pdf, re:…) imply 'yes' – one attachment has to match one pattern.
+    The names are only read (one Graph request) if a pattern has to be checked."""
+    if mode == "no":
+        return not mail.has_attachments
+    if mode != "yes" and not patterns:
+        return True
+    if not mail.has_attachments:
+        return False
+    if not patterns:
+        return True
+    names = [n.lower() for n in mail.attachment_names]
+    for p in patterns:
+        if p.lower().startswith("re:"):
+            if any(re.search(p[3:], n, re.IGNORECASE) for n in names):
+                return True
+        elif any(fnmatch.fnmatchcase(n, p.lower()) for n in names):
+            return True
+    return False
+
+
+def time_matches(days: list[str], time_from: str, time_to: str, when: datetime) -> bool:
+    """Weekdays and a time window (local time); a window ending before it starts runs over midnight."""
+    if days and list(WEEKDAYS)[when.weekday()] not in days:
+        return False
+    if not time_from and not time_to:
+        return True
+    t = when.strftime("%H:%M")
+    lo, hi = time_from or "00:00", time_to or "24:00"
+    if lo <= hi:
+        return lo <= t < hi
+    return t >= lo or t < hi
+
+
+def validate_attachments(mode: str, patterns: list[str], prefix: str = "") -> list[str]:
+    problems = []
+    if mode not in ATTACHMENT:
+        problems.append(f"{prefix}attachment condition '{mode}' unknown (any / yes / no)")
+    if mode == "no" and patterns:
+        problems.append(f"{prefix}file name patterns and 'only without attachments' contradict each other")
+    for p in patterns:
+        if p.lower().startswith("re:"):
+            try:
+                re.compile(p[3:])
+            except re.error as exc:
+                problems.append(f"{prefix}invalid regular expression '{p}': {exc}")
+    return problems
+
+
+def describe_time(days: list[str], time_from: str, time_to: str) -> str:
+    """'Mon–Fri 18:00–07:00' – empty if the rule applies at any time."""
+    parts = []
+    if days and len(days) < 7:
+        keys = list(WEEKDAYS)
+        idx = sorted(keys.index(d) for d in days if d in keys)
+        if len(idx) > 2 and idx == list(range(idx[0], idx[-1] + 1)):
+            parts.append(f"{WEEKDAYS[keys[idx[0]]]}–{WEEKDAYS[keys[idx[-1]]]}")
+        else:
+            parts.append(", ".join(WEEKDAYS[keys[i]] for i in idx))
+    if time_from or time_to:
+        parts.append(f"{time_from or '00:00'}–{time_to or '24:00'}")
+    return " ".join(parts)
+
+
+# ================================================ detailed rules: condition tree
+# A detailed rule has a tree of groups ("and"/"or" = brackets) and sub-rules (senders + keywords like a simple rule):
+#   {"type": "group", "op": "or", "items": [
+#       {"type": "group", "op": "and", "items": [ {"type": "cond", "senders": [...], "keywords": [...], ...}, … ]},
+#       {"type": "cond", …}]}
+COND_MAX_DEPTH = 4         # groups inside groups
+COND_MAX_LEAVES = 20
+OPS = {"and": "AND", "or": "OR"}
+
+
+def new_cond(**kw) -> dict:
+    return {"type": "cond", "senders": [], "keywords": [], "search_in": "subject+body", "keyword_logic": "ANY",
+            "attachment": "any", "attachment_names": [], **kw}
+
+
+def new_group(op: str = "or", items: list | None = None) -> dict:
+    return {"type": "group", "op": op, "items": items or []}
+
+
+def normalize_condition(raw: Any) -> dict | None:
+    """From the form (JSON text), a JSON file or a dict into canonical form; None if empty/unreadable."""
+    if raw in (None, "", {}):
+        return None
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return {"type": "invalid", "error": "the condition is not valid JSON"}
+    if not isinstance(raw, dict):
+        return {"type": "invalid", "error": "the condition must be an object"}
+
+    def norm(n: Any) -> dict:
+        if not isinstance(n, dict):
+            return {"type": "invalid", "error": "unknown element in the condition"}
+        if n.get("type") == "group":
+            op = str(n.get("op") or "or").strip().lower()
+            return new_group(op if op in OPS else op, [norm(i) for i in n.get("items") or []])
+        if n.get("type") == "cond":
+            search = str(n.get("search_in") or "").strip().lower().replace(" ", "")
+            logic = str(n.get("keyword_logic") or "ANY").strip().upper()
+            return new_cond(senders=split_list(n.get("senders")), keywords=split_list(n.get("keywords")),
+                            search_in=SEARCH_IN_ALIASES.get(search, search),
+                            keyword_logic=KEYWORD_LOGIC_ALIASES.get(logic, logic),
+                            attachment=str(n.get("attachment") or "any").strip().lower(),
+                            attachment_names=split_list(n.get("attachment_names")))
+        return {"type": "invalid", "error": f"unknown element type {n.get('type')!r}"}
+    node = norm(raw)
+    return node if node["type"] != "cond" else new_group("or", [node])      # the root is always a group
+
+
+def condition_leaves(node: dict | None) -> list[dict]:
+    if not node:
+        return []
+    if node.get("type") == "cond":
+        return [node]
+    return [leaf for i in node.get("items", []) for leaf in condition_leaves(i)]
+
+
+def validate_condition(node: dict | None) -> list[str]:
+    if not node:
+        return ["the detailed rule has no sub-rule yet"]
+    problems: list[str] = []
+    counter = iter(range(1, 10_000))
+
+    def walk(n: dict, depth: int) -> None:
+        if n.get("type") == "invalid":
+            problems.append(n.get("error", "invalid condition"))
+        elif n.get("type") == "group":
+            if depth > COND_MAX_DEPTH:
+                problems.append(f"brackets nested more than {COND_MAX_DEPTH} levels deep")
+            if n.get("op") not in OPS:
+                problems.append(f"unknown link {n.get('op')!r} (AND / OR)")
+            if not n.get("items"):
+                problems.append("an empty bracket – add a sub-rule or remove it")
+            for i in n.get("items", []):
+                walk(i, depth + 1)
+        else:
+            k = next(counter)
+            if not n["senders"] and not n["keywords"] and n["attachment"] == "any" and not n["attachment_names"]:
+                problems.append(f"sub-rule {k}: neither senders nor keywords (use sender * for 'all mails')")
+            problems.extend(validate_attachments(n["attachment"], n["attachment_names"], f"sub-rule {k}: "))
+            for pattern in n["senders"] + n["keywords"]:
+                if pattern.lower().startswith("re:"):
+                    try:
+                        re.compile(pattern[3:])
+                    except re.error as exc:
+                        problems.append(f"sub-rule {k}: invalid regular expression '{pattern}': {exc}")
+            if n["search_in"] not in SEARCH_IN:
+                problems.append(f"sub-rule {k}: search in '{n['search_in']}' unknown")
+            if n["keyword_logic"] not in KEYWORD_LOGIC:
+                problems.append(f"sub-rule {k}: keyword logic '{n['keyword_logic']}' unknown")
+    walk(node, 1)
+    if len(condition_leaves(node)) > COND_MAX_LEAVES:
+        problems.append(f"at most {COND_MAX_LEAVES} sub-rules")
+    return problems
+
+
+def evaluate_condition(node: dict, mail: "MailView") -> bool:
+    if node["type"] == "group":
+        results = (evaluate_condition(i, mail) for i in node["items"])      # short-circuit: any()/all()
+        return all(results) if node["op"] == "and" else any(results)
+    return (sender_matches(node["senders"], mail.sender, mail.sender_name)
+            and keywords_match(node["keywords"], SEARCH_IN[node["search_in"]], node["keyword_logic"], mail)
+            and attachments_match(node.get("attachment", "any"), node.get("attachment_names", []), mail))
+
+
+def describe_condition(node: dict | None, numbered: bool = True) -> str:
+    """'((1 OR 2) AND (3 OR 4)) OR 5' – the sub-rules numbered in order."""
+    if not node:
+        return ""
+    counter = iter(range(1, 10_000))
+
+    def walk(n: dict, top: bool) -> str:
+        if n.get("type") != "group":
+            return str(next(counter))
+        parts = [walk(i, False) for i in n.get("items", [])]
+        text = f" {OPS.get(n.get('op'), '?')} ".join(parts)
+        return text if top or len(parts) == 1 else f"({text})"
+    return walk(node, True)
+
+
+_HEADER_ORDER = ("from", "sender", "return-path")
+
+# Newsletter / bulk mail detection from the internet headers. A mail counts as newsletter if one of these is there.
+NEWSLETTER_SIGNS = {
+    "list-unsubscribe": "List-Unsubscribe (unsubscribe link – required for newsletters by Gmail/Yahoo/Microsoft)",
+    "list-unsubscribe-post": "List-Unsubscribe-Post (one-click unsubscribe)",
+    "list-id": "List-Id (mailing list / newsletter list)",
+    "precedence": "Precedence: bulk or list",
+    "x-campaign": "X-Campaign… (campaign of a mailing tool)",
+    "x-mailchimp": "Mailchimp", "x-mc-user": "Mailchimp", "x-sg-eid": "SendGrid", "x-sfmc-stack": "Salesforce Marketing Cloud",
+    "x-cleverreach": "CleverReach", "x-newsletter": "X-Newsletter",
+}
+
+
+def detect_newsletter(headers: list[dict] | None) -> list[str]:
+    """Reasons why the mail looks like a newsletter (empty = not a newsletter)."""
+    reasons = []
+    for h in headers or []:
+        name = str(h.get("name", "")).strip().lower()
+        value = str(h.get("value", "")).strip().lower()
+        if name == "precedence":
+            if value in ("bulk", "list"):
+                reasons.append(f"Precedence: {value}")
+            continue
+        for key, label in NEWSLETTER_SIGNS.items():
+            if key != "precedence" and (name == key or (key.startswith("x-") and name.startswith(key))):
+                if label not in reasons:
+                    reasons.append(label)
+                break
+    return reasons
+
+
+def _valid_smtp(address: str | None) -> bool:
+    """Graph sometimes returns an Exchange-internal LegacyExchangeDN ('/O=EXCHANGELABS/...') or nothing."""
+    return bool(address) and "@" in address and not address.startswith("/")
+
+
+def extract_sender(msg: dict) -> tuple[str, str, str]:
+    """Determine the sender of a Graph message: (address, display name, source).
+
+    Order: Graph 'from' -> Graph 'sender' -> internet headers From / Sender / Return-Path
+    (headers are only present if they were requested, see GraphClient.get_headers)
+    -> an e-mail address used as display name."""
+    from email.utils import getaddresses
+    names = []
+    for field in ("from", "sender"):
+        ea = (msg.get(field) or {}).get("emailAddress") or {}
+        if ea.get("name"):
+            names.append(ea["name"])
+        if _valid_smtp(ea.get("address")):
+            return ea["address"].lower(), ea.get("name") or (names[0] if names else "") or ea["address"], field
+    headers = {h.get("name", "").lower(): h.get("value", "") for h in (msg.get("internetMessageHeaders") or [])}
+    for h in _HEADER_ORDER:
+        if headers.get(h):
+            for name, addr in getaddresses([headers[h]]):
+                if _valid_smtp(addr):
+                    return addr.lower(), (names[0] if names else "") or name or addr, f"header {h.title()}"
+                if name:
+                    names.append(name)
+    # last resort: some senders (devices, relays, scripts) put their address only into the display name,
+    # e.g. name "switch01@company.com" with an empty or Exchange-internal address
+    for n in names:
+        for _, addr in getaddresses([n]):
+            if _valid_smtp(addr) and re.fullmatch(r"[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+", addr):
+                return addr.lower(), n, "display name"
+    return "", (names[0] if names else ""), "none"
+
+
+@dataclass
+class MailView:
+    """The fields of a Graph message that matter for matching."""
+    id: str
+    sender: str
+    sender_name: str
+    subject: str
+    body: str
+    received: str
+    raw: dict
+    inbox_tab: str = ""   # "focused" / "other" (Focused Inbox), empty if unknown
+    sender_source: str = ""   # where the sender address came from (from / sender / header … / none)
+    # () -> internet headers; called at most once, only if a rule needs them (newsletter detection)
+    headers_loader: Callable[[], list[dict]] | None = field(default=None, repr=False)
+    newsletter_override: bool | None = None    # rule test: "this mail is a newsletter" without headers
+    # () -> file names of the (non-inline) attachments; called at most once, only if a rule checks file names
+    attachments_loader: Callable[[], list[str]] | None = field(default=None, repr=False)
+
+    @property
+    def has_attachments(self) -> bool:
+        return bool(self.raw.get("hasAttachments")) or bool(self.raw.get("_attachment_names"))
+
+    @property
+    def attachment_names(self) -> list[str]:
+        if "_attachment_names" not in self.raw:
+            names: list[str] = []
+            if self.attachments_loader is not None and self.raw.get("hasAttachments"):
+                try:
+                    names = list(self.attachments_loader() or [])
+                except Exception:
+                    self.raw["_attachment_names"] = []
+                    raise
+            self.raw["_attachment_names"] = names
+        return self.raw["_attachment_names"]
+
+    @property
+    def received_local(self) -> datetime:
+        try:
+            return datetime.fromisoformat(self.received.replace("Z", "+00:00")).astimezone()
+        except (ValueError, AttributeError):
+            return datetime.now().astimezone()
+
+    @property
+    def headers(self) -> list[dict]:
+        if "internetMessageHeaders" not in self.raw and self.headers_loader is not None:
+            try:
+                self.raw["internetMessageHeaders"] = self.headers_loader() or []
+            except Exception:
+                self.raw["internetMessageHeaders"] = []
+                raise
+        return self.raw.get("internetMessageHeaders") or []
+
+    @property
+    def newsletter_reasons(self) -> list[str]:
+        if self.newsletter_override is not None:
+            return ["marked as newsletter in the test"] if self.newsletter_override else []
+        return detect_newsletter(self.headers)
+
+    @property
+    def is_newsletter(self) -> bool:
+        return bool(self.newsletter_reasons)
+
+    @classmethod
+    def from_graph(cls, msg: dict) -> "MailView":
+        address, name, source = extract_sender(msg)
+        return cls(
+            id=msg["id"],
+            sender=address,
+            sender_name=name,
+            sender_source=source,
+            subject=msg.get("subject") or "",
+            body=(msg.get("body") or {}).get("content") or msg.get("bodyPreview") or "",
+            received=msg.get("receivedDateTime") or "",
+            raw=msg,
+            inbox_tab=(msg.get("inferenceClassification") or "").lower(),
+        )
+
+
+@dataclass
+class RuleSet:
+    rules: list[Rule]
+    errors: list[str]
+    fingerprint: str
+    entry_errors: dict[str, list[str]] = field(default_factory=dict)  # rule id -> problems
+
+    def first_match(self, mail: MailView, mailbox: str | None = None) -> Rule | None:
+        for rule in self.rules:
+            if rule.matches(mail, mailbox):
+                return rule
+        return None
+
+
+# ========================================================= canonical entries
+def new_entry(**overrides: Any) -> dict:
+    entry = {
+        "id": uuid.uuid4().hex[:12], "active": True, "priority": 100, "name": "",
+        "senders": [], "keywords": [], "search_in": "subject+body", "keyword_logic": "ANY",
+        "inbox_tab": "any", "actions": [], "recipients": [], "subject": "", "message": "",
+        "teams_webhook": "", "webhook_url": "", "target_folder": "", "error_folder": "", "extra": {},
+        "mailbox": "", "delete_mode": "trash", "newsletter_only": False, "mark_read": False,
+        "mode": "simple", "condition": None,
+        "attachment": "any", "attachment_names": [], "days": [], "time_from": "", "time_to": "",
+        "categories": [], "flag": "", "flag_days": 0, "importance": "",
+    }
+    entry.update(overrides)
+    return entry
+
+
+def _list_field(value: Any) -> list[str]:
+    return split_list(value) if isinstance(value, list) else split_list(str(value or "").replace(",", ";"))
+
+
+def normalize_entry(raw: dict) -> dict:
+    """Bring an entry (from JSON, a table or the form) into canonical form."""
+    e = new_entry()
+    e["id"] = str(raw.get("id") or e["id"])
+    active = raw.get("active", True)
+    e["active"] = active if isinstance(active, bool) else str(active).strip().lower() in TRUE_VALUES
+    nl = raw.get("newsletter_only", False)
+    e["newsletter_only"] = nl if isinstance(nl, bool) else str(nl or "").strip().lower() in TRUE_VALUES
+    mr = raw.get("mark_read", False)
+    e["mark_read"] = mr if isinstance(mr, bool) else str(mr or "").strip().lower() in TRUE_VALUES
+    mode = str(raw.get("mode") or "simple").strip().lower()
+    e["mode"] = mode if mode in RULE_MODES else "simple"
+    e["condition"] = normalize_condition(raw.get("condition"))           # kept in both modes (switching back)
+    try:
+        e["priority"] = int(float(raw.get("priority") if raw.get("priority") not in (None, "") else 100))
+    except (TypeError, ValueError):
+        e["priority"] = raw.get("priority")  # reported during validation
+    for key in ("name", "subject", "message", "teams_webhook", "webhook_url", "target_folder", "error_folder"):
+        e[key] = str(raw.get(key) or "").strip()
+
+    search = str(raw.get("search_in") or "").strip().lower().replace(" ", "")
+    e["search_in"] = SEARCH_IN_ALIASES.get(search, search)
+    logic = str(raw.get("keyword_logic") or "ANY").strip().upper()
+    e["keyword_logic"] = KEYWORD_LOGIC_ALIASES.get(logic, logic)
+    tab = str(raw.get("inbox_tab") or "").strip().lower()
+    e["inbox_tab"] = INBOX_TAB_ALIASES.get(tab, tab)
+    mode = str(raw.get("delete_mode") or "").strip().lower()
+    e["delete_mode"] = DELETE_MODE_ALIASES.get(mode, mode)
+
+    e["senders"] = split_list(raw.get("senders"))
+    e["keywords"] = split_list(raw.get("keywords"))
+    e["actions"] = [ACTION_ALIASES.get(a.lower(), a.lower()) for a in _list_field(raw.get("actions"))]
+    # one mailbox per rule; older versions stored a list ("mailboxes") – extra ones are split off in expand_entries
+    boxes = [m.lower() for m in _list_field(raw.get("mailbox") or raw.get("mailboxes"))]
+    e["mailbox"] = boxes[0] if boxes else ""
+    if len(boxes) > 1:
+        e["_split"] = boxes
+    e["recipients"] = _list_field(raw.get("recipients"))
+
+    e["attachment"] = str(raw.get("attachment") or "any").strip().lower()
+    e["attachment_names"] = split_list(raw.get("attachment_names"))
+    days = [str(d).strip().lower()[:3] for d in _list_field(raw.get("days"))]
+    e["days"] = [d for d in WEEKDAYS if d in days] + [d for d in days if d not in WEEKDAYS]
+    for key in ("time_from", "time_to", "flag", "importance"):
+        e[key] = str(raw.get(key) or "").strip().lower()
+    e["categories"] = list(dict.fromkeys(_list_field(raw.get("categories"))))
+    try:
+        e["flag_days"] = int(float(raw.get("flag_days") or 0))
+    except (TypeError, ValueError):
+        e["flag_days"] = raw.get("flag_days")       # reported during validation
+
+    extra = raw.get("extra")
+    if isinstance(extra, dict):
+        e["extra"] = {EXTRA_ALIASES.get(k, k): v for k, v in extra.items()}
+    elif extra in (None, ""):
+        e["extra"] = {}
+    else:
+        e["extra"] = str(extra)  # parsed (and reported if invalid) during validation
+    return e
+
+
+def entry_to_rule(e: dict, index: int, known_actions: dict[str, Any],
+                  known_mailboxes: list[str] | None = None) -> tuple[Rule | None, list[str]]:
+    problems: list[str] = []
+    if not e["mailbox"]:
+        problems.append("no mailbox selected")
+    elif known_mailboxes is not None and e["mailbox"].lower() not in {m.lower() for m in known_mailboxes}:
+        problems.append(f"mailbox {e['mailbox']} is not configured")
+    if not isinstance(e["priority"], int):
+        problems.append(f"priority '{e['priority']}' is not a number")
+    detailed = e.get("mode") == "detailed"
+    if detailed:
+        problems += validate_condition(e.get("condition"))
+    else:
+        if not e["senders"] and not e["keywords"] and e["attachment"] == "any" and not e["attachment_names"]:
+            problems.append("neither senders nor keywords given (use sender * for 'all mails')")
+        problems += validate_attachments(e["attachment"], e["attachment_names"])
+        for pattern in e["senders"] + e["keywords"]:
+            if pattern.lower().startswith("re:"):
+                try:
+                    re.compile(pattern[3:])
+                except re.error as exc:
+                    problems.append(f"invalid regular expression '{pattern}': {exc}")
+        if e["search_in"] not in SEARCH_IN:
+            problems.append(f"search in '{e['search_in']}' unknown (subject / body / subject+body)")
+        if e["keyword_logic"] not in KEYWORD_LOGIC:
+            problems.append(f"keyword logic '{e['keyword_logic']}' unknown (ANY / ALL)")
+    if e["inbox_tab"] not in INBOX_TABS:
+        problems.append(f"inbox tab '{e['inbox_tab']}' unknown (any / focused / other)")
+    unknown = [d for d in e["days"] if d not in WEEKDAYS]
+    if unknown:
+        problems.append(f"unknown weekday(s) {', '.join(unknown)} (mon … sun)")
+    for key, label in (("time_from", "time from"), ("time_to", "time to")):
+        if e[key] and not _HHMM.match(e[key]):
+            problems.append(f"{label} '{e[key]}' is not a time (HH:MM)")
+    if e["time_from"] and e["time_from"] == e["time_to"]:
+        problems.append("the time window is empty (from = to)")
+    if e["importance"] not in IMPORTANCE:
+        problems.append(f"importance '{e['importance']}' unknown (low / normal / high)")
+    if e["flag"] not in FLAGS:
+        problems.append(f"flag '{e['flag']}' unknown (flagged / due)")
+    if not isinstance(e["flag_days"], int) or not 0 <= e["flag_days"] <= 365:
+        problems.append(f"flag due in '{e['flag_days']}' days – must be 0 … 365")
+    if any(len(c) > 255 or "," in c for c in e["categories"]):
+        problems.append("a category name is too long or contains a comma")
+    if not e["actions"]:
+        problems.append("no action given")
+    for a in e["actions"]:
+        if a not in known_actions:
+            problems.append(f"unknown action '{a}' (known: {', '.join(sorted(known_actions))})")
+    deletes = DELETE_ACTION in e["actions"]
+    if deletes:
+        if e["delete_mode"] not in DELETE_MODES:
+            problems.append(f"delete mode '{e['delete_mode']}' unknown (trash / permanent)")
+        if "move" in e["actions"]:
+            problems.append("'delete' and 'move' cannot be combined")
+    elif not e["target_folder"]:
+        problems.append("target folder missing")
+
+    params: dict[str, Any] = {k: e[k] for k in ("recipients", "subject", "message", "teams_webhook", "webhook_url")}
+    if isinstance(e["extra"], dict):
+        params.update(e["extra"])
+    else:
+        try:
+            extra = json.loads(e["extra"])
+            if not isinstance(extra, dict):
+                raise ValueError("must be a JSON object")
+            params.update({EXTRA_ALIASES.get(k, k): v for k, v in extra.items()})
+        except ValueError as exc:
+            problems.append(f"extra JSON invalid: {exc}")
+
+    for a in e["actions"]:
+        validator = getattr(known_actions.get(a), "validate", None)
+        if validator:
+            problems.extend(f"{a}: {p}" for p in validator(params))
+
+    if problems:
+        return None, problems
+    return Rule(row=index, name=e["name"] or f"Rule {index}", priority=e["priority"], senders=e["senders"],
+                keywords=e["keywords"], search_in=SEARCH_IN.get(e["search_in"], SEARCH_IN["subject+body"]),
+                keyword_logic=e["keyword_logic"], condition=e["condition"] if detailed else None,
+                actions=e["actions"], target_folder=e["target_folder"], error_folder=e["error_folder"] or None,
+                params=params, id=e["id"], mailbox=e["mailbox"],
+                delete_mode=e["delete_mode"] if deletes else None, inbox_tab=e["inbox_tab"],
+                newsletter_only=bool(e.get("newsletter_only")),
+                mark_read=bool(e.get("mark_read")) and not deletes,
+                attachment=e["attachment"] if not detailed else "any",
+                attachment_names=e["attachment_names"] if not detailed else [],
+                days=e["days"] if len(e["days"]) < 7 else [], time_from=e["time_from"], time_to=e["time_to"],
+                categories=e["categories"], flag=e["flag"], flag_days=e["flag_days"],
+                importance=e["importance"]), []
+
+
+def build_ruleset(entries: list[dict], known_actions: dict[str, Any], fingerprint: str = "",
+                  label: str = "row", offset: int = 2, known_mailboxes: list[str] | None = None) -> RuleSet:
+    rules, errors, entry_errors = [], [], {}
+    for i, e in enumerate(entries):
+        idx = i + offset
+        if not e["active"]:
+            continue
+        rule, problems = entry_to_rule(e, idx, known_actions, known_mailboxes)
+        if problems:
+            entry_errors[e["id"]] = problems
+            errors.append(f"Rule '{e['name'] or idx}' ({label} {idx}): " + "; ".join(problems))
+        else:
+            rules.append(rule)
+    rules.sort(key=lambda r: (r.priority, r.row))
+    return RuleSet(rules=rules, errors=errors, fingerprint=fingerprint, entry_errors=entry_errors)
+
+
+# ============================================================== reading files
+def _read_table_rows(path: Path) -> list[dict[str, str]]:
+    suffix = path.suffix.lower()
+    if suffix in (".xlsx", ".xlsm"):
+        from openpyxl import load_workbook
+        wb = load_workbook(path, read_only=True, data_only=True)
+        sheet = next((n for n in ("Rules", "Regeln") if n in wb.sheetnames), None)
+        ws = wb[sheet] if sheet else wb.worksheets[0]
+        rows = list(ws.iter_rows(values_only=True))
+        wb.close()
+        if not rows:
+            return []
+        header = [str(h or "").strip() for h in rows[0]]
+        return [{header[i]: ("" if v is None else str(v)).strip()
+                 for i, v in enumerate(r) if i < len(header) and header[i]} for r in rows[1:]]
+    if suffix == ".csv":
+        text = path.read_text(encoding="utf-8-sig")
+        dialect = csv.Sniffer().sniff(text.splitlines()[0], delimiters=";,\t")
+        return [{(k or "").strip(): (v or "").strip() for k, v in row.items()}
+                for row in csv.DictReader(text.splitlines(), dialect=dialect)]
+    raise ValueError(f"Unsupported format: {path.suffix} (allowed: .json, .xlsx, .csv)")
+
+
+def read_table_entries(path: Path) -> list[dict]:
+    """Excel/CSV -> canonical entries (empty rows are skipped)."""
+    entries = []
+    def column(header: str) -> str | None:
+        h = header.strip().lower()
+        return COLUMNS.get(h) or COLUMNS.get(h.replace("_", " "))
+
+    for row in _read_table_rows(path):
+        data = {column(k): v for k, v in row.items() if column(k)}
+        if not any(data.values()):
+            continue
+        data.setdefault("active", "no")
+        entries.append(normalize_entry(data))
+    return expand_entries(entries)
+
+
+def read_entries(path: Path) -> list[dict]:
+    if path.suffix.lower() == ".json":
+        if not path.exists():
+            return []
+        data = json.loads(path.read_text(encoding="utf-8") or "[]")
+        items = data.get("rules", []) if isinstance(data, dict) else data
+        return expand_entries([normalize_entry(r) for r in items])
+    return read_table_entries(path)
+
+
+def load_rules(path: Path, known_actions: dict[str, Any], known_mailboxes: list[str] | None = None) -> RuleSet:
+    """Load rules. Invalid rules are skipped and reported in `errors`."""
+    raw = path.read_bytes() if path.exists() else b""
+    fingerprint = hashlib.sha256(raw).hexdigest()[:16]
+    is_json = path.suffix.lower() == ".json"
+    return build_ruleset(read_entries(path), known_actions, fingerprint,
+                         label="position" if is_json else "row", offset=1 if is_json else 2,
+                         known_mailboxes=known_mailboxes)
+
+
+# =========================================================== saving / export
+def save_entries(path: Path, entries: list[dict], keep_backups: int = 20) -> None:
+    """Save atomically; the previous version is kept under backups/."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists() and keep_backups:
+        from datetime import datetime
+        bdir = path.parent / "backups"
+        bdir.mkdir(exist_ok=True)
+        shutil.copy2(path, bdir / f"{path.stem}-{datetime.now():%Y%m%d-%H%M%S-%f}.json")
+        old = sorted(bdir.glob(f"{path.stem}-*.json"))
+        for f in old[:-keep_backups]:
+            f.unlink(missing_ok=True)
+    entries = expand_entries([dict(e) for e in entries])   # never store several mailboxes in one rule
+    payload = json.dumps({"version": 2, "rules": entries}, ensure_ascii=False, indent=2)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".rules-", suffix=".tmp")
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(payload)
+    os.replace(tmp, path)
+
+
+def migrate_file(path: Path) -> bool:
+    """Rewrite a rules.json from an earlier (German) version in the current English format."""
+    if path.suffix.lower() != ".json" or not path.exists():
+        return False
+    data = json.loads(path.read_text(encoding="utf-8") or "[]")
+    if isinstance(data, dict) and data.get("version", 1) >= 2:
+        return False
+    save_entries(path, read_entries(path))
+    return True
+
+
+def split_by_mailbox(entry: dict, mailboxes: list[str]) -> list[dict]:
+    """One copy of the rule per mailbox (names get the mailbox appended so they stay distinguishable)."""
+    if len(mailboxes) == 1:
+        return [{**entry, "mailbox": mailboxes[0].lower()}]
+    copies = []
+    for i, m in enumerate(mailboxes):
+        copies.append({**entry, "id": entry["id"] if i == 0 else f"{entry['id']}-{i + 1}", "mailbox": m.lower(),
+                       "name": f"{entry['name']} ({m.lower()})" if entry["name"] else m.lower()})
+    return copies
+
+
+def expand_entries(entries: list[dict]) -> list[dict]:
+    """Split entries that still name several mailboxes (versions < 2.3) into one rule per mailbox."""
+    out = []
+    for e in entries:
+        boxes = e.pop("_split", None)
+        out.extend(split_by_mailbox(e, boxes) if boxes else [e])
+    return out
+
+
+def migrate_mailboxes(path: Path, addresses: list[str]) -> list[str]:
+    """Since 2.3 every rule has exactly one mailbox. Rules from earlier versions are rewritten once:
+    several mailboxes -> one rule per mailbox; no mailbox (meant 'all', < 2.1) -> one rule per configured mailbox.
+    Returns a description per changed rule."""
+    if path.suffix.lower() != ".json" or not path.exists():
+        return []
+    data = json.loads(path.read_text(encoding="utf-8") or "[]")
+    items = data.get("rules", []) if isinstance(data, dict) else data
+    notes: list[str] = []
+    entries: list[dict] = []
+    for raw in items:
+        e = normalize_entry(raw)
+        boxes = e.pop("_split", None) or ([e["mailbox"]] if e["mailbox"] else [])
+        if not boxes and addresses:
+            boxes = [a.lower() for a in addresses]
+            notes.append(f"'{e['name']}' had no mailbox -> {', '.join(boxes)}")
+        elif len(boxes) > 1:
+            notes.append(f"'{e['name']}' had {len(boxes)} mailboxes -> split into {len(boxes)} rules")
+        entries.extend(split_by_mailbox(e, boxes) if boxes else [e])
+    legacy = any("mailboxes" in raw for raw in items if isinstance(raw, dict))
+    if notes or legacy:
+        save_entries(path, entries)
+    return notes
+

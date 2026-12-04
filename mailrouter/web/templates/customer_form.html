@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}{{ c.name or 'Customer' }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Edit customer</h1>
+  <a class="btn ghost" href="{{ url_for('cust_list') }}">← Back</a>
+</div>
+
+{% if problems %}
+<div class="flash err"><strong>Please check:</strong><ul>{% for p in problems %}<li>{{ p }}</li>{% endfor %}</ul></div>
+{% endif %}
+
+<form method="post">
+  <input type="hidden" name="_csrf" value="{{ csrf }}">
+  <section class="card">
+    <div class="grid cols2">
+      <label>Name <input name="name" value="{{ c.name }}" required maxlength="200"></label>
+      <label>Note <input name="note" value="{{ c.note }}" maxlength="500" placeholder="optional"></label>
+    </div>
+    {% if used %}
+    <label class="check"><input type="checkbox" name="rename_reminders" checked>
+      when the name changes, also change it in the {{ used }} reminder(s) that use it</label>
+    {% else %}
+    <p class="muted small">No reminder uses this customer yet.</p>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <h2>Who may pick it</h2>
+    {% for k, v in visibility.items() %}
+      <label class="radio"><input type="radio" name="visibility" value="{{ k }}" {{ 'checked' if c.visibility == k }}> {{ v|capitalize }}</label>
+    {% endfor %}
+    <div id="tpl-users" class="mt {{ '' if c.visibility == 'users' else 'hidden' }}">
+      <div class="filter-row"><input type="search" id="tpl-user-search" placeholder="Find user …" autocomplete="off" style="max-width:320px"></div>
+      <div class="mbx-checks" id="tpl-user-list">
+        {% for u in usernames %}
+          <label class="check" data-user="{{ u|lower }}"><input type="checkbox" name="users" value="{{ u }}" {{ 'checked' if u in c.users }}> {{ u }}</label>
+        {% else %}<p class="muted">There are no users yet.</p>{% endfor %}
+      </div>
+      <p class="muted small">None ticked = only administrators may pick this customer.</p>
+    </div>
+    <p class="muted small">Decides who sees the customer in the suggestion list of the reminder form. Administrators
+      always see all customers. Reminders that already use the customer keep it.</p>
+  </section>
+  <div class="form-actions">
+    <a class="btn ghost" href="{{ url_for('cust_list') }}">Cancel</a>
+    <button class="btn primary">Save</button>
+  </div>
+</form>
+{% endblock %}
+{% block scripts %}<script>MR.visibilityUsers();</script>{% endblock %}

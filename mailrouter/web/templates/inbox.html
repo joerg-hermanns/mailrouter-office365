@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% block title %}Inbox check{% endblock %}
+{% block scripts %}<script>MR.senderDetails({{ (data.mailbox if data else '')|tojson }});</script>{% endblock %}
+{% block mainclass %}container wide{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Inbox check</h1>
+  <form method="get" class="actions">
+    {% if all_mailboxes|length > 1 %}
+    <select name="mailbox" onchange="this.form.submit()">
+      {% for m in all_mailboxes %}<option value="{{ m }}" {{ 'selected' if mailbox and mailbox|lower == m|lower }}>{{ m }}</option>{% endfor %}
+    </select>
+    {% endif %}
+    <select name="top" onchange="this.form.submit()">
+      {% for n in (25, 50, 100, 200) %}<option value="{{ n }}" {{ 'selected' if request.args.get('top', '50')|int == n }}>newest {{ n }}</option>{% endfor %}
+    </select>
+    <button class="btn">Refresh</button>
+  </form>
+</div>
+<p class="muted">Shows the newest mails <strong>currently in the source folder</strong> – both Focused and Other – and how MailRouter sees each of them.
+  Mails that were moved or deleted by a rule are no longer listed here (see <a href="{{ url_for('messages') }}">Processed mails</a>).</p>
+
+{% if error %}<div class="flash err">{{ error }}</div>{% endif %}
+
+{% if data %}
+<div class="card">
+  <dl class="kv">
+    <dt>Mailbox</dt><dd>{{ data.mailbox }}</dd>
+    <dt>Source folder</dt><dd>{{ data.folder }}</dd>
+    <dt>Start date</dt><dd>{{ data.since|dt if data.since else 'not set yet (no run so far)' }}
+      <span class="muted small">– mails received earlier are ignored unless {% if is_admin %}you start <a href="{{ url_for('dashboard') }}">⟳ Reprocess inbox</a> on the dashboard{% else %}an administrator starts “Reprocess inbox”{% endif %}</span></dd>
+    {% if data.full_scan %}<dt>Full scan</dt><dd><span class="pill warn">in progress since {{ data.full_scan|dt }}</span></dd>{% endif %}
+  </dl>
+  <div class="chips">
+    {% for (tab, state), n in counts|dictsort %}
+      {% set lab = labels.get(state, (state, 'muted')) %}
+      <span class="pill {{ lab[1] }}">{{ TAB_LABELS.get(tab, '?') }} · {{ lab[0] }}: {{ n }}</span>
+    {% endfor %}
+  </div>
+</div>
+
+<div class="card flush">
+<table class="table">
+  <thead><tr><th class="fit">Received</th><th class="fit">Tab</th><th>Mail</th><th class="fit">MailRouter state</th><th>Rule</th><th class="fit"></th></tr></thead>
+  <tbody>
+  {% for r in data.rows %}
+    {% set lab = labels.get(r.state, (r.state, 'muted')) %}
+    <tr>
+      <td class="fit small">{{ r.received|dt }}</td>
+      <td class="fit">{% if r.tab %}<span class="pill {{ 'ok' if r.tab == 'focused' else 'muted' }}">{{ TAB_LABELS.get(r.tab, r.tab) }}</span>{% else %}–{% endif %}</td>
+      <td class="main"><strong>{{ r.subject or '(no subject)' }}</strong><br>
+        <span class="small {{ 'err-text' if not r.sender else 'muted' }}">{{ sender_label(r.sender, r.sender_name) }}</span>
+        {% if r.sender and r.sender_source not in ('from', '') %}<span class="pill muted" title="Graph 'from' had no usable address">via {{ r.sender_source }}</span>{% endif %}
+        {% if r.error %}<div class="err-text small">{{ r.error }}</div>{% endif %}</td>
+      <td class="fit"><span class="pill {{ lab[1] }}">{{ lab[0] }}</span></td>
+      <td class="small">
+        {% if r.rule %}{{ r.rule }}
+        {% elif r.would_match %}<span class="muted">would match:</span> {{ r.would_match }}
+        {% else %}<span class="muted">– no rule by sender/subject</span>{% endif %}
+      </td>
+      <td class="right fit"><button type="button" class="btn small ghost" data-sender-details="{{ r.id }}">Sender details</button></td>
+    </tr>
+  {% else %}
+    <tr><td colspan="6" class="empty">The source folder is empty.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+<p class="muted small">“would match” only considers sender, subject and inbox tab (the mail body is not loaded on this page).
+  For mails without a sender address, the internet headers are checked when the mail is processed.</p>
+{% endif %}
+
+<dialog id="sender-dialog" class="card wide-dialog">
+  <h2>Sender details</h2>
+  <div id="sender-body" class="small">Loading …</div>
+  <div class="actions right"><button type="button" class="btn" onclick="this.closest('dialog').close()">Close</button></div>
+</dialog>
+{% endblock %}
