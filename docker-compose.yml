@@ -2,6 +2,8 @@ services:
   mailrouter:
     build: .
     image: mailrouter:latest
+    # the image only exists locally: always build it, never try to pull it from Docker Hub
+    pull_policy: build
     container_name: mailrouter
     restart: unless-stopped
     env_file: .env
@@ -9,7 +11,7 @@ services:
       TZ: Europe/Berlin
     networks: [backend]
     ports:
-      # Only reachable locally  ~@~S put a reverse proxy with HTTPS in front (see README).
+      # Only reachable locally – put a reverse proxy with HTTPS in front (see README).
       # For direct access in the LAN: "8080:8080"
       - "8080:8080"
     volumes:

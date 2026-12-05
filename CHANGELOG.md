@@ -2,6 +2,11 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 2.21.1 – 2026-12-05
+- `docker-compose.yml`: `pull_policy: build` – `docker compose up` always builds the image locally and no longer
+  tries to pull `mailrouter:latest` from Docker Hub (“pull access denied … may require 'docker login'” on the first
+  start without `--build`). Broken character in a comment fixed.
+
 ## 2.21.0 – 2026-12-04
 **Clearer forms for rules, reminders and settings**
 - Rule and reminder forms: **one column** in reading order instead of cards side by side in two columns, at most
