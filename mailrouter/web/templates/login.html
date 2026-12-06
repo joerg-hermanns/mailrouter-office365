@@ -4,7 +4,7 @@
 {% block content %}
 {% if sso %}
 <div class="card login-card">
-  <div class="brand big"><span class="logo">✉</span> MailRouter</div>
+  <div class="brand big">{% include "_brand_logo.html" %} {{ app_name }}</div>
   <a class="btn primary wide" href="{{ url_for('sso_login', next=request.args.get('next', '')) }}">Sign in with Microsoft</a>
   <details class="small" {{ 'open' if emergency }}>
     <summary class="muted">Emergency login (administrator from the .env file)</summary>
@@ -18,7 +18,7 @@
 </div>
 {% else %}
 <form method="post" class="card login-card">
-  <div class="brand big"><span class="logo">✉</span> MailRouter</div>
+  <div class="brand big">{% include "_brand_logo.html" %} {{ app_name }}</div>
   <input type="hidden" name="_csrf" value="{{ csrf }}">
   <label>Username <input name="username" autocomplete="username" required autofocus></label>
   <label>Password <input name="password" type="password" autocomplete="current-password" required></label>

@@ -10,6 +10,8 @@ from typing import Any
 
 import yaml
 
+from . import branding
+
 _ENV_PATTERN = re.compile(r"\$\{([A-Z0-9_]+)\}")
 
 
@@ -84,6 +86,7 @@ class Config:
     status_notify_enabled: bool = False
     status_notify_to: list[str] = field(default_factory=list)
     status_notify_time: str = "07:00"
+    app_name: str = branding.DEFAULT_NAME     # shown in the web UI and mails, placeholder {appinstance}
 
     settings_file: Path | None = None
     mailboxes: list[MailboxConfig] = field(default_factory=list)
@@ -166,7 +169,10 @@ class Config:
         folders = raw.get("folders", {})
         logging_cfg = raw.get("logging", {})
         notes = raw.get("notifications") or {}
+        app_name = branding.set_app_name(raw.get("app_name"))
+        branding.set_data_dir(path.parent)
         return cls(
+            app_name=app_name,
             notify_sender=(str(notes.get("sender") or "").strip() or None),
             login_notify_enabled=bool(notes.get("login_enabled", False)),
             login_notify_to=parse_addresses(notes.get("login_to")),

@@ -2,6 +2,21 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 2.23.0 – 2026-12-06
+**Own name, logo and favicon; reminder defaults**
+- Settings → *Connection & mailboxes* → **Name, logo & favicon**: the name replaces “MailRouter” in the title bar,
+  the login page, the footer and in notification, status and Teams mails. New placeholder **`{appinstance}`** in
+  reminder subjects and texts and in rule actions (mail, Teams, webhook); the built-in reminder text uses it.
+- **Logo** (PNG, JPG, GIF, WebP, SVG ≤ 512 KB) replaces the ✉; placeholder **`{applogo}`** puts it into Markdown
+  reminders as embedded image (inline attachment, shown without loading external images; in the preview too).
+  **Favicon** (ICO, PNG, SVG, GIF ≤ 256 KB). Both in `data/branding/`, served without login (login page), SVG with
+  a restrictive Content-Security-Policy; part of backup and restore.
+- Settings tab *Reminder text* is now **Reminder defaults** with the new card **When mails are sent**: default
+  “start sending” and intervals for new reminders and the import.
+- Reminder form: **✓ Done** also in the save bar at the bottom, always reachable.
+- Buttons with a confirmation (*Reset …*, *Save and update …*, monitoring *Switch off* / *New token*) now all ask
+  first – the two monitoring buttons did not before.
+
 ## 2.22.1 – 2026-12-06
 - Settings → *Reminder text*: the default for new reminders now also has a **subject** (with clickable placeholders;
   empty = `{name} [Noch N Tage]`). It is pre-filled in new reminders, used by the Excel import for rows without own

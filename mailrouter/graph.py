@@ -252,12 +252,14 @@ class GraphClient:
                 if not a.get("isInline")]
 
     def send_mail(self, to: list[str], subject: str, body: str, *, cc: list[str] | None = None,
-                  html: bool = False, sender: str | None = None) -> None:
+                  html: bool = False, sender: str | None = None, attachments: list[dict] | None = None) -> None:
         message = {
             "subject": subject,
             "body": {"contentType": "HTML" if html else "Text", "content": body},
             "toRecipients": [{"emailAddress": {"address": a}} for a in to],
         }
+        if attachments:                                   # e.g. the inline logo (fileAttachment, isInline)
+            message["attachments"] = attachments
         if cc:
             message["ccRecipients"] = [{"emailAddress": {"address": a}} for a in cc]
         user = f"/users/{sender}" if sender else self._user

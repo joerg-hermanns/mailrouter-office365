@@ -10,6 +10,7 @@ import logging
 import os
 import warnings
 from dataclasses import dataclass, field
+from .branding import app_name
 
 log = logging.getLogger(__name__)
 
@@ -111,8 +112,8 @@ class SsoClient:
         groups = [str(gid).lower() for gid in claims.get("groups") or []]
         if not s.login_group or s.login_group not in groups and not (s.admin_group and s.admin_group in groups):
             log.warning("SSO login refused for %s: not a member of the MailRouter group", username)
-            raise SsoError(f"{username} is not allowed to use MailRouter – ask an administrator to add you "
-                           "to the MailRouter group in Entra ID.", username)
+            raise SsoError(f"{username} is not allowed to use {app_name()} – ask an administrator to add you "
+                           "to the app's group in Entra ID.", username)
         return SsoIdentity(oid=oid.lower(), username=username, name=claims.get("name") or username, groups=groups)
 
     def is_admin(self, ident: SsoIdentity) -> bool:

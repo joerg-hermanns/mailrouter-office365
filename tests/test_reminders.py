@@ -67,7 +67,7 @@ def test_subject_and_clickable_placeholders_in_the_forms(app, tmp_path):
     admin = login(app, "admin", "secret")
     page = admin.get("/reminders/new").get_data(as_text=True)
     subj = re.search(r'<div class="ph-chips" data-field="subject">(.*?)</div>', page, re.S).group(1)
-    assert re.findall(r'data-ph="\{(\w+)\}"', subj) == ["name", "customer", "days", "target", "status"]
+    assert re.findall(r'data-ph="\{(\w+)\}"', subj) == ["name", "customer", "days", "target", "status", "appinstance"]
     body = re.search(r'<div class="ph-chips" data-field="body">(.*?)</div>', page, re.S).group(1)
     assert {"name", "customer", "username", "link"} <= set(re.findall(r'data-ph="\{(\w+)\}"', body))
     for url in ("/reminders/templates/new", "/settings"):
@@ -184,7 +184,7 @@ def test_own_subject_with_placeholders():
     assert rm.subject(e, TODAY) == "ACME: Zertifikat – noch 10 Tage (10 Tage, bis 08.12.2026) {link} {username}"
     assert rm.subject(entry(subject=""), TODAY) == "Zertifikat [Noch 10 Tage]"            # empty = built-in
     assert rm.subject(entry(subject="x" * 300), TODAY) == "x" * 255
-    assert rm.SUBJECT_PLACEHOLDERS == ["name", "customer", "days", "target", "status"]
+    assert rm.SUBJECT_PLACEHOLDERS == ["name", "customer", "days", "target", "status", "appinstance"]
 
 
 def test_done_sets_new_due_date_from_today_plus_span():

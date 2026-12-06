@@ -18,7 +18,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
-from flask import (Flask, abort, flash, g, jsonify, redirect, render_template, request, send_file,
+from flask import (Flask, Response, abort, flash, g, jsonify, redirect, render_template, request, send_file,
                    session, url_for)
 from markupsafe import escape
 from werkzeug.security import check_password_hash
@@ -48,6 +48,9 @@ from ..users import (ADMIN, FILE_NAME as USERS_FILE, POWERUSER, ROLE_HINTS, ROLE
                      validate_password, validate_username)
 from .logs import LEVELS, read_entries as read_log_entries
 from .proxy import TrustedProxyMiddleware
+from .. import branding
+from ..branding import app_name
+from ..branding import image_path as branding_image
 
 log = logging.getLogger(__name__)
 
@@ -120,6 +123,11 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                notifier: "nt.Notifier | None" = None) -> Flask:
     config_path = Path(config_path).resolve()
     data_dir = config_path.parent
+    branding.set_data_dir(data_dir)
+    try:                                   # name also when config.yaml is invalid (Config.load sets it otherwise)
+        branding.set_app_name(Config.read_overrides(config_path).get("app_name") if config_path.exists() else None)
+    except ConfigError:
+        pass
     app = Flask(__name__)
     app.wsgi_app = TrustedProxyMiddleware(app.wsgi_app)   # real client IP from X-Forwarded-For of trusted proxies
     app.secret_key = _secret_key(data_dir)
@@ -325,7 +333,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
             denied_logged[ip] = now
             log.warning("Access denied for %s – address is not in the access list (%s)", ip, access.path.name)
         return (f"<!doctype html><title>Access denied</title><h1>Access denied</h1>"
-                f"<p>MailRouter cannot be used from your address ({escape(ip)}).</p>", 403,
+                f"<p>{escape(app_name())} cannot be used from your address ({escape(ip)}).</p>", 403,
                 {"Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
 
     @app.before_request
@@ -346,7 +354,21 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                 "target_label": target_label, "sender_label": sender_label,
                 # only the mailboxes this user may see – every mailbox dropdown is built from this
                 "all_mailboxes": visible_mailboxes() if cu else [], "TAB_LABELS": TAB_LABELS,
-                "theme": cu["theme"] if cu else "auto", "THEMES": THEMES}
+                "theme": cu["theme"] if cu else "auto", "THEMES": THEMES, "app_name": app_name(),
+                "logo_v": branding.version_tag("logo"), "favicon_v": branding.version_tag("favicon")}
+
+    @app.route("/branding/<kind>")
+    def branding_file(kind: str):
+        """Uploaded logo / favicon – also on the login page, so no login needed (the access list still applies)."""
+        p = branding_image(kind) if kind in branding.IMAGES else None
+        if p is None:
+            abort(404)
+        resp = Response(p.read_bytes(), mimetype=branding.mime_type(p))   # small – no open file handle
+        resp.headers["Cache-Control"] = "public, max-age=86400"           # the URL changes with every upload
+        # an SVG opened directly must not run scripts on this origin
+        resp.headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+        resp.headers["X-Content-Type-Options"] = "nosniff"
+        return resp
 
     @app.template_filter("dt")
     def _fmt_dt(value):
@@ -442,7 +464,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         if not u["active"]:
             log.warning("SSO login refused for %s: user is disabled in MailRouter", u["username"])
             notifier.login(False, u["username"], client_ip(), "Microsoft", "user is disabled in MailRouter")
-            flash(f"The user {u['username']} is disabled in MailRouter.", "err")
+            flash(f"The user {u['username']} is disabled in {app_name()}.", "err")
             return redirect(url_for("login"))
         nxt = _next_url()
         session.clear()
@@ -974,6 +996,79 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
             return {"subject": subject, "body": body, "format": fmt, "custom": True}
         return {"subject": "", "body": rm.DEFAULT_BODY, "format": "text", "custom": False}
 
+    @app.post("/settings/branding")
+    @admin_required
+    def settings_branding():
+        """Name, logo and favicon – an own form (with file uploads) on the settings page."""
+        f, me = request.form, current_user()["username"]
+        overrides = Config.read_overrides(config_path) if config_path.exists() else {}
+        name = branding.clean(f.get("app_name"))
+        if name and name != branding.DEFAULT_NAME:
+            overrides["app_name"] = name
+        else:
+            overrides.pop("app_name", None)
+        Config.write_overrides(config_path, overrides)
+        branding.set_app_name(name)
+        if worker:
+            try:
+                worker.reload_config()
+            except ConfigError:
+                pass
+        changes = [f"name “{app_name()}”"]
+        for kind, label in (("logo", "Logo"), ("favicon", "Favicon")):
+            if f.get(f"remove_{kind}") == "on":
+                if branding.remove_image(kind):
+                    changes.append(f"{kind} removed")
+                continue
+            up = request.files.get(kind)
+            if up and up.filename:
+                try:
+                    branding.save_image(kind, up.filename, up.read())
+                    changes.append(f"new {kind}")
+                except ValueError as exc:
+                    flash(f"{label} not saved: {exc}.", "err")
+        log.info("Branding changed by %s: %s", me, ", ".join(changes))
+        flash("Name, logo and favicon saved.", "ok")
+        return redirect(url_for("settings") + "#branding")
+
+    def reminder_schedule() -> dict:
+        """Default send schedule for new reminders: {"start", "steps", "custom"} – custom = set under Settings."""
+        try:
+            rs = (Config.read_overrides(config_path) if config_path.exists() else {}).get("reminder_schedule") or {}
+        except ConfigError:
+            rs = {}
+        start, steps = rm._int(rs.get("start"), 0), rm.parse_steps(rs.get("steps"))
+        if rs and steps and not rm.validate_steps(start, steps):
+            return {"start": start, "steps": steps, "custom": True}
+        return {"start": rm.DEFAULT_START, "steps": [{"before": b, "every": n} for b, n in rm.DEFAULT_STEPS],
+                "custom": False}
+
+    @app.post("/settings/reminder-schedule")
+    @admin_required
+    def settings_reminder_schedule():
+        """Default 'When mails are sent' – own form on the settings page (tab Reminder defaults)."""
+        overrides = Config.read_overrides(config_path) if config_path.exists() else {}
+        me = current_user()["username"]
+        if request.form.get("action") == "reset":
+            overrides.pop("reminder_schedule", None)
+            Config.write_overrides(config_path, overrides)
+            log.info("Default reminder schedule reset to the built-in one by %s", me)
+            flash("Default send schedule for new reminders reset to the built-in one.", "ok")
+            return redirect(url_for("settings") + "#reminder-schedule")
+        start = rm._int(request.form.get("start"), 0)
+        steps = rm.parse_steps(list(zip(request.form.getlist("step_before"), request.form.getlist("step_every"))))
+        problems = rm.validate_steps(start, steps)
+        if problems:
+            for p in problems:
+                flash(f"Send schedule: {p}.", "err")
+        else:
+            overrides["reminder_schedule"] = {"start": start, "steps": steps}
+            Config.write_overrides(config_path, overrides)
+            log.info("Default reminder schedule changed by %s: %s", me,
+                     rm.describe_steps({"start": start, "steps": steps}))
+            flash("Default send schedule for new reminders saved. Existing reminders keep theirs.", "ok")
+        return redirect(url_for("settings") + "#reminder-schedule")
+
     @app.post("/settings/reminder-text")
     @admin_required
     def settings_reminder_text():
@@ -1137,7 +1232,9 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                 return redirect(url_for("settings"))
         s = store()
         return render_template("settings.html", c=cfg(), levels=LEVELS, config_path=str(config_path),
-                               rd=reminder_default(),
+                               rd=reminder_default(), app_name_max=branding.NAME_MAX, rs=reminder_schedule(),
+                               max_steps=rm.MAX_STEPS, span_max=rm.SPAN_MAX, every_max=rm.EVERY_MAX,
+                               span_min=rm.SPAN_MIN,
                                subject_placeholders={k: rm.PLACEHOLDERS[k] for k in rm.SUBJECT_PLACEHOLDERS},
                                admin_addresses=admin_addresses(), instance=nt.instance_name(),
                                status_last=s.get_meta(sr.LAST_SENT_META) if s else None,
@@ -1211,7 +1308,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
             return jsonify(ok=False, message="Not a valid URL"), 400
         try:
             post_card(requests.Session(), url, adaptive_card(
-                "✅ MailRouter test", "This test message comes from the MailRouter web UI.",
+                f"✅ {app_name()} test", f"This test message comes from the {app_name()} web UI.",
                 [("Sent", datetime.now(_tz()).strftime("%Y-%m-%d %H:%M:%S"))], None), 20)
             return jsonify(ok=True, message="Test message sent")
         except Exception as exc:
@@ -1707,6 +1804,8 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
             e = rm.new_entry()
             rd = reminder_default()                                # set by administrators under Settings
             e["subject"], e["body"], e["format"] = rd["subject"], rd["body"], rd["format"]
+            rs = reminder_schedule()
+            e["start"], e["steps"] = rs["start"], [dict(s) for s in rs["steps"]]
             pre = (request.args.get("mailbox") or "").lower()
             boxes = [m.lower() for m in editable_mailboxes()]
             e["mailbox"] = pre if pre in boxes else (boxes[0] if len(boxes) == 1 else "")
@@ -2103,10 +2202,15 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         today = rm.today_local()
         base = (os.environ.get("MAILROUTER_BASE_URL") or "").strip() or request.host_url.rstrip("/")
         try:
-            body, is_html = rm.render_mail(e, today, base)
+            body, is_html = rm.render_mail(e, today, base, preview=True)
         except Exception as exc:
             return jsonify(error=f"the text could not be converted: {exc}"), 400
         notes = []
+        if rm.uses_logo(e):
+            if e["format"] != "markdown":
+                notes.append("{applogo} only shows the logo in Markdown texts – in plain text it stays empty.")
+            elif branding_image("logo") is None:
+                notes.append("{applogo} stays empty – no logo uploaded (Settings → Connection & mailboxes).")
         if not os.environ.get("MAILROUTER_BASE_URL"):
             notes.append("MAILROUTER_BASE_URL is not set – in the real mail {link} stays empty.")
         if len(targets) > 1:
@@ -2172,6 +2276,6 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         mailbox_addresses=mailbox_addresses, load_entries=load_entries, snapshot=snapshot, save_rules=save_rules,
         normalize_entry=normalize_entry, rules_lock=rules_lock, rules_path=rules_path, worker=worker, cfg=cfg,
         store=store, reminders_file=reminders_file, recipients_file=recipients_file,
-        recipient_index=recipient_index, reminder_default=reminder_default, config_path=config_path,
+        recipient_index=recipient_index, reminder_default=reminder_default, reminder_schedule=reminder_schedule, config_path=config_path,
         data_dir=data_dir, access=access, config_error=config_error))
     return app

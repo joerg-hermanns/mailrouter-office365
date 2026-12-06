@@ -733,9 +733,6 @@ const MR = (() => {
     if (!form) return;
     markdownHelp();
     mailPreview(form);
-    form.querySelectorAll('[data-confirm-click]').forEach((b) => b.addEventListener('click', (ev) => {
-      if (!window.confirm(b.dataset.confirmClick)) ev.preventDefault();
-    }));
   }
 
   /* template form: user list only for "chosen users", with a search */
@@ -744,9 +741,6 @@ const MR = (() => {
     const form = document.getElementById('templateform');
     mailPreview(form);
     visibilityUsers();
-    if (form) form.querySelectorAll('[data-confirm-click]').forEach((b) => b.addEventListener('click', (ev) => {
-      if (!window.confirm(b.dataset.confirmClick)) ev.preventDefault();
-    }));
   }
 
   /* "only chosen users": show the user list (with a search) only for that choice – templates and recipients */
@@ -1053,3 +1047,8 @@ document.addEventListener('submit', (ev) => {
   const msg = ev.target.dataset && ev.target.dataset.confirm;
   if (msg && !window.confirm(msg)) ev.preventDefault();
 });
+/* buttons with data-confirm-click="…" ask before they submit (e.g. "Reset to built-in …", "Save and update …") */
+document.addEventListener('click', (ev) => {
+  const b = ev.target.closest && ev.target.closest('[data-confirm-click]');
+  if (b && !window.confirm(b.dataset.confirmClick)) { ev.preventDefault(); ev.stopImmediatePropagation(); }
+}, true);

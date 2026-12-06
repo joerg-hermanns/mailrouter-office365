@@ -14,6 +14,7 @@ from pathlib import Path
 from . import reminders as rm
 from . import state as st
 from .notify import base_url, instance_name
+from .branding import app_name
 
 log = logging.getLogger(__name__)
 
@@ -144,12 +145,12 @@ def render(r: Report) -> tuple[str, str]:
     host = instance_name()
     fmt = "%d.%m.%Y %H:%M"
     if r.ok:
-        subject = f"MailRouter ({host}): ✅ all normal"
+        subject = f"{app_name()} ({host}): ✅ all normal"
         verdict = "✅ Everything normal."
     else:
-        subject = f"MailRouter ({host}): ⚠ {', '.join(r.problems[:2])}"
+        subject = f"{app_name()} ({host}): ⚠ {', '.join(r.problems[:2])}"
         verdict = "⚠ Needs attention: " + "; ".join(r.problems) + "."
-    lines = [f"MailRouter status – {host}",
+    lines = [f"{app_name()} status – {host}",
              f"Period: {r.since.strftime(fmt)} – {r.until.strftime(fmt)}", "", verdict, ""]
 
     def row(label: str, text: str) -> None:
@@ -172,8 +173,8 @@ def render(r: Report) -> tuple[str, str]:
         lines += ["", "Most frequent errors:"]
         lines += [f"  {n}× {text[:140]}" for n, text in r.top_errors]
     if base_url():
-        lines += ["", f"Details: {base_url()}/logs" if r.errors else f"MailRouter: {base_url()}"]
-    lines += ["", "You get this mail because the daily status mail is switched on in MailRouter → Settings."]
+        lines += ["", f"Details: {base_url()}/logs" if r.errors else f"{app_name()}: {base_url()}"]
+    lines += ["", f"You get this mail because the daily status mail is switched on in {app_name()} → Settings."]
     return subject, "\n".join(lines)
 
 

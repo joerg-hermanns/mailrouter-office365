@@ -34,6 +34,8 @@ from .. import rule_history as rh
 from ..config import Config, ConfigError
 from ..templating import DEFAULT_OPEN_MODE, OPEN_MODES, resolve_open_link
 from ..users import FILE_NAME as USERS_FILE
+from .. import branding
+from ..branding import app_name
 
 log = logging.getLogger(__name__)
 
@@ -113,7 +115,8 @@ def ics_fold(line: str) -> str:
     return "\r\n".join(out)
 
 
-def build_ics(entries: list[dict], base_url: str | None, name: str = "MailRouter reminders") -> str:
+def build_ics(entries: list[dict], base_url: str | None, name: str = "") -> str:
+    name = name or f"{app_name()} reminders"
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//MailRouter//Reminders//EN", "CALSCALE:GREGORIAN",
              f"X-WR-CALNAME:{ics_escape(name)}"]
@@ -148,6 +151,11 @@ def backup_files(config_path: Path, rules_file: Path) -> dict[str, Path]:
         files[name] = base / name
     files[USERS_FILE] = data_dir / USERS_FILE
     files[acc.FILE_NAME] = data_dir / acc.FILE_NAME
+    for kind, (types, _max) in branding.IMAGES.items():          # uploaded logo / favicon (2.23)
+        for ext in types:
+            if ext != "jpeg":                                     # stored as .jpg
+                name = f"{branding.DIR_NAME}/{kind}.{ext}"
+                files[name] = data_dir / name
     return files
 
 
@@ -339,6 +347,7 @@ def register(app, h: SimpleNamespace) -> None:
         index = h.recipient_index()
         rd = h.reminder_default()
         body, fmt = rd["body"], rd["format"]
+        sched = h.reminder_schedule()
         created, problems = [], []
         for n, row in enumerate(rows, start=2):
             data = {}
@@ -369,12 +378,12 @@ def register(app, h: SimpleNamespace) -> None:
                    "recipient_ids": ids, "body": data.get("body") or body,
                    "format": (str(data.get("format") or "").strip().lower() or (fmt if not data.get("body") else "text")),
                    "active": data.get("active", True) if str(data.get("active", "")).strip() != "" else True}
-            if str(data.get("start") or "").strip():
+            if str(data.get("start") or "").strip():           # own start: the default intervals up to it
                 raw["start"] = str(data["start"]).split(".")[0]
-                raw["steps"] = [{"before": b, "every": e} for b, e in rm.DEFAULT_STEPS if b <= rm._int(raw["start"], 0)] \
+                raw["steps"] = [dict(s) for s in sched["steps"] if s["before"] <= rm._int(raw["start"], 0)] \
                     or [{"before": rm._int(raw["start"], 0), "every": 1}]
-            else:
-                raw["start"], raw["steps"] = rm.DEFAULT_START, [{"before": b, "every": e} for b, e in rm.DEFAULT_STEPS]
+            else:                                              # default schedule from the settings
+                raw["start"], raw["steps"] = sched["start"], [dict(s) for s in sched["steps"]]
             e = rm.normalize_entry(raw)
             if not row_problems:
                 row_problems = rm.validate_entry(e, h.mailbox_addresses(), index)
@@ -450,6 +459,7 @@ def register(app, h: SimpleNamespace) -> None:
         keep.mkdir(parents=True, exist_ok=True)
         for n, p in files.items():
             if p.exists():
+                (keep / n).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(p, keep / n)
         locks = [h.rules_lock, rm.LOCK]
         for lk in locks:
@@ -461,6 +471,12 @@ def register(app, h: SimpleNamespace) -> None:
                 tmp = target.with_suffix(target.suffix + ".restore")
                 tmp.write_bytes(raw)
                 os.replace(tmp, target)
+            for kind in branding.IMAGES:            # a restored logo/favicon replaces one of another file type
+                restored = {files[n] for n in contents if n.startswith(f"{branding.DIR_NAME}/{kind}.")}
+                if restored:
+                    for n, p in files.items():
+                        if n.startswith(f"{branding.DIR_NAME}/{kind}.") and p not in restored and p.exists():
+                            p.unlink()
         finally:
             for lk in reversed(locks):
                 lk.release()

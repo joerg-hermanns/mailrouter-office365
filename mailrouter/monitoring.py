@@ -20,6 +20,7 @@ from xml.sax.saxutils import escape
 
 from . import reminders as rm
 from . import status_report as sr
+from .branding import app_name
 
 log = logging.getLogger(__name__)
 
@@ -88,7 +89,7 @@ class Metrics:
             head += ": " + "; ".join(self.problems + self.warnings)
         else:
             head += f" – {self.mails_processed} mails processed, {self.reminders_overdue} reminders overdue (24 h)"
-        return f"{head} · MailRouter {self.version} ({self.instance})"[:2000]
+        return f"{head} · {app_name()} {self.version} ({self.instance})"[:2000]
 
 
 def collect(config, store, status=None, config_error: str | None = None, now: datetime | None = None,
@@ -211,7 +212,7 @@ def channels(m: Metrics, poll_seconds: int = 300) -> list[dict]:
     age_limit = max(3 * poll_seconds, poll_seconds + 600)
     return [
         _ch("Health", m.health, "Custom", customunit="0=OK 1=Warn 2=Err", limitmode=1, limitmaxwarning=0,
-            limitmaxerror=1, limitwarningmsg="MailRouter needs attention", limiterrormsg="MailRouter has a problem"),
+            limitmaxerror=1, limitwarningmsg=f"{app_name()} needs attention", limiterrormsg=f"{app_name()} has a problem"),
         _ch("Service running", m.service_running, "Custom", customunit="1=yes", limitmode=1, limitminerror=0.5,
             limiterrormsg="background service not running"),
         _ch("Paused", m.paused, "Custom", customunit="1=yes", limitmode=1, limitmaxwarning=0),

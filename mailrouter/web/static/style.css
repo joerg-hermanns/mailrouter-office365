@@ -333,3 +333,14 @@ details.more[open] > summary { margin-bottom: 12px; }
 #linked { max-width: 940px; }
 #linked .group-head form { margin: 0; }
 .tpl-linked { margin: 0 0 10px; }
+
+/* uploaded logo (2.23) */
+.logo-img { height: 28px; max-width: 160px; object-fit: contain; display: block; }
+.brand.big .logo-img { height: 44px; max-width: 220px; }
+.brand-preview img { max-height: 56px; max-width: 240px; object-fit: contain; display: block; }
+.form-row { display: grid; gap: 4px; margin-bottom: 12px; }
+@media (min-width: 900px) {
+  .form-rows .form-row { grid-template-columns: 230px minmax(0, 1fr); column-gap: 18px; align-items: start; }
+  .form-rows .form-row > * { grid-column: 2; }
+  .form-rows .form-row > span.field-label:first-child { grid-column: 1; }
+}

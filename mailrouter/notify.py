@@ -21,6 +21,7 @@ from datetime import datetime, timezone
 from typing import Callable
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
+from .branding import app_name
 
 log = logging.getLogger(__name__)
 
@@ -183,26 +184,26 @@ class Notifier:
         failed = sum(not i["ok"] for i in items)
         if len(items) == 1:
             i = items[0]
-            subject = f"MailRouter: {'login' if i['ok'] else 'FAILED login'} {i['user']} from {i['ip']}"
+            subject = f"{app_name()}: {'login' if i['ok'] else 'FAILED login'} {i['user']} from {i['ip']}"
         else:
-            subject = f"MailRouter: {len(items) + dropped} logins ({failed + dropped} failed)" if failed or dropped \
-                else f"MailRouter: {len(items)} logins"
-        lines = [f"Logins to MailRouter ({self.host}):", ""]
+            subject = f"{app_name()}: {len(items) + dropped} logins ({failed + dropped} failed)" if failed or dropped \
+                else f"{app_name()}: {len(items)} logins"
+        lines = [f"Logins to {app_name()} ({self.host}):", ""]
         for i in items:
             lines.append(f"{i['time']}  {'OK    ' if i['ok'] else 'FAILED'}  {i['user']}  from {i['ip']}  "
                          f"({i['method']}){'  – ' + i['detail'] if i['detail'] else ''}")
         if dropped:
             lines.append(f"… and {dropped} more attempts (not listed).")
         if base_url():
-            lines += ["", f"MailRouter: {base_url()}"]
-        lines += ["", "You get this mail because login notifications are switched on in MailRouter → Settings."]
+            lines += ["", f"{app_name()}: {base_url()}"]
+        lines += ["", f"You get this mail because login notifications are switched on in {app_name()} → Settings."]
         return self.settings().login_to, subject, "\n".join(lines)
 
     def _error_mail(self, items: list[dict], dropped: int, repeats: dict) -> tuple[list[str], str, str]:
         n = len(items) + dropped
         first = items[0]["message"].splitlines()[0] if items else ""
-        subject = f"MailRouter: error – {first[:120]}" if n == 1 else f"MailRouter: {n} errors"
-        lines = [f"Errors in MailRouter ({self.host}):", ""]
+        subject = f"{app_name()}: error – {first[:120]}" if n == 1 else f"{app_name()}: {n} errors"
+        lines = [f"Errors in {app_name()} ({self.host}):", ""]
         for i in items:
             lines.append(f"{i['time']}  {i['level']}  {i['logger']}")
             lines += ["    " + ln for ln in i["message"].splitlines()[:40]]
@@ -211,9 +212,9 @@ class Notifier:
             lines.append("")
         if dropped:
             lines.append(f"… and {dropped} more errors – see the log.")
-        logs = f"{base_url()}/logs" if base_url() else "the Logs page in MailRouter"
+        logs = f"{base_url()}/logs" if base_url() else f"the Logs page in {app_name()}"
         lines += [f"The same error is reported at most once per {ERROR_REPEAT // 60} minutes. Details: {logs}",
-                  "You get this mail because error notifications are switched on in MailRouter → Settings."]
+                  f"You get this mail because error notifications are switched on in {app_name()} → Settings."]
         return self.settings().error_to, subject, "\n".join(lines)
 
     def send_test(self, which: str) -> str:
@@ -225,8 +226,8 @@ class Notifier:
         if not s.sender or self.send is None:
             raise ValueError("no sender mailbox / background service not running")
         kind = "login" if which == "login" else "error"
-        self.send(s.sender, to, f"MailRouter: test – {kind} notification",
-                  f"This is a test of the {kind} notification of MailRouter ({self.host}, {_now_text()}).\n"
+        self.send(s.sender, to, f"{app_name()}: test – {kind} notification",
+                  f"This is a test of the {kind} notification of {app_name()} ({self.host}, {_now_text()}).\n"
                   "If you can read this, the notification works.")
         return ", ".join(to)
 

@@ -6,8 +6,40 @@
 {% if c %}
 <div data-tabs>
 <nav class="tabs" aria-label="Settings sections">
-  <a href="#connection">Connection &amp; mailboxes</a><a href="#processing">Processing</a><a href="#notifications">Notifications</a><a href="#reminders">Reminder text</a><a href="#monitoring">Monitoring</a><a href="#backup">Backup</a>
+  <a href="#connection">Connection &amp; mailboxes</a><a href="#processing">Processing</a><a href="#notifications">Notifications</a><a href="#reminders">Reminder defaults</a><a href="#monitoring">Monitoring</a><a href="#backup">Backup</a>
 </nav>
+
+<form method="post" action="{{ url_for('settings_branding') }}" enctype="multipart/form-data" data-tab="connection">
+  <input type="hidden" name="_csrf" value="{{ csrf }}">
+  <section class="card form-rows" id="branding">
+    <h2>Name, logo &amp; favicon</h2>
+    <label>Name of the application
+      <input name="app_name" value="{{ app_name }}" maxlength="{{ app_name_max }}" placeholder="MailRouter">
+      <small>Shown in the title bar, on the login page and in notification and status mails. Placeholder
+        <code>{appinstance}</code> in reminder subjects and texts and in rule actions (mail, Teams, webhook). Empty = MailRouter.</small>
+    </label>
+    <div class="form-row">
+      <span class="field-label">Logo</span>
+      <span class="stack">
+        <span class="brand-preview">{% if logo_v %}<img src="{{ url_for('branding_file', kind='logo', v=logo_v) }}" alt="current logo">{% else %}<span class="muted small">no logo – ✉ is shown</span>{% endif %}</span>
+        <input type="file" name="logo" accept=".png,.jpg,.jpeg,.gif,.webp,.svg">
+        {% if logo_v %}<label class="check"><input type="checkbox" name="remove_logo"> remove the logo</label>{% endif %}
+      </span>
+      <small>PNG, JPG, GIF, WebP or SVG, at most 512 KB; shown about 28 px high. Placeholder <code>{applogo}</code> puts it
+        into Markdown reminders (as embedded image) – use PNG or JPG there, Outlook does not show SVG.</small>
+    </div>
+    <div class="form-row">
+      <span class="field-label">Favicon</span>
+      <span class="stack">
+        <span class="brand-preview">{% if favicon_v %}<img src="{{ url_for('branding_file', kind='favicon', v=favicon_v) }}" alt="current favicon" style="height:32px">{% else %}<span class="muted small">built-in icon</span>{% endif %}</span>
+        <input type="file" name="favicon" accept=".ico,.png,.svg,.gif">
+        {% if favicon_v %}<label class="check"><input type="checkbox" name="remove_favicon"> remove the favicon</label>{% endif %}
+      </span>
+      <small>ICO, PNG, SVG or GIF, at most 256 KB – square, e.g. 32×32 or 64×64 px.</small>
+    </div>
+    <div class="form-actions mt"><button class="btn primary">Save name, logo &amp; favicon</button></div>
+  </section>
+</form>
 
 <section class="card" data-tab="connection">
   <h2>Connection</h2>
@@ -222,6 +254,39 @@
       {% if rd.custom %}<button class="btn ghost" name="action" value="reset" formnovalidate
               data-confirm-click="Reset the default subject and text to the built-in ones?">Reset to built-in text</button>{% endif %}
       <button class="btn primary" name="action" value="save">Save default subject and text</button>
+    </div>
+  </section>
+</form>
+<form method="post" action="{{ url_for('settings_reminder_schedule') }}" data-tab="reminders">
+  <input type="hidden" name="_csrf" value="{{ csrf }}">
+  <section class="card" id="reminder-schedule">
+    <div class="section-head">
+      <h2>When mails are sent – default for new reminders</h2>
+      {% if rs.custom %}<span class="pill ok">changed</span>{% else %}<span class="pill muted">built-in schedule</span>{% endif %}
+    </div>
+    <p class="muted small">Pre-filled in every new reminder and used by the Excel import (with an own “start” in the file,
+      the intervals up to it). Existing reminders keep their schedule.</p>
+    <label class="inline-select">Start sending
+      <span class="inline-field"><input type="number" name="start" min="{{ span_min }}" max="{{ span_max }}" value="{{ rs.start }}" required class="inline-num"> days before the due date</span>
+    </label>
+    <table class="table compact sched-table mt">
+      <thead><tr><th class="fit">#</th><th>From … days before the due date</th><th>send a mail every … days</th></tr></thead>
+      <tbody>
+      {% for i in range(max_steps) %}{% set s = rs.steps[i] if i < rs.steps|length else none %}
+        <tr>
+          <td class="fit muted">{{ i + 1 }}</td>
+          <td><span class="inline-field"><input type="number" name="step_before" min="0" max="{{ span_max }}" value="{{ s.before if s else '' }}" class="inline-num" aria-label="Interval {{ i + 1 }}: days before the due date"> days before</span></td>
+          <td><span class="inline-field">every <input type="number" name="step_every" min="1" max="{{ every_max }}" value="{{ s.every if s else '' }}" class="inline-num" aria-label="Interval {{ i + 1 }}: every how many days"> days</span></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    <small class="muted">Each row must have fewer days than the row above, and the first row may not be earlier than
+      “start sending”. Empty rows are ignored.</small>
+    <div class="form-actions mt">
+      {% if rs.custom %}<button class="btn ghost" name="action" value="reset" formnovalidate
+              data-confirm-click="Reset the default send schedule to the built-in one?">Reset to built-in schedule</button>{% endif %}
+      <button class="btn primary" name="action" value="save">Save default schedule</button>
     </div>
   </section>
 </form>

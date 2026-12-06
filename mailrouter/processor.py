@@ -14,6 +14,7 @@ from .config import Config, MailboxConfig
 from .graph import GraphClient, GraphError
 from .rules import MailView, Rule, RuleSet, extract_sender, load_rules
 from .templating import context_for, mail_link
+from .branding import app_name
 
 log = logging.getLogger(__name__)
 
@@ -525,7 +526,7 @@ class Processor:
         if not url:
             return
         try:
-            card = adaptive_card("⚠️ MailRouter: action failed", error,
+            card = adaptive_card(f"⚠️ {app_name()}: action failed", error,
                                  [("Mailbox", box.address), ("Rule", rule.name), ("From", mail.sender),
                                   ("Subject", mail.subject)], mail_link(mail, box.address) or None)
             post_card(self.http, url, card, self.config.http_timeout_seconds)

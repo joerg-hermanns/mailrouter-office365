@@ -5,6 +5,8 @@ import os
 import re
 from urllib.parse import quote, urlsplit, urlunsplit
 
+from .branding import app_name
+
 # how /open/… forwards to Outlook on the web: "<form>" or "<form>:<id type>"
 OWA_MAIL = "https://outlook.office.com/mail"
 LINK_FORMS = {
@@ -91,7 +93,8 @@ _PLACEHOLDER = re.compile(r"\{([a-z_]+)\}")
 _ALIASES = {"betreff": "subject", "absender": "sender", "absender_name": "sender_name", "empfangen": "received",
             "vorschau": "preview", "text": "body", "regel": "rule", "postfach": "mailbox"}
 
-PLACEHOLDERS = ["subject", "sender", "sender_name", "received", "preview", "body", "rule", "mailbox", "inbox_tab", "link"]
+PLACEHOLDERS = ["subject", "sender", "sender_name", "received", "preview", "body", "rule", "mailbox", "inbox_tab", "link",
+                "appinstance"]
 
 
 def context_for(mail: MailView, rule: Rule, mailbox: str = "") -> dict[str, str]:
@@ -106,6 +109,7 @@ def context_for(mail: MailView, rule: Rule, mailbox: str = "") -> dict[str, str]
         "rule": rule.name,
         "inbox_tab": mail.inbox_tab,
         "link": mail_link(mail, mailbox),
+        "appinstance": app_name(),
     }
 
 

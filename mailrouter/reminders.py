@@ -33,6 +33,9 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
+from . import branding
+from .branding import app_name
+
 log = logging.getLogger(__name__)
 
 FILE_NAME = "reminders.json"
@@ -54,10 +57,10 @@ DEFAULT_BODY = (
     "Hallo,\n\n"
     "dies ist eine Erinnerung an „{name}“.\n\n"
     "Zieldatum: {target} – {status}.\n\n"
-    "Sobald die Aufgabe erledigt ist, bitte in MailRouter bei dieser Erinnerung auf „Erledigt“ klicken. "
+    "Sobald die Aufgabe erledigt ist, bitte in {appinstance} bei dieser Erinnerung auf „Erledigt“ klicken. "
     "Das nächste Zieldatum ist dann in {span} Tagen.\n"
     "{link}\n\n"
-    "Diese Nachricht wurde automatisch von MailRouter gesendet."
+    "Diese Nachricht wurde automatisch von {appinstance} gesendet."
 )
 FORMATS = {"text": "Plain text", "markdown": "Markdown (sent as HTML mail)"}
 MD_EXTENSIONS = ["extra", "nl2br", "sane_lists"]     # tables, fenced code …; a single line break stays a line break
@@ -76,9 +79,11 @@ PLACEHOLDERS = {
     "status": "“noch 5 Tage” / “heute fällig” / “seit 2 Tagen überfällig”",
     "span": "time span in days",
     "mailbox": "mailbox (sender)",
-    "link": "link to this reminder in MailRouter, with the “Done” button (needs MAILROUTER_BASE_URL)",
+    "link": "link to this reminder in the app, with the “Done” button (needs MAILROUTER_BASE_URL)",
+    "appinstance": "name of this application (Settings → Connection & mailboxes, default “MailRouter”)",
+    "applogo": "logo of this application as image – Markdown only, needs an uploaded logo (Settings)",
 }
-SUBJECT_PLACEHOLDERS = ["name", "customer", "days", "target", "status"]     # allowed in the subject
+SUBJECT_PLACEHOLDERS = ["name", "customer", "days", "target", "status", "appinstance"]   # allowed in the subject
 SUBJECT_MAX = 255
 
 LOCK = threading.RLock()        # web UI and worker both write the file – always load/modify/save under this lock
@@ -463,7 +468,7 @@ def _values(e: dict, today: date, base_url: str | None) -> dict:
     # "user_display" is not stored – it is the recipient's name, set per mail when sending / previewing
     return {"name": e.get("name", ""), "customer": e.get("customer", ""),
             "username": e.get("user_display") or "", "target": target, "days": str(left), "status": status_text(left),
-            "span": str(e.get("span", "")), "mailbox": e.get("mailbox", ""),
+            "span": str(e.get("span", "")), "mailbox": e.get("mailbox", ""), "appinstance": app_name(), "applogo": "",
             "link": f"{base_url.rstrip('/')}/reminders/{e.get('id', '')}" if base_url else ""}
 
 
@@ -484,22 +489,39 @@ def render_body(e: dict, today: date, base_url: str | None = None) -> str:
     return re.sub(r"\n{3,}", "\n\n", text).strip() + "\n"
 
 
-def render_html(e: dict, today: date, base_url: str | None = None) -> str:
-    """Markdown -> HTML mail. Placeholder values are escaped (a '<' in a name stays text), the link is clickable."""
+def render_html(e: dict, today: date, base_url: str | None = None, logo_src: str | None = None) -> str:
+    """Markdown -> HTML mail. Placeholder values are escaped (a '<' in a name stays text), the link is clickable.
+    {applogo} becomes the uploaded logo – by default as inline image (cid:), logo_src overrides it (preview)."""
     import html as html_mod
     import markdown
     values = {k: html_mod.escape(v, quote=False) for k, v in _values(e, today, base_url).items()}
     if values["link"]:
         values["link"] = f"<{values['link']}>"            # Markdown autolink
+    if branding.image_path("logo") is not None:
+        src = logo_src or f"cid:{branding.LOGO_CID}"
+        values["applogo"] = (f'<img src="{html_mod.escape(src)}" alt="{html_mod.escape(app_name())}" '
+                             'style="max-height:64px;max-width:240px;border:0">')
     source = re.sub(r"\n{3,}", "\n\n", _fill(e.get("body") or "", values)).strip()
     return HTML_FRAME.replace("{content}", markdown.markdown(source, extensions=MD_EXTENSIONS))
 
 
-def render_mail(e: dict, today: date, base_url: str | None = None) -> tuple[str, bool]:
-    """(body, is_html) as it is sent."""
+def render_mail(e: dict, today: date, base_url: str | None = None, preview: bool = False) -> tuple[str, bool]:
+    """(body, is_html) as it is sent. preview: the logo is embedded (data: URI) instead of referenced as cid:."""
     if e.get("format") == "markdown":
-        return render_html(e, today, base_url), True
+        return render_html(e, today, base_url, branding.logo_data_uri() if preview else None), True
     return render_body(e, today, base_url), False
+
+
+def uses_logo(e: dict) -> bool:
+    return "{" + branding.LOGO_PLACEHOLDER + "}" in (e.get("body") or "")
+
+
+def mail_attachments(e: dict) -> list[dict]:
+    """Inline attachments a reminder mail needs: the logo, if the Markdown text uses {applogo}."""
+    if e.get("format") == "markdown" and uses_logo(e):
+        logo = branding.logo_attachment()
+        return [logo] if logo else []
+    return []
 
 
 def mark_done(e: dict, today: date, by: str) -> dict:
@@ -560,8 +582,9 @@ class ReminderService:
         for addr, display, esc in targets:
             body, is_html = render_mail({**e, "user_display": display}, today, self.base_url)
             subj = (ESCALATION_PREFIX if esc else "") + subject(e, today)
+            extra = {"attachments": files} if (files := mail_attachments(e)) else {}
             try:
-                self.graph.send_mail([addr], subj[:SUBJECT_MAX], body, html=is_html, sender=e["mailbox"])
+                self.graph.send_mail([addr], subj[:SUBJECT_MAX], body, html=is_html, sender=e["mailbox"], **extra)
                 sent.append(addr)
             except Exception as exc:
                 failed.append(f"{addr}: {exc}")

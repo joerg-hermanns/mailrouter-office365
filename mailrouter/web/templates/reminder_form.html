@@ -200,6 +200,7 @@
 
   <div class="form-actions sticky-bar">
     {% if not readonly %}<span class="dirty-note"></span>{% endif %}
+    {% if not is_new %}<button class="btn" form="done-form" title="Sets the next due date to today + {{ e.span }} days">✓ Done</button>{% endif %}
     <a class="btn ghost" href="{{ url_for('reminders_page') }}">{{ 'Back' if readonly else 'Cancel' }}</a>
     {% if not readonly %}<button class="btn primary">Save</button>{% endif %}
   </div>
@@ -210,7 +211,7 @@
 
 {% if not is_new %}
 <section class="card" id="done" data-nav="Done">
-  <form method="post" action="{{ url_for('reminder_op', entry_id=e.id, op='done') }}" class="section-head" style="margin:0"
+  <form method="post" action="{{ url_for('reminder_op', entry_id=e.id, op='done') }}" class="section-head" style="margin:0" id="done-form"
         data-confirm="Mark “{{ e.name }}” as done? The new due date will be today + {{ e.span }} days.">
     <input type="hidden" name="_csrf" value="{{ csrf }}">
     <div><h2 style="margin:0 0 4px">Done</h2>
