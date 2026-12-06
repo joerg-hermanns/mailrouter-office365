@@ -513,12 +513,16 @@ def test_default_text_is_edited_in_settings(app, tmp_path):
     assert "Hallo," in new and 'data-format="text"' in new                  # built-in default
 
     r = admin.post("/settings/reminder-text", data={"_csrf": admin.csrf, "action": "save", "format": "markdown",
+                                                    "subject": " Bitte  {name} prüfen ",
                                                     "body": "# Hinweis\r\n**{name}** für {customer}"})
     assert r.status_code == 302 and r.headers["Location"].endswith("/settings#reminder-default")
     saved = json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))["reminder_default"]
-    assert saved == {"body": "# Hinweis\n**{name}** für {customer}", "format": "markdown"}
+    assert saved == {"subject": "Bitte {name} prüfen", "body": "# Hinweis\n**{name}** für {customer}",
+                     "format": "markdown"}
+    assert 'value="Bitte {name} prüfen"' in admin.get("/settings").get_data(as_text=True)
     new = admin.get("/reminders/new").get_data(as_text=True)
     assert "# Hinweis" in new and '<option value="markdown" selected>' in new and 'data-format="markdown"' in new
+    assert 'id="subject-input" value="Bitte {name} prüfen"' in new and 'data-subject="Bitte {name} prüfen"' in new
     assert "changed" in admin.get("/settings").get_data(as_text=True)
 
     # saving the main settings form keeps the default text
@@ -537,7 +541,8 @@ def test_default_text_is_edited_in_settings(app, tmp_path):
     assert json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))["reminder_default"]["body"].startswith("# Hinweis")
     admin.post("/settings/reminder-text", data={"_csrf": admin.csrf, "action": "reset"})
     assert "reminder_default" not in json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))
-    assert "Hallo," in admin.get("/reminders/new").get_data(as_text=True)
+    new = admin.get("/reminders/new").get_data(as_text=True)
+    assert "Hallo," in new and 'id="subject-input" value=""' in new
 
     # administrators only
     make_user(admin, "pu", "poweruser", ["a@x.de"])

@@ -192,11 +192,18 @@
   <input type="hidden" name="sample" value="1">
   <section class="card" id="reminder-default">
     <div class="section-head">
-      <h2>Default text for new reminders</h2>
+      <h2>Default subject and text for new reminders</h2>
       {% if rd.custom %}<span class="pill ok">changed</span>{% else %}<span class="pill muted">built-in text</span>{% endif %}
     </div>
-    <p class="muted small">Pre-filled in every new reminder and used by “restore the default text” in the reminder form.
-      Existing reminders keep their text. Saved separately from the settings above.</p>
+    <p class="muted small">Pre-filled in every new reminder (also in the Excel import when a row has no own subject and
+      text) and used by “restore the default subject and text” in the reminder form. Existing reminders keep theirs.
+      Saved separately from the settings above.</p>
+    <label>Subject
+      <input name="subject" id="subject-input" value="{{ rd.subject }}" maxlength="255"
+             placeholder="empty = {name} [Noch N Tage]" autocomplete="off">
+      <small>Empty = the reminder's name with the days left.</small>
+    </label>
+    {% with ph_field="subject", ph_items=subject_placeholders %}{% include "_placeholder_chips.html" %}{% endwith %}
     <div class="section-head">
       <label class="inline-select">Text format
         <select name="format" id="body-format">
@@ -213,8 +220,8 @@
     {% set t = rd %}{% include "_markdown_help.html" %}
     <div class="form-actions mt">
       {% if rd.custom %}<button class="btn ghost" name="action" value="reset" formnovalidate
-              data-confirm-click="Reset the default text to the built-in text?">Reset to built-in text</button>{% endif %}
-      <button class="btn primary" name="action" value="save">Save default text</button>
+              data-confirm-click="Reset the default subject and text to the built-in ones?">Reset to built-in text</button>{% endif %}
+      <button class="btn primary" name="action" value="save">Save default subject and text</button>
     </div>
   </section>
 </form>

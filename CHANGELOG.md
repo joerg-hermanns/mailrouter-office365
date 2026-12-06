@@ -2,6 +2,11 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 2.22.1 – 2026-12-06
+- Settings → *Reminder text*: the default for new reminders now also has a **subject** (with clickable placeholders;
+  empty = `{name} [Noch N Tage]`). It is pre-filled in new reminders, used by the Excel import for rows without own
+  subject and text, and restored together with the text by *restore the default subject and text* in the reminder form.
+
 ## 2.22.0 – 2026-12-06
 **Templates: subject, link to the reminders, update all reminders at once**
 - Templates have an optional **subject** (with clickable placeholders). *Use template* in the reminder form now

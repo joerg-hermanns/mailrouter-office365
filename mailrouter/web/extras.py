@@ -337,7 +337,8 @@ def register(app, h: SimpleNamespace) -> None:
         me, admin = h.current_user()["username"], h.is_admin()
         by_mail = {r["email"].lower(): r for r in rc.load(h.recipients_file()) if rc.usable_by(r, me, admin)}
         index = h.recipient_index()
-        body, fmt, _ = h.reminder_default()
+        rd = h.reminder_default()
+        body, fmt = rd["body"], rd["format"]
         created, problems = [], []
         for n, row in enumerate(rows, start=2):
             data = {}
@@ -361,7 +362,8 @@ def register(app, h: SimpleNamespace) -> None:
             if unknown:
                 row_problems.append("not in the mail recipient list (or not available to you): " + ", ".join(unknown))
             raw = {"mailbox": mailbox, "name": data.get("name"), "customer": data.get("customer") or "",
-                   "subject": data.get("subject") or "", "target": target or "",
+                   "subject": data.get("subject") or ("" if data.get("body") else rd["subject"]),
+                   "target": target or "",
                    "span": str(data.get("span") or rm.DEFAULT_SPAN).split(".")[0],
                    "send_time": rm.parse_time(data.get("send_time")) or rm.DEFAULT_SEND_TIME,
                    "recipient_ids": ids, "body": data.get("body") or body,

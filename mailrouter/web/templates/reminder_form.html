@@ -173,7 +173,7 @@
     </label>
     {% with ph_field="body", ph_items=placeholders %}{% include "_placeholder_chips.html" %}{% endwith %}
     <small class="muted ph-help">Click a placeholder to insert it at the cursor; point at it to see what it stands for.
-      {% if not readonly %}· <a href="#" id="reset-body">restore the default text</a>{% endif %}</small>
+      {% if not readonly %}· <a href="#" id="reset-body">restore the default subject and text</a>{% endif %}</small>
     {% if not readonly %}
     <details class="more">
     <summary>Use a template <span class="muted">– replaces subject and text above</span></summary>
@@ -204,7 +204,7 @@
     {% if not readonly %}<button class="btn primary">Save</button>{% endif %}
   </div>
 </form>
-<template id="default-body" data-format="{{ default_format }}">{{ default_body }}</template>
+<template id="default-body" data-format="{{ rd.format }}" data-subject="{{ rd.subject }}">{{ rd.body }}</template>
 
 {% include "_preview_dialog.html" %}
 

@@ -961,16 +961,18 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                 out.append((u["username"], u.get("name") or u["username"]))
         return sorted(out, key=lambda x: x[1].lower())
 
-    def reminder_default() -> tuple[str, str, bool]:
-        """Default text for new reminders: (body, format, changed by an administrator?)."""
+    def reminder_default() -> dict:
+        """Default subject and text for new reminders: {"subject", "body", "format", "custom"} – custom = changed by
+        an administrator under Settings. An empty subject means the built-in one ("<name> [Noch N Tage]")."""
         try:
             rd = (Config.read_overrides(config_path) if config_path.exists() else {}).get("reminder_default") or {}
         except ConfigError:
             rd = {}
         body, fmt = str(rd.get("body") or ""), str(rd.get("format") or "text")
+        subject = " ".join(str(rd.get("subject") or "").split())[:rm.SUBJECT_MAX]
         if body.strip() and fmt in rm.FORMATS:
-            return body, fmt, True
-        return rm.DEFAULT_BODY, "text", False
+            return {"subject": subject, "body": body, "format": fmt, "custom": True}
+        return {"subject": "", "body": rm.DEFAULT_BODY, "format": "text", "custom": False}
 
     @app.post("/settings/reminder-text")
     @admin_required
@@ -980,20 +982,21 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         if request.form.get("action") == "reset":
             overrides.pop("reminder_default", None)
             Config.write_overrides(config_path, overrides)
-            log.info("Default reminder text reset to the built-in text by %s", current_user()["username"])
-            flash("Default text for new reminders reset to the built-in text.", "ok")
+            log.info("Default reminder subject and text reset to the built-in ones by %s", current_user()["username"])
+            flash("Default subject and text for new reminders reset to the built-in ones.", "ok")
             return redirect(url_for("settings") + "#reminder-default")
         body = (request.form.get("body") or "").replace("\r\n", "\n")
         fmt = request.form.get("format") or "text"
+        subject = " ".join((request.form.get("subject") or "").split())[:rm.SUBJECT_MAX]
         if not body.strip():
             flash("The default text for new reminders must not be empty.", "err")
         elif fmt not in rm.FORMATS:
             flash("Unknown text format.", "err")
         else:
-            overrides["reminder_default"] = {"body": body, "format": fmt}
+            overrides["reminder_default"] = {"subject": subject, "body": body, "format": fmt}
             Config.write_overrides(config_path, overrides)
-            log.info("Default reminder text changed by %s (%s)", current_user()["username"], fmt)
-            flash("Default text for new reminders saved. Existing reminders keep their text.", "ok")
+            log.info("Default reminder subject and text changed by %s (%s)", current_user()["username"], fmt)
+            flash("Default subject and text for new reminders saved. Existing reminders keep theirs.", "ok")
         return redirect(url_for("settings") + "#reminder-default")
 
     @app.route("/settings", methods=["GET", "POST"])
@@ -1133,9 +1136,9 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                     flash(f"Saved, but invalid: {exc}", "err")
                 return redirect(url_for("settings"))
         s = store()
-        rd_body, rd_format, rd_custom = reminder_default()
         return render_template("settings.html", c=cfg(), levels=LEVELS, config_path=str(config_path),
-                               rd={"body": rd_body, "format": rd_format, "custom": rd_custom},
+                               rd=reminder_default(),
+                               subject_placeholders={k: rm.PLACEHOLDERS[k] for k in rm.SUBJECT_PLACEHOLDERS},
                                admin_addresses=admin_addresses(), instance=nt.instance_name(),
                                status_last=s.get_meta(sr.LAST_SENT_META) if s else None,
                                formats=rm.FORMATS, placeholders=rm.PLACEHOLDERS, preview_sample=True,
@@ -1683,7 +1686,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                                creator=creator, creator_name=users.display_name(creator),
                                edit_mailboxes=editable_mailboxes(), today=rm.today_local().isoformat(),
                                span_min=rm.SPAN_MIN, span_max=rm.SPAN_MAX, placeholders=rm.PLACEHOLDERS,
-                               default_body=reminder_default()[0], default_format=reminder_default()[1],
+                               rd=reminder_default(),
                                max_steps=rm.MAX_STEPS, every_max=rm.EVERY_MAX, tz=str(_tz()), formats=rm.FORMATS,
                                subject_placeholders={k: rm.PLACEHOLDERS[k] for k in rm.SUBJECT_PLACEHOLDERS},
                                preview_subject=rm.subject(e, rm.today_local())
@@ -1702,7 +1705,8 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
             if not editable_mailboxes():
                 abort(403)
             e = rm.new_entry()
-            e["body"], e["format"], _ = reminder_default()          # set by administrators under Settings
+            rd = reminder_default()                                # set by administrators under Settings
+            e["subject"], e["body"], e["format"] = rd["subject"], rd["body"], rd["format"]
             pre = (request.args.get("mailbox") or "").lower()
             boxes = [m.lower() for m in editable_mailboxes()]
             e["mailbox"] = pre if pre in boxes else (boxes[0] if len(boxes) == 1 else "")

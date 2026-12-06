@@ -424,6 +424,8 @@ const MR = (() => {
         .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
       const sel = document.getElementById('body-format');
       if (sel && tpl.dataset.format) { sel.value = tpl.dataset.format; sel.dispatchEvent(new Event('change')); }
+      const subj = document.getElementById('subject-input');
+      if (subj) { subj.value = tpl.dataset.subject || ''; subj.dispatchEvent(new Event('input', { bubbles: true })); }
     });
     show();
   }
