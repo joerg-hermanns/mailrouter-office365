@@ -2,6 +2,11 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 2.23.1 – 2026-12-06
+- `requirements.txt`: new dependency **`tzdata`**. Without it Python finds no time zones on systems without their own
+  time zone database (e.g. Windows), and reminders, status mail, clean-up and many pages failed with
+  “No time zone found with key Europe/Berlin”. The Docker image is unaffected, but now carries the same data.
+
 ## 2.23.0 – 2026-12-06
 **Own name, logo and favicon; reminder defaults**
 - Settings → *Connection & mailboxes* → **Name, logo & favicon**: the name replaces “MailRouter” in the title bar,
