@@ -128,6 +128,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         _ov = Config.read_overrides(config_path) if config_path.exists() else {}
         branding.set_app_name(_ov.get("app_name"))
         rm.set_wording(_ov.get("reminder_wording"))
+        rm.set_default_instructions(_ov.get("reminder_default_instructions"))
     except ConfigError:
         pass
     app = Flask(__name__)
@@ -995,6 +996,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
             tid = ""
         return tid if tid and any(t["id"] == tid for t in rt.load(templates_file())) else ""
 
+
     @app.post("/settings/branding")
     @admin_required
     def settings_branding():
@@ -1094,9 +1096,10 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.post("/settings/reminder-template")
     @admin_required
     def settings_reminder_template():
-        """Default template for new reminders and the import – own form on the settings page."""
+        """Default template and instructions for new reminders and the import – own form on the settings page."""
         overrides = Config.read_overrides(config_path) if config_path.exists() else {}
         tid = (request.form.get("template_id") or "").strip()
+        instructions = (request.form.get("instructions") or "").replace("\r\n", "\n")[:rm.INSTRUCTIONS_MAX]
         known = {t["id"]: t for t in rt.load(templates_file())}
         if tid and tid not in known:
             flash("This template does not exist (any more).", "err")
@@ -1105,11 +1108,17 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
             overrides["reminder_default_template"] = tid
         else:
             overrides.pop("reminder_default_template", None)
+        if instructions.strip():
+            overrides["reminder_default_instructions"] = instructions
+        else:
+            overrides.pop("reminder_default_instructions", None)
         Config.write_overrides(config_path, overrides)
+        rm.set_default_instructions(instructions)
         name = known[tid]["name"] if tid else "none"
-        log.info("Default template for new reminders set to '%s' by %s", name, current_user()["username"])
-        flash(f"Default template for new reminders: {name if tid else 'none – it has to be chosen every time'}.",
-              "ok")
+        log.info("Defaults for new reminders set by %s: template '%s', instructions %s", current_user()["username"],
+                 name, f"“{instructions.strip()[:60]}”" if instructions.strip() else "empty")
+        flash(f"Defaults for new reminders saved – template: {name if tid else 'none (chosen every time)'}"
+              f", default instructions: {'set' if instructions.strip() else 'none'}.", "ok")
         return redirect(url_for("settings") + "#reminder-default")
 
     @app.route("/settings", methods=["GET", "POST"])
@@ -1250,7 +1259,8 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                 return redirect(url_for("settings"))
         s = store()
         return render_template("settings.html", c=cfg(), levels=LEVELS, config_path=str(config_path),
-                               default_tpl=default_template_id(), app_name_max=branding.NAME_MAX,
+                               default_tpl=default_template_id(), default_instr=rm.default_instructions(),
+                               instructions_max=rm.INSTRUCTIONS_MAX, app_name_max=branding.NAME_MAX,
                                all_templates=sorted(rt.load(templates_file()), key=rt.sort_key),
                                rs=reminder_schedule(),
                                wording_cases=rm.WORDING_CASES, wording_custom=rm.wording_custom(),
@@ -1801,7 +1811,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         today = rm.today_local()
         return render_template("reminder_form.html", e=e, is_new=is_new, problems=problems or [], readonly=readonly,
                                templates=tpls, linked_template=linked, legacy_template=legacy_t,
-                               instructions_max=rm.INSTRUCTIONS_MAX,
+                               instructions_max=rm.INSTRUCTIONS_MAX, default_instr=rm.default_instructions(),
                                customers=[c for c in cu_store.load(customers_file())
                                           if cu_store.usable_by(c, current_user()["username"], is_admin())],
                                rcpts=recipient_choices(e),
@@ -1919,6 +1929,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                                                                                      key=rm.sort_key),
                                subject_placeholders={k: rm.PLACEHOLDERS[k] for k in rm.SUBJECT_PLACEHOLDERS},
                                placeholders=rm.PLACEHOLDERS, sample_target=sample.isoformat(),
+                               default_instr=rm.default_instructions(),
                                sample_mailbox=(editable_mailboxes() or [""])[0]), (400 if problems else 200)
 
     @app.route("/reminders/templates")

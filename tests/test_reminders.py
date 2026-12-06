@@ -699,3 +699,41 @@ def test_date_format_of_the_due_date(app, tmp_path, reset_wording):
         {"date_format": "%Y-%m-%d"}
     assert rm.render_body(e, TODAY).strip() == "2026-12-08"
     assert '"date_format": "%Y-%m-%d"' in admin.get("/reminders/new").get_data(as_text=True).replace("&#34;", '"')
+
+
+# ------------------------------------------------ default instructions (fallback)
+def test_default_instructions_only_when_the_reminder_has_none(app, tmp_path):
+    try:
+        assert rm.render_body(entry(body="I: {instructions}"), TODAY) == "I:\n"
+        rm.set_default_instructions("  Keine ")
+        assert rm.render_body(entry(body="I: {instructions}"), TODAY) == "I: Keine\n"                   # empty -> default
+        assert rm.render_body(entry(body="I: {instructions}", instructions="Portal X"), TODAY) == "I: Portal X\n"
+        assert "<p>I: Keine</p>" in rm.render_html(entry(body="I: {instructions}", format="markdown"), TODAY)
+    finally:
+        rm.set_default_instructions(None)
+
+    admin = login(app, "admin", "secret")
+    std = app.config["STD_TEMPLATE"]
+    r = admin.post("/settings/reminder-template", data={"_csrf": admin.csrf, "template_id": std,
+                                                         "instructions": "Keine"})
+    assert r.status_code == 302
+    assert json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))["reminder_default_instructions"] == "Keine"
+    assert ">Keine</textarea>" in admin.get("/settings").get_data(as_text=True)
+    new = admin.get("/reminders/new").get_data(as_text=True)
+    assert "></textarea>" in new and "default instructions from the settings" in new and "<code>Keine</code>" in new
+    # the field stays empty in the reminder; the mail (preview) uses the default
+    admin.post("/reminders/new", data=form(admin, name="Leer"))
+    admin.post("/reminders/new", data=form(admin, name="Eigen", instructions="Portal X"))
+    got = {e["name"]: e for e in reminders(tmp_path)}
+    assert got["Leer"]["instructions"] == "" and got["Eigen"]["instructions"] == "Portal X"
+    d = admin.post("/reminders/preview", data=form(admin, name="Leer")).get_json()
+    assert d["body"].endswith("Keine\n")
+    d = admin.post("/reminders/preview", data=form(admin, name="Eigen", instructions="Portal X")).get_json()
+    assert d["body"].endswith("Portal X\n") and "Keine" not in d["body"]
+    assert "default: Keine" in admin.get(f"/reminders/templates/{std}").get_data(as_text=True)
+    # after a restart it is read again; empty removes it
+    create_app(tmp_path / "config.yaml")
+    assert rm.default_instructions() == "Keine"
+    admin.post("/settings/reminder-template", data={"_csrf": admin.csrf, "template_id": std, "instructions": " "})
+    assert "reminder_default_instructions" not in json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))
+    assert rm.default_instructions() == ""

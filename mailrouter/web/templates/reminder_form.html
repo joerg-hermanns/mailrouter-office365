@@ -74,6 +74,84 @@
     <p class="muted small" id="due-info"></p>
   </section>
 
+  <section class="card" id="message" data-nav="Message">
+    <h2>Message</h2>
+    <label>Template
+      <select name="template_id" id="template-select" required>
+        <option value="">– choose a template –</option>
+        {% for t in templates %}<option value="{{ t.id }}" {{ 'selected' if e.template_id == t.id }}>{{ t.name }} · {{ 'Markdown' if t.format == 'markdown' else 'Text' }} · {{ t.owner }}{{ '' if t.usable else ' – not available to you, stays' }}</option>{% endfor %}
+      </select>
+      <small>Subject, text and text format always come from the template – when the template changes, this reminder's
+        next mail changes too.</small>
+    </label>
+    {% if e.template_id and not linked_template %}<p class="err-text small">⚠ The template of this reminder no longer exists – choose another one.</p>{% endif %}
+    {% if not templates %}<p class="muted small">No templates available to you yet –
+      <a href="{{ url_for('tpl_edit') }}">create one</a>.</p>{% endif %}
+    <p class="small" id="tpl-info">
+      <a href="{{ url_for('tpl_list') }}">Manage templates</a>
+      <a href="#" id="tpl-open" class="{{ '' if linked_template else 'hidden' }}" data-base="{{ url_for('tpl_list') }}/">· Open the chosen template</a>
+      <span class="warn-text {{ '' if linked_template and '{instructions}' not in linked_template.body else 'hidden' }}" id="tpl-no-instr">
+        · this template does not contain <code>{instructions}</code> – the instructions below are not in the mail.</span>
+    </p>
+    <small class="muted">Subject: <code id="subject-preview">{{ preview_subject or 'Name [' ~ reminder_wording.subject_days|replace('{n}', '30') ~ ']' }}</code></small>
+    <div class="section-head mt">
+      <span class="field-label">Instructions</span>
+      <button type="button" class="btn small" id="preview-btn" data-url="{{ url_for('reminder_preview') }}" data-id="{{ '' if is_new else e.id }}">👁 Preview</button>
+    </div>
+    <label>
+      <textarea name="instructions" rows="8" maxlength="{{ instructions_max }}" aria-label="Instructions"
+                placeholder="What is specific to this reminder – e.g. where to renew it, whom to contact. It appears in the mail where the template has {instructions}.">{{ e.instructions }}</textarea>
+    </label>
+    {% with ph_field="instructions", ph_items=placeholders %}{% include "_placeholder_chips.html" %}{% endwith %}
+    <small class="muted ph-help">Saved with this reminder only. Placeholders work here too; in a Markdown template the
+      instructions are Markdown as well.
+      {% if default_instr %}Left empty, the mail uses the default instructions from the settings:
+      <code>{{ default_instr|truncate(80) }}</code>{% else %}Left empty, <code>{instructions}</code> stays empty in the mail.{% endif %}</small>
+    {% set t = linked_template or {'format': 'text'} %}{% include "_markdown_help.html" %}
+    {% if e.legacy %}
+    <details class="more" open id="legacy-text">
+      <summary>Subject and text of this reminder before version 3.0 <span class="muted">– for reference, no longer sent</span></summary>
+      <p class="small muted">Since 3.0 every reminder mail comes from a template. Choose a template above and, if
+        needed, take the part that is specific to this reminder into the instructions. This box disappears once the
+        reminder is saved with a template.{% if legacy_template %} It was based on the template
+        <a href="{{ url_for('tpl_edit', template_id=legacy_template.id) }}">{{ legacy_template.name }}</a>.{% endif %}</p>
+      <p class="small"><strong>Subject:</strong> {{ e.legacy.subject or '(built-in)' }} · <strong>Format:</strong> {{ formats.get(e.legacy.format, e.legacy.format) }}</p>
+      <pre class="legacy-body" id="legacy-body">{{ e.legacy.body }}</pre>
+      {% if not readonly %}<button type="button" class="btn small" id="legacy-copy">Copy into the instructions</button>{% endif %}
+    </details>
+    {% endif %}
+    <div class="rcpt-picker mt" id="rcpt-picker">
+      <div class="section-head">
+        <span class="field-label">Recipients <span class="muted small" id="rcpt-count"></span></span>
+        {% if is_admin %}<a class="small" href="{{ url_for('rcpt_list') }}">Manage recipients</a>{% endif %}
+      </div>
+      {% if rcpts or e.recipients %}
+      {% if rcpts|length > 6 %}<input type="search" id="rcpt-search" placeholder="Find recipient by name or address …" autocomplete="off">{% endif %}
+      <div class="rcpt-list" id="rcpt-list">
+        {% for r in rcpts %}
+          <label class="check {{ 'locked' if not r.usable }}" data-search="{{ (r.name ~ ' ' ~ r.email)|lower }}">
+            <input type="checkbox" name="recipient_ids" value="{{ r.id }}" {{ 'checked' if r.selected }} {{ 'disabled' if not r.usable }}>
+            <span><strong>{{ r.name }}</strong> <span class="muted">&lt;{{ r.email }}&gt;</span>
+              {% if not r.active %}<span class="pill muted">inactive – gets no mails</span>
+              {% elif not r.usable %}<span class="pill muted">not available to you – stays</span>{% endif %}</span>
+          </label>
+        {% endfor %}
+        {% for a in e.recipients %}
+          <label class="check" data-search="{{ a|lower }}">
+            <input type="checkbox" name="legacy_recipients" value="{{ a }}" checked>
+            <span>{{ a }} <span class="pill warn" title="typed in before the recipient list existed – an administrator can take it over into the list">not in the list</span></span>
+          </label>
+        {% endfor %}
+      </div>
+      {% else %}
+      <p class="muted small">No recipients are available to you yet –
+        {% if is_admin %}<a href="{{ url_for('rcpt_edit') }}">add one</a>{% else %}ask an administrator to add you to the recipient list{% endif %}.</p>
+      {% endif %}
+      <small class="muted">Every recipient gets an own mail; <code>{username}</code> becomes their display name.</small>
+    </div>
+    <script type="application/json" id="tpl-data">{{ templates|tojson }}</script>
+  </section>
+
   <section class="card" id="schedule" data-nav="Sending">
     <h2>When mails are sent</h2>
     <label class="inline-select">Start sending
@@ -116,82 +194,6 @@
     <small class="muted">If the reminder is still not done this many days after the due date, every further reminder mail
       also goes to the recipients ticked here (e.g. the team lead), with “{{ escalation_prefix }}” in front of the subject.</small>
   </details>
-
-  <section class="card" id="message" data-nav="Message">
-    <h2>Message</h2>
-    <div class="rcpt-picker" id="rcpt-picker">
-      <div class="section-head">
-        <span class="field-label">Recipients <span class="muted small" id="rcpt-count"></span></span>
-        {% if is_admin %}<a class="small" href="{{ url_for('rcpt_list') }}">Manage recipients</a>{% endif %}
-      </div>
-      {% if rcpts or e.recipients %}
-      {% if rcpts|length > 6 %}<input type="search" id="rcpt-search" placeholder="Find recipient by name or address …" autocomplete="off">{% endif %}
-      <div class="rcpt-list" id="rcpt-list">
-        {% for r in rcpts %}
-          <label class="check {{ 'locked' if not r.usable }}" data-search="{{ (r.name ~ ' ' ~ r.email)|lower }}">
-            <input type="checkbox" name="recipient_ids" value="{{ r.id }}" {{ 'checked' if r.selected }} {{ 'disabled' if not r.usable }}>
-            <span><strong>{{ r.name }}</strong> <span class="muted">&lt;{{ r.email }}&gt;</span>
-              {% if not r.active %}<span class="pill muted">inactive – gets no mails</span>
-              {% elif not r.usable %}<span class="pill muted">not available to you – stays</span>{% endif %}</span>
-          </label>
-        {% endfor %}
-        {% for a in e.recipients %}
-          <label class="check" data-search="{{ a|lower }}">
-            <input type="checkbox" name="legacy_recipients" value="{{ a }}" checked>
-            <span>{{ a }} <span class="pill warn" title="typed in before the recipient list existed – an administrator can take it over into the list">not in the list</span></span>
-          </label>
-        {% endfor %}
-      </div>
-      {% else %}
-      <p class="muted small">No recipients are available to you yet –
-        {% if is_admin %}<a href="{{ url_for('rcpt_edit') }}">add one</a>{% else %}ask an administrator to add you to the recipient list{% endif %}.</p>
-      {% endif %}
-      <small class="muted">Every recipient gets an own mail; <code>{username}</code> becomes their display name.</small>
-    </div>
-    <label class="mt">Template
-      <select name="template_id" id="template-select" required>
-        <option value="">– choose a template –</option>
-        {% for t in templates %}<option value="{{ t.id }}" {{ 'selected' if e.template_id == t.id }}>{{ t.name }} · {{ 'Markdown' if t.format == 'markdown' else 'Text' }} · {{ t.owner }}{{ '' if t.usable else ' – not available to you, stays' }}</option>{% endfor %}
-      </select>
-      <small>Subject, text and text format always come from the template – when the template changes, this reminder's
-        next mail changes too.</small>
-    </label>
-    {% if e.template_id and not linked_template %}<p class="err-text small">⚠ The template of this reminder no longer exists – choose another one.</p>{% endif %}
-    {% if not templates %}<p class="muted small">No templates available to you yet –
-      <a href="{{ url_for('tpl_edit') }}">create one</a>.</p>{% endif %}
-    <p class="small" id="tpl-info">
-      <a href="{{ url_for('tpl_list') }}">Manage templates</a>
-      <a href="#" id="tpl-open" class="{{ '' if linked_template else 'hidden' }}" data-base="{{ url_for('tpl_list') }}/">· Open the chosen template</a>
-      <span class="warn-text {{ '' if linked_template and '{instructions}' not in linked_template.body else 'hidden' }}" id="tpl-no-instr">
-        · this template does not contain <code>{instructions}</code> – the instructions below are not in the mail.</span>
-    </p>
-    <small class="muted">Subject: <code id="subject-preview">{{ preview_subject or 'Name [' ~ reminder_wording.subject_days|replace('{n}', '30') ~ ']' }}</code></small>
-    <div class="section-head mt">
-      <span class="field-label">Instructions</span>
-      <button type="button" class="btn small" id="preview-btn" data-url="{{ url_for('reminder_preview') }}" data-id="{{ '' if is_new else e.id }}">👁 Preview</button>
-    </div>
-    <label>
-      <textarea name="instructions" rows="8" maxlength="{{ instructions_max }}" aria-label="Instructions"
-                placeholder="What is specific to this reminder – e.g. where to renew it, whom to contact. It appears in the mail where the template has {instructions}.">{{ e.instructions }}</textarea>
-    </label>
-    {% with ph_field="instructions", ph_items=placeholders %}{% include "_placeholder_chips.html" %}{% endwith %}
-    <small class="muted ph-help">Saved with this reminder only. Placeholders work here too; in a Markdown template the
-      instructions are Markdown as well.</small>
-    {% set t = linked_template or {'format': 'text'} %}{% include "_markdown_help.html" %}
-    {% if e.legacy %}
-    <details class="more" open id="legacy-text">
-      <summary>Subject and text of this reminder before version 3.0 <span class="muted">– for reference, no longer sent</span></summary>
-      <p class="small muted">Since 3.0 every reminder mail comes from a template. Choose a template above and, if
-        needed, take the part that is specific to this reminder into the instructions. This box disappears once the
-        reminder is saved with a template.{% if legacy_template %} It was based on the template
-        <a href="{{ url_for('tpl_edit', template_id=legacy_template.id) }}">{{ legacy_template.name }}</a>.{% endif %}</p>
-      <p class="small"><strong>Subject:</strong> {{ e.legacy.subject or '(built-in)' }} · <strong>Format:</strong> {{ formats.get(e.legacy.format, e.legacy.format) }}</p>
-      <pre class="legacy-body" id="legacy-body">{{ e.legacy.body }}</pre>
-      {% if not readonly %}<button type="button" class="btn small" id="legacy-copy">Copy into the instructions</button>{% endif %}
-    </details>
-    {% endif %}
-    <script type="application/json" id="tpl-data">{{ templates|tojson }}</script>
-  </section>
   </fieldset>
 
   <div class="form-actions sticky-bar">

@@ -172,6 +172,7 @@ class Config:
         app_name = branding.set_app_name(raw.get("app_name"))
         from . import reminders                 # no import at module level: reminders is loaded later and is not needed here
         reminders.set_wording(raw.get("reminder_wording"))
+        reminders.set_default_instructions(raw.get("reminder_default_instructions"))
         branding.set_data_dir(path.parent)
         return cls(
             app_name=app_name,

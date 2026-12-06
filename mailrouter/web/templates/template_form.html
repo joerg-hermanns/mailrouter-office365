@@ -93,7 +93,7 @@
     {% for e in linked %}
       <tr><td><a href="{{ url_for('reminder_edit', entry_id=e.id) }}">{{ e.name }}</a></td>
         <td class="fit small">{{ e.mailbox }}</td><td class="fit small">{{ e.customer or '–' }}</td>
-        <td class="fit small">{% if e.instructions %}{{ e.instructions|truncate(60) }}{% else %}<span class="muted">–</span>{% endif %}</td></tr>
+        <td class="fit small">{% if e.instructions %}{{ e.instructions|truncate(60) }}{% elif default_instr %}<span class="muted" title="no own instructions – the default instructions from the settings are used">default: {{ default_instr|truncate(40) }}</span>{% else %}<span class="muted">–</span>{% endif %}</td></tr>
     {% endfor %}
     </tbody>
   </table>

@@ -629,9 +629,29 @@ def _values(e: dict, today: date, base_url: str | None) -> dict:
     return values
 
 
+_default_instructions = ""
+
+
+def set_default_instructions(text) -> str:
+    """Settings → Reminder defaults: used for {instructions} of every reminder whose own instructions are empty
+    (settings.json key "reminder_default_instructions")."""
+    global _default_instructions
+    _default_instructions = str(text or "").replace("\r\n", "\n")[:INSTRUCTIONS_MAX].strip()
+    return _default_instructions
+
+
+def default_instructions() -> str:
+    return _default_instructions
+
+
+def effective_instructions(e: dict) -> str:
+    """The reminder's own instructions – or, if empty, the default instructions."""
+    return str(e.get("instructions") or "").strip() or _default_instructions
+
+
 def _instructions(e: dict, values: dict) -> str:
-    """The reminder's instructions with the other placeholders filled in ({instructions} itself stays empty)."""
-    return _fill(str(e.get("instructions") or ""), {**values, "instructions": ""}).strip()
+    """The instructions in effect with the other placeholders filled in ({instructions} itself stays empty)."""
+    return _fill(effective_instructions(e), {**values, "instructions": ""}).strip()
 
 
 def _de(iso: str | None) -> str:
@@ -664,7 +684,7 @@ def render_html(e: dict, today: date, base_url: str | None = None, logo_src: str
         values["applogo"] = (f'<img src="{html_mod.escape(src)}" alt="{html_mod.escape(app_name())}" '
                              'style="max-height:64px;max-width:240px;border:0">')
     # instructions are Markdown too: escaped like a value, then filled with the (escaped) values
-    values["instructions"] = _instructions({"instructions": html_mod.escape(str(e.get("instructions") or ""),
+    values["instructions"] = _instructions({"instructions": html_mod.escape(effective_instructions(e),
                                                                             quote=False)}, values)
     source = re.sub(r"\n{3,}", "\n\n", _fill(e.get("body") or "", values)).strip()
     return HTML_FRAME.replace("{content}", markdown.markdown(source, extensions=MD_EXTENSIONS))
@@ -679,7 +699,7 @@ def render_mail(e: dict, today: date, base_url: str | None = None, preview: bool
 
 def uses_logo(e: dict) -> bool:
     ph, body = "{" + branding.LOGO_PLACEHOLDER + "}", e.get("body") or ""
-    return ph in body or ("{instructions}" in body and ph in (e.get("instructions") or ""))
+    return ph in body or ("{instructions}" in body and ph in effective_instructions(e))
 
 
 def mail_attachments(e: dict) -> list[dict]:

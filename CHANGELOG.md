@@ -2,6 +2,16 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 3.1.0 – 2026-12-06
+**Default instructions; new order of the reminder form**
+- Settings → *Reminder defaults*: the card is now **Defaults for new reminders: template and instructions** and has a
+  new field **Default instructions** (e.g. “Keine”). They are a fallback used for `{instructions}` in the mail of every
+  reminder whose own instructions are empty – also existing reminders, right away. Reminders with own instructions
+  keep them; nothing is copied into the reminders. The reminder form and the template's reminder list show when the
+  default is used.
+- Reminder form in a new order: *Reminder*, *Due date*, *Message* (template and instructions first, then the
+  recipients), *When mails are sent*, *Escalation*.
+
 ## 3.0.0 – 2026-12-06
 **Every reminder mail is based on a template; reminder-specific text goes into the instructions**
 - A reminder no longer has its own subject, text and format. It **must** be based on a template (*Message →

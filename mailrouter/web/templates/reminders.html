@@ -150,7 +150,8 @@
     <ul class="small muted">
       <li>Recipients must be in the <em>Mail recipients</em> list (by e-mail address) and available to you.</li>
       <li>Without <code>mailbox</code> the reminders go to your mailbox if you have exactly one.</li>
-      <li>Without <code>template</code> the default template is used; the schedule is the default one. Subject and
+      <li>Without <code>template</code> the default template is used; the schedule is the default one. Rows without
+        <code>instructions</code> get the default instructions in their mails. Subject and
         text come from the template – a former <code>text</code> column becomes the instructions.</li>
       <li>Rows with errors are skipped and listed – the others are imported.</li>
     </ul>
