@@ -153,3 +153,78 @@ def test_template_preview_uses_example_values(people):
                                               "body": "**{name}** – {status}"})
     d = r.get_json()
     assert r.status_code == 200 and d["html"] and "<strong>Example reminder</strong> – noch 10 Tage" in d["body"]
+
+
+# ------------------------------------------------- template link and bulk update (2.22)
+from mailrouter import recipients as rc  # noqa: E402
+from mailrouter import reminders as rm  # noqa: E402
+
+
+def put_reminders(tmp_path, *entries):
+    rm.save(tmp_path / rm.FILE_NAME, {"entries": [rm.normalize_entry({"target": "2099-01-01", **x}) for x in entries]})
+
+
+def reminders(tmp_path):
+    return {e["name"]: e for e in rm.load(tmp_path / rm.FILE_NAME)["entries"]}
+
+
+def test_template_subject_is_stored_and_offered(people, tmp_path):
+    anna = people["anna"]
+    assert save_tpl(anna, tpl_name="Cert", subject="  Zertifikat   {name} ").status_code == 302
+    t = templates(tmp_path)["Cert"]
+    assert t["subject"] == "Zertifikat {name}"
+    copy = anna.get(f"/reminders/templates/new?copy={t['id']}").get_data(as_text=True)
+    assert 'value="Zertifikat {name}"' in copy
+    form = anna.get("/reminders/new").get_data(as_text=True)
+    data = json.loads(re.search(r'id="tpl-data">(.*?)</script>', form, re.S).group(1))
+    assert data[0]["subject"] == "Zertifikat {name}"
+    assert 'name="template_id"' in form
+
+
+def test_reminder_remembers_its_template(people, tmp_path):
+    anna, ben = people["anna"], people["ben"]
+    save_tpl(anna, tpl_name="Cert", subject="S")
+    save_tpl(anna, tpl_name="Secret")
+    tid, secret = templates(tmp_path)["Cert"]["id"], templates(tmp_path)["Secret"]["id"]
+    rc.save(tmp_path / rc.FILE_NAME, [{"id": "r1", "email": "it@x.de", "name": "IT Team", "visibility": "all"}])
+    base = {"_csrf": anna.csrf, "name": "R1", "mailbox": "a@x.de", "target": "2099-01-01", "span": "30",
+            "send_time": "08:00", "start": "30", "step_before": ["30"], "step_every": ["7"], "body": "x",
+            "format": "text", "subject": "S", "active": "on", "recipient_ids": "r1"}
+    r = anna.post("/reminders/new", data={**base, "template_id": tid})
+    assert r.status_code == 302, r.get_data(as_text=True)
+    e = reminders(tmp_path)["R1"]
+    assert e["template_id"] == tid
+    assert "Based on the template" in anna.get(f"/reminders/{e['id']}").get_data(as_text=True)
+    # a template the user may not use cannot be linked
+    r = ben.post("/reminders/new", data={**base, "_csrf": ben.csrf, "name": "R2", "template_id": secret})
+    assert r.status_code == 302 and reminders(tmp_path)["R2"]["template_id"] == ""
+
+
+def test_update_reminders_from_template(people, tmp_path):
+    anna, admin = people["anna"], people["admin"]
+    save_tpl(anna, tpl_name="Cert", subject="New {name}", body="new text", format="text", visibility="all")
+    t = templates(tmp_path)["Cert"]
+    put_reminders(tmp_path,
+                  {"name": "A", "mailbox": "a@x.de", "subject": "old", "body": "old", "format": "markdown",
+                   "template_id": t["id"]},
+                  {"name": "B", "mailbox": "b@x.de", "subject": "old", "body": "old", "template_id": t["id"]},
+                  {"name": "C", "mailbox": "a@x.de", "subject": "old", "body": "old"})
+    page = anna.get(f"/reminders/templates/{t['id']}").get_data(as_text=True)
+    assert 'id="linked"' in page and ">A</a>" in page and ">B</a>" not in page   # anna can't see b@x.de
+    assert "Update 1 reminder" in page
+    r = anna.post(f"/reminders/templates/{t['id']}/apply", data={"_csrf": anna.csrf})
+    assert r.status_code == 302
+    got = reminders(tmp_path)
+    assert (got["A"]["subject"], got["A"]["body"], got["A"]["format"]) == ("New {name}", "new text", "text")
+    assert got["A"]["history"][0]["event"] == "changed" and "from template" in got["A"]["history"][0]["text"]
+    assert got["B"]["body"] == "old" and got["C"]["body"] == "old"           # not visible / not linked
+    # admins reach every mailbox; "save and update" applies the changed template right away
+    r = save_tpl(admin, _url=f"/reminders/templates/{t['id']}", tpl_name="Cert", subject="V2", body="v2",
+                 format="text", visibility="all", then="apply")
+    assert r.status_code == 302
+    got = reminders(tmp_path)
+    assert got["A"]["subject"] == got["B"]["subject"] == "V2" and got["C"]["subject"] == "old"
+    # read-only users may not run it
+    assert people["ro"].post(f"/reminders/templates/{t['id']}/apply", data={"_csrf": people["ro"].csrf}).status_code == 403
+    # the list shows how many reminders use a template
+    assert f"/reminders/templates/{t['id']}#linked" in anna.get("/reminders/templates").get_data(as_text=True)

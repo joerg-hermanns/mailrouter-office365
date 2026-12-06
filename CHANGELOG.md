@@ -2,6 +2,19 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 2.22.0 – 2026-12-06
+**Templates: subject, link to the reminders, update all reminders at once**
+- Templates have an optional **subject** (with clickable placeholders). *Use template* in the reminder form now
+  copies subject, text and text format.
+- Every reminder **remembers the template** it was filled from (“Based on the template …” in the *Message* section,
+  with *remove link*). Changing the link is recorded in the reminder's history.
+- Template page: new section **Reminders based on this template** with state *up to date* / *differs* per reminder
+  and the button **⟳ Update N reminders from the template** – takes subject, text and format into all of them (after a
+  confirmation, entry “changed … from template” in each reminder's history). When saving a changed template that is
+  in use, **Save and update N reminders** does both in one step. Reminders of mailboxes the user may not change are
+  skipped and reported.
+- Template list: column *Reminders* with the number of reminders using each template; the subject is searchable.
+
 ## 2.21.1 – 2026-12-05
 - `docker-compose.yml`: `pull_policy: build` – `docker compose up` always builds the image locally and no longer
   tries to pull `mailrouter:latest` from Docker Hub (“pull access denied … may require 'docker login'” on the first

@@ -658,6 +658,9 @@ const MR = (() => {
     const use = document.getElementById('tpl-use');
     const info = document.getElementById('tpl-info');
     const body = document.querySelector('textarea[name=body]');
+    const subject = document.getElementById('subject-input');
+    const link = document.getElementById('template-id');
+    const linkInfo = document.getElementById('tpl-linked');
     const formatSel = document.getElementById('body-format');
     const render = () => {
       const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
@@ -685,17 +688,22 @@ const MR = (() => {
       const t = current();
       use.disabled = !t;
       info.textContent = t ? `“${t.name}” – ${t.body.replace(/\s+/g, ' ').slice(0, 140)}${t.body.length > 140 ? ' …' : ''}`
-        : 'Choose a template – “Use template” replaces the text and the text format above.';
+        : 'Choose a template – “Use template” replaces subject, text and text format above.';
     };
     const apply = () => {
       const t = current();
       if (!t) return;
       const cur = body.value.trim();
-      if (cur && cur !== t.body.trim() && !window.confirm(`Replace the current text with the template “${t.name}”?`)) return;
+      const curSubj = subject ? subject.value.trim() : '';
+      if (((cur && cur !== t.body.trim()) || (curSubj && curSubj !== (t.subject || '')))
+          && !window.confirm(`Replace the current subject and text with the template “${t.name}”?`)) return;
       body.value = t.body;
+      if (subject) { subject.value = t.subject || ''; subject.dispatchEvent(new Event('input')); }
       if (formatSel) { formatSel.value = t.format; formatSel.dispatchEvent(new Event('change')); }
       body.dispatchEvent(new Event('input'));
-      info.textContent = `Template “${t.name}” copied into the text – save the reminder to keep it.`;
+      if (link) link.value = t.id;
+      if (linkInfo) { linkInfo.querySelector('.tpl-linked-name').textContent = t.name; linkInfo.classList.remove('hidden'); }
+      info.textContent = `Template “${t.name}” copied into subject and text – save the reminder to keep it.`;
     };
     search.addEventListener('input', render);
     search.addEventListener('keydown', (ev) => {
@@ -707,6 +715,13 @@ const MR = (() => {
     sel.addEventListener('dblclick', apply);
     sel.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); apply(); } });
     use.addEventListener('click', apply);
+    const unlink = document.getElementById('tpl-unlink');
+    if (unlink) unlink.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      link.value = '';
+      linkInfo.classList.add('hidden');
+      link.dispatchEvent(new Event('change', { bubbles: true }));
+    });
     render();
   }
 
@@ -724,8 +739,12 @@ const MR = (() => {
   /* template form: user list only for "chosen users", with a search */
   function templateForm() {
     markdownHelp();
-    mailPreview(document.getElementById('templateform'));
+    const form = document.getElementById('templateform');
+    mailPreview(form);
     visibilityUsers();
+    if (form) form.querySelectorAll('[data-confirm-click]').forEach((b) => b.addEventListener('click', (ev) => {
+      if (!window.confirm(b.dataset.confirmClick)) ev.preventDefault();
+    }));
   }
 
   /* "only chosen users": show the user list (with a search) only for that choice – templates and recipients */

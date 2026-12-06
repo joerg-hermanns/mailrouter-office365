@@ -119,6 +119,12 @@
 
   <section class="card" id="message" data-nav="Message">
     <h2>Message</h2>
+    <input type="hidden" name="template_id" id="template-id" value="{{ e.template_id }}">
+    <p class="small tpl-linked {{ '' if e.template_id else 'hidden' }}" id="tpl-linked">
+      📄 Based on the template <strong class="tpl-linked-name">{% if linked_template %}{{ linked_template.name }}{% elif e.template_id %}(deleted){% endif %}</strong>
+      <span class="muted">– subject and text can be updated from the template.</span>
+      {% if not readonly %}<a href="#" id="tpl-unlink">remove link</a>{% endif %}
+    </p>
     <div class="rcpt-picker" id="rcpt-picker">
       <div class="section-head">
         <span class="field-label">Recipients <span class="muted small" id="rcpt-count"></span></span>
@@ -170,7 +176,7 @@
       {% if not readonly %}· <a href="#" id="reset-body">restore the default text</a>{% endif %}</small>
     {% if not readonly %}
     <details class="more">
-    <summary>Use a template <span class="muted">– replaces the text above</span></summary>
+    <summary>Use a template <span class="muted">– replaces subject and text above</span></summary>
     <div class="tpl-picker" id="tpl-picker">
       <span class="field-label">Template</span>
       {% if templates %}
@@ -179,7 +185,7 @@
         <button type="button" class="btn" id="tpl-use" disabled>Use template</button>
       </div>
       <select id="tpl-select" size="{{ [templates|length, 6]|min if templates|length > 1 else 2 }}" aria-label="Templates"></select>
-      <small class="muted" id="tpl-info">Choose a template – “Use template” replaces the text and the text format above.</small>
+      <small class="muted" id="tpl-info">Choose a template – “Use template” replaces subject, text and text format above.</small>
       {% else %}
       <small class="muted">No templates available yet – <a href="{{ url_for('tpl_edit') }}">create one</a>.</small>
       {% endif %}

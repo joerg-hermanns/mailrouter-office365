@@ -1,7 +1,7 @@
 """Text templates for reminders (reminder_templates.json next to the rules file).
 
     {"version": 1, "templates": [
-        {"id": "…", "name": "Certificate", "body": "…", "format": "markdown", "owner": "anna",
+        {"id": "…", "name": "Certificate", "subject": "…", "body": "…", "format": "markdown", "owner": "anna",
          "visibility": "private" | "users" | "all", "users": ["ben"], "created": "…", "updated": "…"}]}
 
 Who sees a template (and may use it in a reminder): the owner, administrators, and – depending on the visibility –
@@ -16,7 +16,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .reminders import FORMATS, LOCK
+from .reminders import FORMATS, LOCK, SUBJECT_MAX
 
 FILE_NAME = "reminder_templates.json"
 NAME_MAX = 200
@@ -36,7 +36,7 @@ def _now() -> str:
 
 
 def new_template(owner: str = "") -> dict:
-    return {"id": uuid.uuid4().hex[:12], "name": "", "body": "", "format": "markdown", "owner": owner,
+    return {"id": uuid.uuid4().hex[:12], "name": "", "subject": "", "body": "", "format": "markdown", "owner": owner,
             "visibility": "private", "users": [], "created": None, "updated": None}
 
 
@@ -44,6 +44,7 @@ def normalize(raw: dict) -> dict:
     t = new_template()
     t["id"] = str(raw.get("id") or t["id"])
     t["name"] = str(raw.get("name") or "").strip()[:NAME_MAX]
+    t["subject"] = " ".join(str(raw.get("subject") or "").split())[:SUBJECT_MAX]   # empty = default subject
     t["body"] = str(raw.get("body") or "").replace("\r\n", "\n")
     t["format"] = str(raw.get("format") or "text").strip().lower()
     t["owner"] = str(raw.get("owner") or "").strip()
@@ -127,3 +128,11 @@ def delete(path: Path, template_id: str) -> bool:
 
 def sort_key(t: dict):
     return t.get("name", "").lower()
+
+
+def apply_to(e: dict, t: dict) -> list[str]:
+    """Take subject, text and text format of template t into reminder e; returns the changed field labels."""
+    changed = [label for k, label in (("subject", "subject"), ("body", "text"), ("format", "format"))
+               if e.get(k) != t.get(k)]
+    e["subject"], e["body"], e["format"], e["template_id"] = t["subject"], t["body"], t["format"], t["id"]
+    return changed

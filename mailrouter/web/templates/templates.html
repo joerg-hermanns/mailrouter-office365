@@ -8,8 +8,9 @@
   </div>
 </div>
 <p class="muted">Ready-made texts for reminders. In the reminder form, pick a template below the text and press
-  <strong>Use template</strong> – the text is copied into the reminder (later changes to the template don't change
-  existing reminders). Placeholders such as <code>{name}</code> or <code>{status}</code> are filled in when the mail is sent.</p>
+  <strong>Use template</strong> – subject and text are copied into the reminder, and the reminder remembers the template.
+  After changing a template, open it and press <strong>Update reminders</strong> to take the new subject and text into
+  all reminders based on it. Placeholders such as <code>{name}</code> or <code>{status}</code> are filled in when the mail is sent.</p>
 
 <div class="card rule-filter" id="rule-filter" data-noun="template|templates">
   <div class="filter-row">
@@ -33,11 +34,11 @@
   {% if rows %}
   <table class="table">
     <thead><tr><th>Name</th><th class="fit">Format</th><th class="fit">Available for</th><th class="fit">Owner</th>
-      <th>Text</th><th class="right fit"></th></tr></thead>
+      <th class="fit">Reminders</th><th>Subject / text</th><th class="right fit"></th></tr></thead>
     <tbody>
     {% for r in rows %}{% set t = r.t %}
       {% set tags = [t.visibility, t.format, 'mine' if r.mine else 'shared']|join(' ') %}
-      {% set search = [t.name, t.body, t.owner, visibility[t.visibility], t.users|join(' ')]|select|join(' ')|lower %}
+      {% set search = [t.name, t.subject, t.body, t.owner, visibility[t.visibility], t.users|join(' ')]|select|join(' ')|lower %}
       <tr class="rule-row" data-search="{{ search }}" data-state="active" data-error="" data-tags="{{ tags }}">
         <td class="main"><a href="{{ url_for('tpl_edit', template_id=t.id) }}"><strong>{{ t.name }}</strong></a></td>
         <td class="fit"><span class="pill muted">{{ 'Markdown' if t.format == 'markdown' else 'Text' }}</span></td>
@@ -46,20 +47,21 @@
             <div class="muted">{{ t.users|join(', ') }}</div>
           {% else %}<span class="pill muted">only owner</span>{% endif %}</td>
         <td class="fit small">{{ t.owner }}{% if r.mine %} <span class="muted">(me)</span>{% endif %}</td>
-        <td class="small muted">{{ t.body|truncate(120) }}</td>
+        <td class="fit">{% if r.linked %}<a class="pill" href="{{ url_for('tpl_edit', template_id=t.id, _anchor='linked') }}" title="reminders based on this template">{{ r.linked }}</a>{% else %}<span class="muted">–</span>{% endif %}</td>
+        <td class="small muted">{% if t.subject %}<strong>{{ t.subject }}</strong><br>{% endif %}{{ t.body|truncate(120) }}</td>
         <td class="right fit">
           <div class="actions row-actions">
             <a class="btn small" href="{{ url_for('tpl_edit', copy=t.id) }}" title="Create a copy you own">Duplicate</a>
             {% if r.can_edit %}
             <form method="post" action="{{ url_for('tpl_delete', template_id=t.id) }}"
-                  data-confirm="Delete the template “{{ t.name }}”? Reminders that used it keep their text.">
+                  data-confirm="Delete the template “{{ t.name }}”? Reminders that used it keep their subject and text.">
               <input type="hidden" name="_csrf" value="{{ csrf }}"><button class="btn small danger" title="Delete">✕</button></form>
             {% endif %}
           </div>
         </td>
       </tr>
     {% endfor %}
-      <tr class="filter-empty hidden"><td colspan="6" class="empty">No template matches the filter.</td></tr>
+      <tr class="filter-empty hidden"><td colspan="7" class="empty">No template matches the filter.</td></tr>
     </tbody>
   </table>
   {% else %}

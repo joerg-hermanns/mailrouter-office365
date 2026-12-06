@@ -328,3 +328,8 @@ details.more[open] > summary { margin-bottom: 12px; }
   .form-rows .grid > div > label.check:first-child, .form-rows .status-mail > label.check:first-child {
     margin-top: 6px; padding-top: 12px; border-top: 1px solid var(--line); }
 }
+
+/* template page: reminders based on the template – as wide as the form above (2.22) */
+#linked { max-width: 940px; }
+#linked .group-head form { margin: 0; }
+.tpl-linked { margin: 0 0 10px; }

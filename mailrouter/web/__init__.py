@@ -74,7 +74,7 @@ REMINDER_FIELDS = {"name": "name", "mailbox": "mailbox", "customer": "customer",
                    "target": "due date", "span": "time span", "start": "start sending", "steps": "intervals",
                    "send_time": "send time", "recipient_ids": "recipients", "recipients": "recipients (typed in)",
                    "body": "text", "format": "format", "active": "active", "escalate_after": "escalation",
-                   "escalate_ids": "escalation recipients"}
+                   "escalate_ids": "escalation recipients", "template_id": "template"}
 REMINDER_EVENTS = {"created": "created", "changed": "changed", "sent": "sent", "partly": "partly sent",
                    "failed": "failed", "escalated": "escalated", "done": "done", "enabled": "enabled",
                    "disabled": "disabled", "imported": "imported"}
@@ -1666,10 +1666,11 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
 
     def _reminder_form(e: dict, is_new: bool, problems: list[str] | None = None, readonly: bool = False):
         tpls = [] if readonly else [{"id": t["id"], "name": t["name"], "format": t["format"], "body": t["body"],
-                                     "owner": t["owner"]} for t in my_templates()]
+                                     "subject": t["subject"], "owner": t["owner"]} for t in my_templates()]
+        linked = next((t for t in rt.load(templates_file()) if t["id"] == e.get("template_id")), None)             if e.get("template_id") else None
         creator = e.get("created_by") or (current_user()["username"] if is_new else "")
         return render_template("reminder_form.html", e=e, is_new=is_new, problems=problems or [], readonly=readonly,
-                               templates=tpls,
+                               templates=tpls, linked_template=linked,
                                customers=[c for c in cu_store.load(customers_file())
                                           if cu_store.usable_by(c, current_user()["username"], is_admin())],
                                rcpts=recipient_choices(e),
@@ -1713,6 +1714,9 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         f = request.form
         ids, legacy = chosen_recipients(f, existing)
         esc_ids = chosen_ids(f, "escalate_ids", existing["escalate_ids"] if existing else [])
+        tpl_id = (f.get("template_id") or "").strip()
+        if tpl_id and tpl_id != (existing or {}).get("template_id")                 and tpl_id not in {t["id"] for t in my_templates()}:
+            tpl_id = ""                                   # only templates this user may use can be linked
         e = rm.normalize_entry({**(existing or {}), "id": entry_id or None, "mailbox": f.get("mailbox"),
                                 "escalate_after": f.get("escalate_after") or "0", "escalate_ids": esc_ids,
                                 "name": f.get("name"), "target": f.get("target"), "span": f.get("span"),
@@ -1721,7 +1725,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                                 "recipient_ids": ids, "recipients": legacy, "body": f.get("body"),
                                 "start": f.get("start") or "0",
                                 "steps": list(zip(f.getlist("step_before"), f.getlist("step_every"))),
-                                "active": f.get("active") == "on"})
+                                "active": f.get("active") == "on", "template_id": tpl_id})
         problems = rm.validate_entry(e, mailbox_addresses(), recipient_index())
         if e["mailbox"] and not can_edit(e["mailbox"]):
             problems.append(f"you may not create reminders for {e['mailbox']}")
@@ -1764,12 +1768,19 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     def all_usernames() -> list[str]:
         return sorted({web_user, *(u["username"] for u in users.load())}, key=str.lower)
 
+    def linked_reminders(template_id: str) -> list[dict]:
+        """Reminders based on a template that the current user can see (with 'editable' set per reminder)."""
+        return [{**e, "editable": can_edit(e["mailbox"])} for e in rm.load(reminders_file())["entries"]
+                if e.get("template_id") == template_id and can_see(e["mailbox"])]
+
     def _tpl_form(t: dict, is_new: bool, problems: list[str] | None = None, readonly: bool = False):
         others = [u for u in all_usernames() if u.lower() != (t.get("owner") or "").lower()]
         sample = rm.today_local() + timedelta(days=10)
         return render_template("template_form.html", t=t, is_new=is_new, problems=problems or [],
                                readonly=readonly, formats=rm.FORMATS, visibility=rt.VISIBILITY, usernames=others,
-                               preview_sample=True,
+                               preview_sample=True, linked=[] if is_new else sorted(linked_reminders(t["id"]),
+                                                                                     key=rm.sort_key),
+                               subject_placeholders={k: rm.PLACEHOLDERS[k] for k in rm.SUBJECT_PLACEHOLDERS},
                                placeholders=rm.PLACEHOLDERS, sample_target=sample.isoformat(),
                                sample_mailbox=(editable_mailboxes() or [""])[0]), (400 if problems else 200)
 
@@ -1777,7 +1788,9 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @writer_required
     def tpl_list():
         me = current_user()["username"]
-        rows = [{"t": t, "mine": rt.is_owner(t, me), "can_edit": rt.editable_by(t, me, is_admin())}
+        entries = rm.load(reminders_file())["entries"]
+        rows = [{"t": t, "mine": rt.is_owner(t, me), "can_edit": rt.editable_by(t, me, is_admin()),
+                 "linked": sum(1 for e in entries if e.get("template_id") == t["id"] and can_see(e["mailbox"]))}
                 for t in my_templates()]
         return render_template("templates.html", rows=rows, visibility=rt.VISIBILITY, formats=rm.FORMATS)
 
@@ -1799,13 +1812,15 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                 if src:
                     orig = next((x for x in my_templates() if x["id"] == src), None)
                     if orig:
-                        t.update(name=orig["name"] + " (copy)", body=orig["body"], format=orig["format"])
+                        t.update(name=orig["name"] + " (copy)", subject=orig["subject"], body=orig["body"],
+                                 format=orig["format"])
                 return _tpl_form(t, True)
             return _tpl_form(existing, False, readonly=not may_edit)
         if not may_edit:
             abort(403)
         f = request.form
         t = rt.normalize({"id": template_id or None, "name": f.get("tpl_name"), "body": f.get("body"),
+                          "subject": f.get("subject"),
                           "format": f.get("format"), "visibility": f.get("visibility"),
                           "users": f.getlist("users"), "owner": existing["owner"] if existing else me})
         if template_id:
@@ -1821,7 +1836,46 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                  rt.VISIBILITY[saved["visibility"]],
                  f": {', '.join(saved['users'])}" if saved["visibility"] == "users" else "")
         flash(f"Template “{saved['name']}” saved.", "ok")
+        if existing and f.get("then") == "apply":            # "Save and update reminders"
+            return tpl_apply(saved["id"])
+        if existing and linked_reminders(saved["id"]):
+            return redirect(url_for("tpl_edit", template_id=saved["id"], _anchor="linked"))
         return redirect(url_for("tpl_list"))
+
+    @app.post("/reminders/templates/<template_id>/apply")
+    @writer_required
+    def tpl_apply(template_id: str):
+        """Take subject, text and format of the template into every reminder based on it that the user may change."""
+        me = current_user()["username"]
+        t = next((x for x in rt.load(templates_file()) if x["id"] == template_id), None)
+        if t is None or not rt.visible_to(t, me, is_admin()):
+            abort(404)
+        updated, unchanged, locked = [], 0, 0
+        with rm.LOCK:
+            data = rm.load(reminders_file())
+            for e in data["entries"]:
+                if e.get("template_id") != template_id or not can_see(e["mailbox"]):
+                    continue
+                if not can_edit(e["mailbox"]):
+                    locked += 1
+                    continue
+                changed = rt.apply_to(e, t)
+                if changed:
+                    rm.add_history(e, "changed", f"{', '.join(changed)} from template “{t['name']}”", me)
+                    updated.append(e["name"])
+                else:
+                    unchanged += 1
+            if updated:
+                rm.save(reminders_file(), data)
+        log.info("Reminder template '%s' applied by %s: %d reminder(s) updated%s", t["name"], me, len(updated),
+                 f" ({', '.join(updated)})" if updated else "")
+        msg = f"Template “{t['name']}”: {len(updated)} reminder{'' if len(updated) == 1 else 's'} updated"
+        if unchanged:
+            msg += f", {unchanged} already up to date"
+        if locked:
+            msg += f", {locked} skipped (you may not change them)"
+        flash(msg + ".", "ok" if not locked else "warn")
+        return redirect(url_for("tpl_edit", template_id=template_id, _anchor="linked"))
 
     @app.post("/reminders/templates/<template_id>/delete")
     @writer_required

@@ -103,7 +103,7 @@ def new_entry(today: date | None = None) -> dict:
             "format": "text",
             "active": True, "last_sent": None, "last_attempt": None, "sent_count": 0, "last_error": None,
             "done_at": None, "done_by": None, "created": None, "created_by": "",
-            "escalate_after": 0, "escalate_ids": [], "history": []}
+            "escalate_after": 0, "escalate_ids": [], "template_id": "", "history": []}
 
 
 # escalation: from N days after the due date the reminder mails also go to these recipients (0 = off)
@@ -257,6 +257,7 @@ def normalize_entry(raw: dict, default_time: str = DEFAULT_SEND_TIME) -> dict:
     e["escalate_after"] = _int(raw.get("escalate_after"), -1) if raw.get("escalate_after") not in (None, "") else 0
     ids = raw.get("escalate_ids") or []
     e["escalate_ids"] = list(dict.fromkeys(str(i).strip() for i in ids if str(i).strip()))
+    e["template_id"] = str(raw.get("template_id") or "").strip()    # template the subject/text came from
     hist = raw.get("history") or []
     e["history"] = [h for h in hist if isinstance(h, dict)][:HISTORY_MAX]
     return e
