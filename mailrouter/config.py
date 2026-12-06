@@ -170,6 +170,8 @@ class Config:
         logging_cfg = raw.get("logging", {})
         notes = raw.get("notifications") or {}
         app_name = branding.set_app_name(raw.get("app_name"))
+        from . import reminders                 # no import at module level: reminders is loaded later and is not needed here
+        reminders.set_wording(raw.get("reminder_wording"))
         branding.set_data_dir(path.parent)
         return cls(
             app_name=app_name,

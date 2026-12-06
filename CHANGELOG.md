@@ -2,6 +2,22 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 2.24.0 – 2026-12-06
+**Wording of the days left and date format configurable (reminders in other languages)**
+- Settings → *Reminder defaults* → new card **Wording of the days left**: the texts for several days left, one day
+  left, due today, overdue by one day and overdue by several days – separately for the placeholder `{status}` and for
+  the built-in subject `<name> [ … ]`; `{n}` = number of days. **Fill in English** fills in an English wording, empty
+  fields keep the built-in (German) text, *Reset to built-in texts* restores it. Stored in `settings.json`
+  (`reminder_wording`), applies to all reminders right away – mails, preview, history, lists and the live subject
+  preview in the reminder form.
+- Hints “empty = {name} [Noch N Tage]” in the subject fields follow the wording.
+- Same card: **date format** of the placeholder `{target}` in reminder subjects and texts – DD.MM.YYYY (default),
+  DD/MM/YYYY, DD-MM-YYYY, MM/DD/YYYY, YYYY-MM-DD or YYYY/MM/DD; the live subject preview uses it too.
+
+## 2.23.2 – 2026-12-06
+- Settings: the first tab *Connection & mailboxes* is now called **General** – it also holds name, logo and favicon.
+  Links with `/settings#connection` still open it.
+
 ## 2.23.1 – 2026-12-06
 - `requirements.txt`: new dependency **`tzdata`**. Without it Python finds no time zones on systems without their own
   time zone database (e.g. Windows), and reminders, status mail, clean-up and many pages failed with

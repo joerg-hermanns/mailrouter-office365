@@ -361,6 +361,21 @@ const MR = (() => {
     apply();
   }
 
+  /* settings → wording of the days left: "Fill in English" only fills the fields, saving stays a separate click */
+  function wordingForm() {
+    const form = document.getElementById('wordingform');
+    const btn = document.getElementById('wording-english');
+    if (!form || !btn) return;
+    btn.addEventListener('click', () => {
+      let en = {};
+      try { en = JSON.parse(form.dataset.english || '{}'); } catch (e) { return; }
+      Object.entries(en).forEach(([k, v]) => {
+        const el = form.querySelector(`input[name="${k}"]`);
+        if (el) { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); }
+      });
+    });
+  }
+
   /* reminder form: due date <-> time span are linked (span = due date - today, due date = today + span) */
   function reminderForm() {
     const box = document.getElementById('due-fields');
@@ -375,8 +390,13 @@ const MR = (() => {
     const fmt = (t) => new Date(t).toISOString().slice(0, 10);
     const today = parse(box.dataset.today);
     const left = () => (target.value ? Math.round((parse(target.value) - today) / DAY) : null);
-    const tag = (n) => n > 1 ? `Noch ${n} Tage` : n === 1 ? 'Noch 1 Tag' : n === 0 ? 'Heute fällig'
-      : n === -1 ? 'Überfällig seit 1 Tag' : `Überfällig seit ${-n} Tagen`;
+    let words = {};                                   // wording of the days left (Settings → Reminder defaults)
+    try { words = JSON.parse(box.dataset.wording || '{}'); } catch (e) { words = {}; }
+    const worded = (kind, n) => {
+      const c = n > 1 ? 'days' : n === 1 ? 'day' : n === 0 ? 'today' : n === -1 ? 'overdue_day' : 'overdue_days';
+      return String(words[`${kind}_${c}`] || '').split('{n}').join(String(Math.abs(n)));
+    };
+    const tag = (n) => worded('subject', n);
     const show = () => {
       const n = left();
       if (n === null) { info.textContent = ''; return; }
@@ -388,9 +408,10 @@ const MR = (() => {
           (n <= s ? 'Reminders start at the next send time.' : `Reminders start on ${fmt(parse(target.value) - s * DAY).split('-').reverse().join('.')}.`);
       if (preview) {
         const own = (subj && subj.value.trim()) || '';
-        const status = n > 1 ? `noch ${n} Tage` : n === 1 ? 'noch 1 Tag' : n === 0 ? 'heute fällig'
-          : n === -1 ? 'seit 1 Tag überfällig' : `seit ${-n} Tagen überfällig`;
-        const values = { name: name.value || 'Name', customer: cust ? cust.value : '', days: String(n), target: de, status };
+        const status = worded('status', n);
+        const [yy, mm, dd] = target.value.split('-');
+        const shown = String(words.date_format || '%d.%m.%Y').replace('%Y', yy).replace('%m', mm).replace('%d', dd);
+        const values = { name: name.value || 'Name', customer: cust ? cust.value : '', days: String(n), target: shown, status };
         preview.textContent = own ? own.replace(/\{(\w+)\}/g, (m, k) => (k in values ? values[k] : m))
           : `${name.value || 'Name'} [${tag(n)}]`;
       }
@@ -1019,6 +1040,7 @@ const MR = (() => {
     });
   }
   navMenus();
+  wordingForm();
 
   return { senderDetails, pollStatus, ruleForm, folderPickers, loadFolders, ruleTest, logViewer, settingsPage,
            ruleFilter, reminderForm, templateForm, reminderDefaultForm, visibilityUsers, conditionEditor };

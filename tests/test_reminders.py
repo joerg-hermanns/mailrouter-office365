@@ -588,3 +588,67 @@ def test_theme_is_stored_per_user_and_set_by_admin(app, tmp_path):
     assert 'data-theme="dark"' in ro.get("/account").get_data(as_text=True)
     # the built-in admin's choice survives saving users
     assert json.loads((tmp_path / "users.json").read_text(encoding="utf-8"))["builtin"]["theme"] == "dark"
+
+
+# ------------------------------------------------------------------ wording of the days left
+@pytest.fixture
+def reset_wording():
+    yield
+    rm.set_wording(None)
+
+
+def test_own_wording_of_the_days_left(reset_wording):
+    assert rm.status_text(5) == "noch 5 Tage" and rm.status_text(-1) == "seit 1 Tag überfällig"
+    own = rm.set_wording({**rm.wording_english(), "status_today": "  due   today ", "unknown": "x",
+                          "subject_day": "Noch 1 Tag"})          # same as built-in -> not stored
+    assert "unknown" not in own and "subject_day" not in own and own["status_today"] == "due today"
+    assert [rm.status_text(n) for n in (5, 1, 0, -1, -3)] == \
+        ["5 days left", "1 day left", "due today", "overdue by 1 day", "overdue by 3 days"]
+    assert rm.subject(entry(), TODAY) == "Zertifikat [10 days left]"
+    assert rm.subject(entry(target=(TODAY + timedelta(days=1)).isoformat()), TODAY) == "Zertifikat [Noch 1 Tag]"
+    assert rm.subject(entry(target=(TODAY - timedelta(days=4)).isoformat()), TODAY) == "Zertifikat [Overdue by 4 days]"
+    assert rm.subject(entry(subject="{name}: {status}"), TODAY) == "Zertifikat: 10 days left"
+    assert "10 days left" in rm.render_body(entry(body="{status}"), TODAY)
+    assert rm.default_subject_hint() == "{name} [N days left]"
+    rm.set_wording({"status_days": ""})                          # empty = built-in
+    assert rm.status_text(5) == "noch 5 Tage" and not rm.wording_custom()
+
+
+def test_wording_is_saved_in_the_settings_and_used_everywhere(app, tmp_path, reset_wording):
+    admin = login(app, "admin", "secret")
+    page = admin.get("/settings").get_data(as_text=True)
+    assert 'id="reminder-wording"' in page and 'placeholder="noch {n} Tage"' in page and "built-in (German)" in page
+    r = admin.post("/settings/reminder-wording", data={"_csrf": admin.csrf, "action": "save", **rm.wording_english()})
+    assert r.status_code == 302 and r.headers["Location"].endswith("#reminder-wording")
+    saved = json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))["reminder_wording"]
+    assert saved["status_days"] == "{n} days left" and saved["subject_overdue_days"] == "Overdue by {n} days"
+    assert rm.status_text(2) == "2 days left"
+    new = admin.get("/reminders/new").get_data(as_text=True)
+    assert 'placeholder="empty = {name} [N days left]"' in new and "days left" in new   # data-wording for the preview
+    admin.post("/reminders/new", data=form(admin, name="Worded"))
+    e = next(x for x in reminders(tmp_path) if x["name"] == "Worded")
+    assert "Worded [20 days left]" in admin.get(f"/reminders/{e['id']}").get_data(as_text=True)
+
+    create_app(tmp_path / "config.yaml")                         # restart: wording is read again from settings.json
+    assert rm.status_text(0) == "due today"
+    admin.post("/settings/reminder-wording", data={"_csrf": admin.csrf, "action": "reset"})
+    assert "reminder_wording" not in json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))
+    assert rm.status_text(0) == "heute fällig"
+
+
+def test_date_format_of_the_due_date(app, tmp_path, reset_wording):
+    e = entry(body="{target}", subject="{name} bis {target}")
+    assert rm.render_body(e, TODAY).strip() == "08.12.2026" and rm.subject(e, TODAY) == "Zertifikat bis 08.12.2026"
+    rm.set_wording({"date_format": "%m/%d/%Y"})
+    assert rm.render_body(e, TODAY).strip() == "12/08/2026" and rm.subject(e, TODAY) == "Zertifikat bis 12/08/2026"
+    assert rm.set_wording({"date_format": "%A %H"}) == {}          # only the offered formats
+    assert rm.render_body(e, TODAY).strip() == "08.12.2026"
+
+    admin = login(app, "admin", "secret")
+    page = admin.get("/settings").get_data(as_text=True)
+    assert '<option value="%Y-%m-%d" >2026-12-31 – YYYY-MM-DD (ISO 8601)</option>' in page
+    admin.post("/settings/reminder-wording", data={"_csrf": admin.csrf, "action": "save", "date_format": "%Y-%m-%d"})
+    assert json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))["reminder_wording"] == \
+        {"date_format": "%Y-%m-%d"}
+    assert rm.render_body(e, TODAY).strip() == "2026-12-08"
+    assert '"date_format": "%Y-%m-%d"' in admin.get("/reminders/new").get_data(as_text=True).replace("&#34;", '"')

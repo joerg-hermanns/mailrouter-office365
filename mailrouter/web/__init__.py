@@ -12,7 +12,7 @@ import tempfile
 import threading
 import time
 from collections import defaultdict, deque
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from functools import wraps
 from pathlib import Path
 from types import SimpleNamespace
@@ -124,8 +124,10 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     config_path = Path(config_path).resolve()
     data_dir = config_path.parent
     branding.set_data_dir(data_dir)
-    try:                                   # name also when config.yaml is invalid (Config.load sets it otherwise)
-        branding.set_app_name(Config.read_overrides(config_path).get("app_name") if config_path.exists() else None)
+    try:                                   # name and wording also when config.yaml is invalid (Config.load sets them otherwise)
+        _ov = Config.read_overrides(config_path) if config_path.exists() else {}
+        branding.set_app_name(_ov.get("app_name"))
+        rm.set_wording(_ov.get("reminder_wording"))
     except ConfigError:
         pass
     app = Flask(__name__)
@@ -352,6 +354,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                 "cu": cu, "is_admin": is_admin(), "can_write": can_write(), "can_edit": can_edit, "ROLES": ROLES,
                 "config_error": config_error if is_admin() else None, "STATUS_LABELS": STATUS_LABELS,
                 "target_label": target_label, "sender_label": sender_label,
+                "subject_hint": rm.default_subject_hint(), "reminder_wording": rm.wording(),
                 # only the mailboxes this user may see – every mailbox dropdown is built from this
                 "all_mailboxes": visible_mailboxes() if cu else [], "TAB_LABELS": TAB_LABELS,
                 "theme": cu["theme"] if cu else "auto", "THEMES": THEMES, "app_name": app_name(),
@@ -1069,6 +1072,29 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
             flash("Default send schedule for new reminders saved. Existing reminders keep theirs.", "ok")
         return redirect(url_for("settings") + "#reminder-schedule")
 
+    @app.post("/settings/reminder-wording")
+    @admin_required
+    def settings_reminder_wording():
+        """Wording of the days left ({status}, built-in subject) and date format ({target}) – own form on the settings page (tab Reminder defaults)."""
+        overrides = Config.read_overrides(config_path) if config_path.exists() else {}
+        me = current_user()["username"]
+        if request.form.get("action") == "reset":
+            overrides.pop("reminder_wording", None)
+            Config.write_overrides(config_path, overrides)
+            rm.set_wording(None)
+            log.info("Wording of the days left in reminders reset to the built-in one by %s", me)
+            flash("Wording of the days left and date format reset to the built-in (German) ones.", "ok")
+            return redirect(url_for("settings") + "#reminder-wording")
+        own = rm.set_wording({k: request.form.get(k) for k in rm.wording_defaults()})
+        if own:
+            overrides["reminder_wording"] = own
+        else:
+            overrides.pop("reminder_wording", None)
+        Config.write_overrides(config_path, overrides)
+        log.info("Wording of the days left in reminders changed by %s (%d own texts)", me, len(own))
+        flash("Wording of the days left and date format saved. They apply to all reminders from now on.", "ok")
+        return redirect(url_for("settings") + "#reminder-wording")
+
     @app.post("/settings/reminder-text")
     @admin_required
     def settings_reminder_text():
@@ -1233,6 +1259,9 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         s = store()
         return render_template("settings.html", c=cfg(), levels=LEVELS, config_path=str(config_path),
                                rd=reminder_default(), app_name_max=branding.NAME_MAX, rs=reminder_schedule(),
+                               wording_cases=rm.WORDING_CASES, wording_custom=rm.wording_custom(),
+                               wording_max=rm.WORDING_MAX, wording_english=rm.wording_english(),
+                               date_formats=rm.DATE_FORMATS, date_sample=date(2026, 12, 31),
                                max_steps=rm.MAX_STEPS, span_max=rm.SPAN_MAX, every_max=rm.EVERY_MAX,
                                span_min=rm.SPAN_MIN,
                                subject_placeholders={k: rm.PLACEHOLDERS[k] for k in rm.SUBJECT_PLACEHOLDERS},
@@ -2210,7 +2239,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
             if e["format"] != "markdown":
                 notes.append("{applogo} only shows the logo in Markdown texts – in plain text it stays empty.")
             elif branding_image("logo") is None:
-                notes.append("{applogo} stays empty – no logo uploaded (Settings → Connection & mailboxes).")
+                notes.append("{applogo} stays empty – no logo uploaded (Settings → General).")
         if not os.environ.get("MAILROUTER_BASE_URL"):
             notes.append("MAILROUTER_BASE_URL is not set – in the real mail {link} stays empty.")
         if len(targets) > 1:

@@ -56,7 +56,7 @@
 
   <section class="card" id="due" data-nav="Due date">
     <h2>Due date</h2>
-    <div class="grid cols2" data-today="{{ today }}" id="due-fields">
+    <div class="grid cols2" data-today="{{ today }}" id="due-fields" data-wording="{{ reminder_wording|tojson|forceescape }}">
       <label>Due date
         <input type="date" name="target" id="target" value="{{ e.target }}" {% if is_new or e.target >= today %}min="{{ today }}"{% endif %} required>
         <small>Changing it recalculates the time span (days from today).</small>
@@ -156,10 +156,10 @@
     </div>
     <label class="mt">Subject
       <input name="subject" id="subject-input" value="{{ e.subject }}" maxlength="255"
-             placeholder="empty = {name} [Noch N Tage]" autocomplete="off">
+             placeholder="empty = {{ subject_hint }}" autocomplete="off">
     </label>
     {% with ph_field="subject", ph_items=subject_placeholders %}{% include "_placeholder_chips.html" %}{% endwith %}
-    <small class="muted">Will be: <code id="subject-preview">{{ preview_subject or 'Name [Noch 30 Tage]' }}</code></small>
+    <small class="muted">Will be: <code id="subject-preview">{{ preview_subject or 'Name [' ~ reminder_wording.subject_days|replace('{n}', '30') ~ ']' }}</code></small>
     <div class="section-head mt">
       <label class="inline-select">Text format
         <select name="format" id="body-format">

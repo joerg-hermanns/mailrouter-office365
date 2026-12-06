@@ -32,7 +32,7 @@
     </label>
     <label class="mt">Subject
       <input name="subject" id="subject-input" value="{{ t.subject }}" maxlength="255"
-             placeholder="empty = {name} [Noch N Tage]" autocomplete="off">
+             placeholder="empty = {{ subject_hint }}" autocomplete="off">
       <small>Taken into the reminder together with the text. Empty = the reminder's name with the days left.</small>
     </label>
     {% with ph_field="subject", ph_items=subject_placeholders %}{% include "_placeholder_chips.html" %}{% endwith %}

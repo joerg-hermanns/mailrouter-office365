@@ -74,13 +74,13 @@ PLACEHOLDERS = {
     "name": "name of the reminder",
     "customer": "customer of the reminder",
     "username": "display name of the mail recipient (every recipient gets an own mail)",
-    "target": "due date (DD.MM.YYYY)",
+    "target": "due date (DD.MM.YYYY – format: Settings → Reminder defaults)",
     "days": "days left (negative when overdue)",
-    "status": "“noch 5 Tage” / “heute fällig” / “seit 2 Tagen überfällig”",
+    "status": "days left as text – “noch 5 Tage” / “heute fällig” / “seit 2 Tagen überfällig” (wording: Settings → Reminder defaults)",
     "span": "time span in days",
     "mailbox": "mailbox (sender)",
     "link": "link to this reminder in the app, with the “Done” button (needs MAILROUTER_BASE_URL)",
-    "appinstance": "name of this application (Settings → Connection & mailboxes, default “MailRouter”)",
+    "appinstance": "name of this application (Settings → General, default “MailRouter”)",
     "applogo": "logo of this application as image – Markdown only, needs an uploaded logo (Settings)",
 }
 SUBJECT_PLACEHOLDERS = ["name", "customer", "days", "target", "status", "appinstance"]   # allowed in the subject
@@ -436,14 +436,101 @@ def next_send(e: dict, now: datetime) -> datetime | None:
     return None
 
 
-def status_text(left: int) -> str:
+# ------------------------------------------------------------------ wording of the days left
+# Settings → Reminder defaults → "Wording of the days left" (settings.json key "reminder_wording"), so reminders can be
+# sent in another language. {n} = number of days. "status" = placeholder {status} (and history / web UI), "subject" =
+# the tag of the built-in subject "<name> [<tag>]". Empty = built-in (German) text.
+WORDING_CASES = [            # case, label, built-in {status}, built-in subject tag, English suggestion ({status}, tag)
+    ("days", "Several days left", "noch {n} Tage", "Noch {n} Tage", "{n} days left", "{n} days left"),
+    ("day", "One day left", "noch 1 Tag", "Noch 1 Tag", "1 day left", "1 day left"),
+    ("today", "Due today", "heute fällig", "Heute fällig", "due today", "Due today"),
+    ("overdue_day", "Overdue by one day", "seit 1 Tag überfällig", "Überfällig seit 1 Tag",
+     "overdue by 1 day", "Overdue by 1 day"),
+    ("overdue_days", "Overdue by several days", "seit {n} Tagen überfällig", "Überfällig seit {n} Tagen",
+     "overdue by {n} days", "Overdue by {n} days"),
+]
+WORDING_KINDS = ("status", "subject")
+WORDING_MAX = 80
+# date format of the placeholder {target} in reminder mails (same settings key, "date_format")
+DATE_FORMATS = {"%d.%m.%Y": "DD.MM.YYYY", "%d/%m/%Y": "DD/MM/YYYY", "%d-%m-%Y": "DD-MM-YYYY",
+                "%m/%d/%Y": "MM/DD/YYYY", "%Y-%m-%d": "YYYY-MM-DD (ISO 8601)", "%Y/%m/%d": "YYYY/MM/DD"}
+DEFAULT_DATE_FORMAT = "%d.%m.%Y"
+_wording: dict[str, str] = {}
+
+
+def wording_defaults() -> dict[str, str]:
+    """Built-in texts, keys "status_days", "subject_days", … and "date_format"."""
+    out = {}
+    for case, _label, status, tag, _es, _et in WORDING_CASES:
+        out[f"status_{case}"], out[f"subject_{case}"] = status, tag
+    out["date_format"] = DEFAULT_DATE_FORMAT
+    return out
+
+
+def wording_english() -> dict[str, str]:
+    out = {}
+    for case, _label, _s, _t, status, tag in WORDING_CASES:
+        out[f"status_{case}"], out[f"subject_{case}"] = status, tag
+    return out
+
+
+def clean_wording(raw) -> dict[str, str]:
+    """Only known keys with a non-empty value that differs from the built-in text; whitespace collapsed."""
+    raw = raw if isinstance(raw, dict) else {}
+    defaults = wording_defaults()
+    out = {}
+    for key, default in defaults.items():
+        v = " ".join(str(raw.get(key) or "").split())[:WORDING_MAX]
+        if key == "date_format" and v not in DATE_FORMATS:
+            continue
+        if v and v != default:
+            out[key] = v
+    return out
+
+
+def set_wording(raw) -> dict[str, str]:
+    """Set the own wording (from settings.json); returns the cleaned own values."""
+    global _wording
+    _wording = clean_wording(raw)
+    return dict(_wording)
+
+
+def wording() -> dict[str, str]:
+    """All texts in effect: own ones, otherwise the built-in ones."""
+    return {**wording_defaults(), **_wording}
+
+
+def wording_custom() -> bool:
+    return bool(_wording)
+
+
+def _case(left: int) -> str:
     if left > 1:
-        return f"noch {left} Tage"
+        return "days"
     if left == 1:
-        return "noch 1 Tag"
+        return "day"
     if left == 0:
-        return "heute fällig"
-    return "seit 1 Tag überfällig" if left == -1 else f"seit {-left} Tagen überfällig"
+        return "today"
+    return "overdue_day" if left == -1 else "overdue_days"
+
+
+def _worded(kind: str, left: int) -> str:
+    return wording()[f"{kind}_{_case(left)}"].replace("{n}", str(abs(left)))
+
+
+def status_text(left: int) -> str:
+    """“noch 5 Tage” / “heute fällig” / “seit 2 Tagen überfällig” – or the own wording."""
+    return _worded("status", left)
+
+
+def format_date(d: date) -> str:
+    """Due date as in reminder mails ({target}) – in the date format in effect."""
+    return d.strftime(wording()["date_format"])
+
+
+def default_subject_hint() -> str:
+    """For input placeholders: "{name} [Noch N Tage]" in the wording in effect."""
+    return "{name} [" + wording()["subject_days"].replace("{n}", "N") + "]"
 
 
 def subject(e: dict, today: date) -> str:
@@ -453,18 +540,12 @@ def subject(e: dict, today: date) -> str:
     if own:
         values = {k: v for k, v in _values(e, today, None).items() if k in SUBJECT_PLACEHOLDERS}
         return _fill(own, values)[:SUBJECT_MAX]
-    if left > 0:
-        tag = f"Noch {left} Tag" if left == 1 else f"Noch {left} Tage"
-    elif left == 0:
-        tag = "Heute fällig"
-    else:
-        tag = "Überfällig seit 1 Tag" if left == -1 else f"Überfällig seit {-left} Tagen"
-    return f"{e['name']} [{tag}]"
+    return f"{e['name']} [{_worded('subject', left)}]"
 
 
 def _values(e: dict, today: date, base_url: str | None) -> dict:
     left = days_left(e, today) or 0
-    target = date.fromisoformat(e["target"]).strftime("%d.%m.%Y") if e.get("target") else "–"
+    target = format_date(date.fromisoformat(e["target"])) if e.get("target") else "–"
     # "user_display" is not stored – it is the recipient's name, set per mail when sending / previewing
     return {"name": e.get("name", ""), "customer": e.get("customer", ""),
             "username": e.get("user_display") or "", "target": target, "days": str(left), "status": status_text(left),

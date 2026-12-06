@@ -1,6 +1,6 @@
 """Name, logo and favicon of the application as users see them (web UI, mails, placeholders).
 
-- Name: Settings → Connection & mailboxes → Name, logo & favicon (settings.json key "app_name"); empty = "MailRouter".
+- Name: Settings → General → Name, logo & favicon (settings.json key "app_name"); empty = "MailRouter".
   Placeholder {appinstance} in reminder texts/subjects and rule actions.
 - Logo and favicon: uploaded there, stored in data/branding/ (logo.<ext>, favicon.<ext>). The logo replaces the ✉ in
   the web UI and is the placeholder {applogo} in Markdown reminders (sent as inline image).

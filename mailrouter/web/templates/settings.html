@@ -6,7 +6,7 @@
 {% if c %}
 <div data-tabs>
 <nav class="tabs" aria-label="Settings sections">
-  <a href="#connection">Connection &amp; mailboxes</a><a href="#processing">Processing</a><a href="#notifications">Notifications</a><a href="#reminders">Reminder defaults</a><a href="#monitoring">Monitoring</a><a href="#backup">Backup</a>
+  <a href="#connection">General</a><a href="#processing">Processing</a><a href="#notifications">Notifications</a><a href="#reminders">Reminder defaults</a><a href="#monitoring">Monitoring</a><a href="#backup">Backup</a>
 </nav>
 
 <form method="post" action="{{ url_for('settings_branding') }}" enctype="multipart/form-data" data-tab="connection">
@@ -232,7 +232,7 @@
       Saved separately from the settings above.</p>
     <label>Subject
       <input name="subject" id="subject-input" value="{{ rd.subject }}" maxlength="255"
-             placeholder="empty = {name} [Noch N Tage]" autocomplete="off">
+             placeholder="empty = {{ subject_hint }}" autocomplete="off">
       <small>Empty = the reminder's name with the days left.</small>
     </label>
     {% with ph_field="subject", ph_items=subject_placeholders %}{% include "_placeholder_chips.html" %}{% endwith %}
@@ -287,6 +287,45 @@
       {% if rs.custom %}<button class="btn ghost" name="action" value="reset" formnovalidate
               data-confirm-click="Reset the default send schedule to the built-in one?">Reset to built-in schedule</button>{% endif %}
       <button class="btn primary" name="action" value="save">Save default schedule</button>
+    </div>
+  </section>
+</form>
+<form method="post" action="{{ url_for('settings_reminder_wording') }}" data-tab="reminders" id="wordingform"
+      data-english="{{ wording_english|tojson|forceescape }}">
+  <input type="hidden" name="_csrf" value="{{ csrf }}">
+  <section class="card" id="reminder-wording">
+    <div class="section-head">
+      <h2>Wording of the days left and date format</h2>
+      {% if wording_custom %}<span class="pill ok">changed</span>{% else %}<span class="pill muted">built-in (German)</span>{% endif %}
+    </div>
+    <p class="muted small">How reminders state the days left – change it to send reminders in another language.
+      <code>{n}</code> stands for the number of days. <em>Placeholder {status}</em> is used in subjects and texts with
+      <code>{status}</code> (and in the reminder history and lists); <em>Built-in subject</em> is the part in brackets of
+      the subject used when a reminder has no own subject. Applies to all reminders right away. Empty = built-in text.</p>
+    <label class="inline-select">Date format of <code>{target}</code>
+      <select name="date_format">
+        {% for f, label in date_formats.items() %}<option value="{{ f }}" {{ 'selected' if reminder_wording.date_format == f }}>{{ date_sample.strftime(f) }} – {{ label }}</option>{% endfor %}
+      </select>
+    </label>
+    <table class="table compact mt">
+      <thead><tr><th>Case</th><th>Placeholder {status}</th><th>Built-in subject “Name [ … ]”</th></tr></thead>
+      <tbody>
+      {% for case, label, d_status, d_tag, _es, _et in wording_cases %}
+        <tr>
+          <td>{{ label }}</td>
+          <td><input name="status_{{ case }}" value="{{ reminder_wording['status_' ~ case] }}" maxlength="{{ wording_max }}"
+                     placeholder="{{ d_status }}" aria-label="{{ label }} – placeholder {status}" autocomplete="off"></td>
+          <td><input name="subject_{{ case }}" value="{{ reminder_wording['subject_' ~ case] }}" maxlength="{{ wording_max }}"
+                     placeholder="{{ d_tag }}" aria-label="{{ label }} – built-in subject" autocomplete="off"></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    <div class="form-actions mt">
+      <button type="button" class="btn ghost" id="wording-english">Fill in English</button>
+      {% if wording_custom %}<button class="btn ghost" name="action" value="reset" formnovalidate
+              data-confirm-click="Reset the wording of the days left and the date format to the built-in ones?">Reset to built-in texts</button>{% endif %}
+      <button class="btn primary" name="action" value="save">Save wording</button>
     </div>
   </section>
 </form>
