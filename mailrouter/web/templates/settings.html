@@ -221,13 +221,13 @@
       reminder adds its own <em>instructions</em> (placeholder <code>{instructions}</code>). This template is pre-selected
       in new reminders and used by the Excel import for rows without a <code>template</code> column.
       <a href="{{ url_for('tpl_list') }}">Manage templates</a></p>
-    <label class="inline-select">Default template
-      <select name="template_id">
+    <label><span>Default template</span>
+      <select name="template_id" class="auto-width">
         <option value="">– none (choose every time) –</option>
         {% for t in all_templates %}<option value="{{ t.id }}" {{ 'selected' if t.id == default_tpl }}>{{ t.name }} · {{ t.owner }}{{ '' if t.visibility == 'all' else ' (not available to all users)' }}</option>{% endfor %}
       </select>
     </label>
-    <label>Default instructions
+    <label class="top-label"><span>Default instructions</span>
       <textarea name="instructions" rows="3" maxlength="{{ instructions_max }}" placeholder="e.g. Keine">{{ default_instr }}</textarea>
       <small>Used in the mail (<code>{instructions}</code>) of every reminder whose own instructions are empty – also
         existing ones, right away. Reminders with own instructions keep them.</small>

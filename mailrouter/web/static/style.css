@@ -340,6 +340,12 @@ details.more[open] > summary { margin-bottom: 12px; }
 .brand.big .logo-img { height: 44px; max-width: 220px; }
 .brand-preview img { max-height: 56px; max-width: 240px; object-fit: contain; display: block; }
 .form-row { display: grid; gap: 4px; margin-bottom: 12px; }
+/* settings: default template and instructions (3.1.1) */
+#reminder-default > label + label { margin-top: 16px; }
+.form-rows select.auto-width { width: auto; max-width: 100%; justify-self: start; }
+@media (min-width: 900px) {
+  .form-rows label.top-label > span:first-child { align-self: start; padding-top: 8px; }
+}
 @media (min-width: 900px) {
   .form-rows .form-row { grid-template-columns: 230px minmax(0, 1fr); column-gap: 18px; align-items: start; }
   .form-rows .form-row > * { grid-column: 2; }

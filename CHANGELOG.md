@@ -2,6 +2,10 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 3.1.1 – 2026-12-06
+- Settings → *Reminder defaults*: *Default template* and *Default instructions* are aligned in the same columns, the
+  label of the instructions sits at the top of its field, and there is space between the two.
+
 ## 3.1.0 – 2026-12-06
 **Default instructions; new order of the reminder form**
 - Settings → *Reminder defaults*: the card is now **Defaults for new reminders: template and instructions** and has a
