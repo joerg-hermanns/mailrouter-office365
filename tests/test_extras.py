@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT))
 
 from mailrouter import monitoring as mon  # noqa: E402
 from mailrouter import recipients as rc  # noqa: E402
+from mailrouter import reminder_templates as rt  # noqa: E402
 from mailrouter import reminders as rm  # noqa: E402
 from mailrouter import rule_history as rh  # noqa: E402
 from mailrouter import state as st  # noqa: E402
@@ -228,8 +229,10 @@ class FakeGraph:
 def test_escalation_and_history(tmp_path):
     path = tmp_path / rm.FILE_NAME
     today = date(2026, 11, 30)
+    rt.save(tmp_path / rt.FILE_NAME, [{"id": "t1", "name": "T", "body": rm.DEFAULT_BODY, "owner": "admin"}])
     e = rm.normalize_entry({"mailbox": "box@x.de", "name": "SSL", "target": (today - timedelta(days=3)).isoformat(),
-                            "span": 30, "recipient_ids": ["r1"], "escalate_after": 3, "escalate_ids": ["r2"]})
+                            "span": 30, "recipient_ids": ["r1"], "escalate_after": 3, "escalate_ids": ["r2"],
+                            "template_id": "t1"})
     assert rm.validate_entry(e) == []
     assert "choose at least one" in " ".join(rm.validate_entry({**e, "escalate_ids": []}))
     rm.save(path, {"entries": [e]})
@@ -254,7 +257,8 @@ def test_reminder_form_escalation_history_calendar_import_dashboard(app, tmp_pat
     target = (rm.today_local() + timedelta(days=20)).isoformat()
     f = {"_csrf": c.csrf, "mailbox": "box@x.de", "name": "SSL", "customer": "ACME", "target": target, "span": "30",
          "send_time": "08:00", "start": "30", "step_before": ["30", "7"], "step_every": ["7", "1"],
-         "recipient_ids": "r1", "escalate_after": "2", "escalate_ids": "r2", "body": "x", "active": "on"}
+         "recipient_ids": "r1", "escalate_after": "2", "escalate_ids": "r2", "active": "on",
+         "template_id": rt.load(tmp_path / rt.FILE_NAME)[0]["id"]}
     assert c.post("/reminders/new", data=f).status_code == 302
     e = rm.load(tmp_path / rm.FILE_NAME)["entries"][0]
     assert e["escalate_after"] == 2 and e["escalate_ids"] == ["r2"] and e["history"][0]["event"] == "created"
@@ -278,7 +282,22 @@ def test_reminder_form_escalation_history_calendar_import_dashboard(app, tmp_pat
     names = {x["name"]: x for x in rm.load(tmp_path / rm.FILE_NAME)["entries"]}
     assert names["Domain"]["customer"] == "Beta" and names["Domain"]["recipient_ids"] == ["r1"]
     assert names["Domain"]["history"][0]["event"] == "imported" and "Broken" not in names
-    assert "mailbox;name" in c.get("/reminders/import-sample.csv").get_data(as_text=True)
+    assert names["Domain"]["template_id"] == f["template_id"]                  # the default template
+    sample = c.get("/reminders/import-sample.csv").get_data(as_text=True)
+    assert "mailbox;name" in sample and ";template;instructions" in sample
+    # template by name, instructions (a former "Text" column becomes them), subject column ignored
+    other = rt.upsert(tmp_path / rt.FILE_NAME, {**rt.new_template("admin"), "name": "Lizenz", "body": "L {instructions}",
+                                                 "visibility": "all"})
+    csv_text = ("Postfach;Name;Zieldatum;Empfänger;Vorlage;Text;Betreff\n"
+                f"box@x.de;Lic;31.12.{date.today().year + 1};it@x.de;lizenz;Portal X;egal\n"
+                f"box@x.de;Bad;31.12.{date.today().year + 1};it@x.de;Gibt es nicht;;\n")
+    r = c.post("/reminders/import", data={"_csrf": c.csrf, "file": (io.BytesIO(csv_text.encode("utf-8")), "r.csv")},
+               content_type="multipart/form-data", follow_redirects=True)
+    text = r.get_data(as_text=True)
+    assert "1 reminder(s) imported" in text and "template “Gibt es nicht” not found" in text
+    assert "Betreff ignored" in text
+    lic = next(x for x in rm.load(tmp_path / rm.FILE_NAME)["entries"] if x["name"] == "Lic")
+    assert lic["template_id"] == other["id"] and lic["instructions"] == "Portal X"
     # dashboard tile: an overdue reminder, grouped by customer
     data = rm.load(tmp_path / rm.FILE_NAME)
     data["entries"][0]["target"] = (rm.today_local() - timedelta(days=1)).isoformat()

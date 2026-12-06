@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from mailrouter import recipients as rc  # noqa: E402
+from mailrouter import reminder_templates as rt  # noqa: E402
 from mailrouter import reminders as rm  # noqa: E402
 from mailrouter.web import create_app  # noqa: E402
 
@@ -36,6 +37,10 @@ def app(tmp_path, monkeypatch):
         "graph: {tenant_id: t, client_id: c, client_secret: s}\nmailboxes: [a@x.de]\n", encoding="utf-8")
     a = create_app(tmp_path / "config.yaml")
     a.config["TESTING"] = True
+    # the "Standard" template created on the first start (default for new reminders) – with a short test text
+    std = rt.load(tmp_path / rt.FILE_NAME)[0]
+    rt.upsert(tmp_path / rt.FILE_NAME, {**std, "body": "Hallo {username}\n{instructions}"})
+    a.config["STD_TEMPLATE"] = std["id"]
     return a
 
 
@@ -67,7 +72,7 @@ def reminder_form(c, **kw):
     target = (rm.today_local() + timedelta(days=20)).isoformat()
     return {"_csrf": c.csrf, "mailbox": "a@x.de", "name": "SSL", "target": target, "span": "20", "send_time": "08:00",
             "start": "30", "step_before": ["30", "14", "7", "", ""], "step_every": ["7", "3", "1", "", ""], 
-            "body": "Hallo {username}", "format": "text", "active": "on", **kw}
+            "template_id": c.application.config["STD_TEMPLATE"], "active": "on", **kw}
 
 
 @pytest.fixture

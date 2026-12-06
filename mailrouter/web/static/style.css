@@ -75,7 +75,8 @@ code, .mono { font-family: var(--mono); font-size: 12.5px; }
 code { background: color-mix(in srgb, var(--muted) 14%, transparent); padding: 1px 5px; border-radius: 4px; }
 .muted { color: var(--muted); } .small { font-size: 12.5px; } .nowrap { white-space: nowrap; } .right { text-align: right; }
 .pre { white-space: pre-wrap; } .mt { margin-top: 14px; }
-.ok-text { color: var(--ok); } .err-text { color: var(--err); }
+.ok-text { color: var(--ok); } .err-text { color: var(--err); } .warn-text { color: var(--warn); }
+.legacy-body { white-space: pre-wrap; font-size: 13px; background: var(--bg, transparent); border: 1px solid var(--line, #d1d5db); border-radius: 6px; padding: 8px 10px; max-height: 260px; overflow: auto; }
 
 .topbar { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 24px; padding: 0 24px; height: 56px;
   background: var(--card); border-bottom: 1px solid var(--line); }

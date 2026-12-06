@@ -49,12 +49,17 @@ IMPORT_COLUMNS = {
     "span": "span", "time span": "span", "zeitraum": "span", "intervall": "span",
     "send time": "send_time", "send_time": "send_time", "uhrzeit": "send_time", "sendezeit": "send_time",
     "recipients": "recipients", "empfänger": "recipients", "empfaenger": "recipients",
-    "start": "start", "start sending": "start", "vorlauf": "start", "subject": "subject", "betreff": "subject",
-    "text": "body", "body": "body", "nachricht": "body", "format": "format", "active": "active", "aktiv": "active",
+    "start": "start", "start sending": "start", "vorlauf": "start", "active": "active", "aktiv": "active",
+    "template": "template", "vorlage": "template",
+    "instructions": "instructions", "anweisungen": "instructions", "hinweise": "instructions",
+    # since 3.0 subject and text come from the template: a former text column becomes the instructions
+    "text": "instructions", "body": "instructions", "nachricht": "instructions",
+    "subject": "subject", "betreff": "subject", "format": "format",            # ignored (reported once)
 }
-SAMPLE_CSV = ("mailbox;name;customer;due;span;send time;recipients;start\n"
-              "it@company.com;SSL certificate shop.company.com;ACME GmbH;31.03.2027;365;08:00;anna@company.com;60\n"
-              "it@company.com;Microsoft 365 licences;;2027-01-15;365;09:30;anna@company.com, ben@company.com;\n")
+SAMPLE_CSV = ("mailbox;name;customer;due;span;send time;recipients;start;template;instructions\n"
+              "it@company.com;SSL certificate shop.company.com;ACME GmbH;31.03.2027;365;08:00;anna@company.com;60;;"
+              "Renew via the DigiCert portal, then install it on both web servers.\n"
+              "it@company.com;Microsoft 365 licences;;2027-01-15;365;09:30;anna@company.com, ben@company.com;;;\n")
 
 
 def parse_date(value) -> str | None:
@@ -345,15 +350,23 @@ def register(app, h: SimpleNamespace) -> None:
         me, admin = h.current_user()["username"], h.is_admin()
         by_mail = {r["email"].lower(): r for r in rc.load(h.recipients_file()) if rc.usable_by(r, me, admin)}
         index = h.recipient_index()
-        rd = h.reminder_default()
-        body, fmt = rd["body"], rd["format"]
+        usable = h.my_templates()
+        by_name: dict[str, dict] = {}
+        for t in sorted(usable, key=lambda t: not rt.is_owner(t, me)):      # same name: the user's own one wins
+            by_name.setdefault(t["name"].strip().lower(), t)
+        default_id = h.default_template_id()
+        default_t = next((t for t in usable if t["id"] == default_id), None)
+        tindex = {t["id"]: t for t in rt.load(h.templates_file())}
         sched = h.reminder_schedule()
-        created, problems = [], []
+        created, problems, ignored = [], [], set()
         for n, row in enumerate(rows, start=2):
             data = {}
             for k, v in row.items():
                 key = IMPORT_COLUMNS.get(str(k or "").strip().lower())
-                if key:
+                if key in ("subject", "format"):
+                    if str(v or "").strip():
+                        ignored.add(str(k).strip())
+                elif key:
                     data[key] = v
             if not any(str(v or "").strip() for v in data.values()):
                 continue
@@ -370,13 +383,18 @@ def register(app, h: SimpleNamespace) -> None:
                 (ids.append(r["id"]) if r else unknown.append(addr))
             if unknown:
                 row_problems.append("not in the mail recipient list (or not available to you): " + ", ".join(unknown))
+            tname = str(data.get("template") or "").strip()
+            tpl = by_name.get(tname.lower()) if tname else default_t
+            if tname and tpl is None:
+                row_problems.append(f"template “{tname}” not found (or not available to you)")
+            elif tpl is None:
+                row_problems.append("no template – add a column “template” or choose a default template in the settings")
             raw = {"mailbox": mailbox, "name": data.get("name"), "customer": data.get("customer") or "",
-                   "subject": data.get("subject") or ("" if data.get("body") else rd["subject"]),
-                   "target": target or "",
+                   "target": target or "", "template_id": tpl["id"] if tpl else "",
+                   "instructions": str(data.get("instructions") or ""),
                    "span": str(data.get("span") or rm.DEFAULT_SPAN).split(".")[0],
                    "send_time": rm.parse_time(data.get("send_time")) or rm.DEFAULT_SEND_TIME,
-                   "recipient_ids": ids, "body": data.get("body") or body,
-                   "format": (str(data.get("format") or "").strip().lower() or (fmt if not data.get("body") else "text")),
+                   "recipient_ids": ids,
                    "active": data.get("active", True) if str(data.get("active", "")).strip() != "" else True}
             if str(data.get("start") or "").strip():           # own start: the default intervals up to it
                 raw["start"] = str(data["start"]).split(".")[0]
@@ -386,7 +404,7 @@ def register(app, h: SimpleNamespace) -> None:
                 raw["start"], raw["steps"] = sched["start"], [dict(s) for s in sched["steps"]]
             e = rm.normalize_entry(raw)
             if not row_problems:
-                row_problems = rm.validate_entry(e, h.mailbox_addresses(), index)
+                row_problems = rm.validate_entry(e, h.mailbox_addresses(), index, tindex)
             if row_problems:
                 problems.append(f"row {n} ({e['name'] or '–'}): {'; '.join(row_problems)}")
                 continue
@@ -405,6 +423,9 @@ def register(app, h: SimpleNamespace) -> None:
         if problems:
             flash(f"{len(problems)} row(s) skipped: " + " · ".join(problems[:15])
                   + (" …" if len(problems) > 15 else ""), "warn" if created else "err")
+        if ignored:
+            flash(f"Column(s) {', '.join(sorted(ignored))} ignored – subject and text format come from the template.",
+                  "warn")
         if not created and not problems:
             flash("The file contains no reminders.", "warn")
         return redirect(url_for("reminders_page"))

@@ -7,10 +7,11 @@
     <a class="btn primary" href="{{ url_for('tpl_edit') }}">+ New template</a>
   </div>
 </div>
-<p class="muted">Ready-made texts for reminders. In the reminder form, pick a template below the text and press
-  <strong>Use template</strong> – subject and text are copied into the reminder, and the reminder remembers the template.
-  After changing a template, open it and press <strong>Update reminders</strong> to take the new subject and text into
-  all reminders based on it. Placeholders such as <code>{name}</code> or <code>{status}</code> are filled in when the mail is sent.</p>
+<p class="muted">Every reminder mail is based on a template: subject, text and text format come from it when the
+  mail is sent, so a changed template changes the next mail of all its reminders. What is specific to one reminder is
+  entered there as <strong>instructions</strong> and appears where the template has <code>{instructions}</code>.
+  Placeholders such as <code>{name}</code> or <code>{status}</code> are filled in when the mail is sent. A template that
+  is still used by a reminder cannot be deleted.</p>
 
 <div class="card rule-filter" id="rule-filter" data-noun="template|templates">
   <div class="filter-row">
@@ -54,7 +55,7 @@
             <a class="btn small" href="{{ url_for('tpl_edit', copy=t.id) }}" title="Create a copy you own">Duplicate</a>
             {% if r.can_edit %}
             <form method="post" action="{{ url_for('tpl_delete', template_id=t.id) }}"
-                  data-confirm="Delete the template “{{ t.name }}”? Reminders that used it keep their subject and text.">
+                  data-confirm="Delete the template “{{ t.name }}”?">
               <input type="hidden" name="_csrf" value="{{ csrf }}"><button class="btn small danger" title="Delete">✕</button></form>
             {% endif %}
           </div>

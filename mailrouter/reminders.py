@@ -2,9 +2,9 @@
 
 The reminders are kept in reminders.json next to the rules file:
 
-    {"version": 2, "entries": [
+    {"version": 3, "entries": [
         {"id": "…", "mailbox": "box@x.de", "name": "SSL certificate", "target": "2027-03-01", "span": 30,
-         "send_time": "08:00", "recipients": ["it@x.de"], "body": "…", "active": true,
+         "send_time": "08:00", "recipient_ids": ["…"], "template_id": "…", "instructions": "…", "active": true,
          "last_sent": "2027-02-20", "last_attempt": "2027-02-20", "sent_count": 3, "last_error": null,
          "done_at": null, "done_by": null}]}
 
@@ -14,7 +14,13 @@ Rule of a reminder:
     before the due date: every <every> days" (strictly decreasing <before>). At most one mail per day. After the
     due date the last row applies until someone presses "Done".
   * "Done" sets a new due date: today + span.
-  * The sender is the mailbox of the reminder, the subject is "<name> [Noch N Tage]".
+  * The sender is the mailbox of the reminder. Subject, text and text format always come from the reminder's template
+    (reminder_templates.json) at the moment the mail is sent – changing a template changes all its reminders. What is
+    specific to one reminder goes into its "instructions", used in the template with the placeholder {instructions}.
+    A template without subject means the built-in one "<name> [Noch N Tage]".
+  * Reminders from before 3.0 had their own subject and text. On load, a reminder whose text was identical to its
+    linked template simply keeps the template; all others lose the link, keep their former text in "legacy" (shown in
+    the form) and send nothing until somebody chooses a template.
 
 Every reminder has its own send time (container time). The worker checks every minute; a due reminder goes out at
 the first check from its send time on (also later that day, e.g. after a downtime). A failed mail is retried the
@@ -57,6 +63,7 @@ DEFAULT_BODY = (
     "Hallo,\n\n"
     "dies ist eine Erinnerung an „{name}“.\n\n"
     "Zieldatum: {target} – {status}.\n\n"
+    "{instructions}\n\n"
     "Sobald die Aufgabe erledigt ist, bitte in {appinstance} bei dieser Erinnerung auf „Erledigt“ klicken. "
     "Das nächste Zieldatum ist dann in {span} Tagen.\n"
     "{link}\n\n"
@@ -81,10 +88,13 @@ PLACEHOLDERS = {
     "mailbox": "mailbox (sender)",
     "link": "link to this reminder in the app, with the “Done” button (needs MAILROUTER_BASE_URL)",
     "appinstance": "name of this application (Settings → General, default “MailRouter”)",
+    "instructions": "the instructions entered in the reminder – its own text (may contain the other placeholders)",
     "applogo": "logo of this application as image – Markdown only, needs an uploaded logo (Settings)",
 }
 SUBJECT_PLACEHOLDERS = ["name", "customer", "days", "target", "status", "appinstance"]   # allowed in the subject
 SUBJECT_MAX = 255
+INSTRUCTIONS_MAX = 10000
+TEMPLATES_FILE = "reminder_templates.json"      # same name as reminder_templates.FILE_NAME (no import: circular)
 
 LOCK = threading.RLock()        # web UI and worker both write the file – always load/modify/save under this lock
 
@@ -100,12 +110,12 @@ def today_local() -> date:
 # ------------------------------------------------------------------ entries
 def new_entry(today: date | None = None) -> dict:
     today = today or today_local()
-    return {"id": uuid.uuid4().hex[:12], "mailbox": "", "name": "", "customer": "", "subject": "", "target": (today + timedelta(days=DEFAULT_SPAN)).isoformat(),
+    return {"id": uuid.uuid4().hex[:12], "mailbox": "", "name": "", "customer": "",
+            "target": (today + timedelta(days=DEFAULT_SPAN)).isoformat(),
             "span": DEFAULT_SPAN, "start": DEFAULT_START,
             "steps": [{"before": b, "every": n} for b, n in DEFAULT_STEPS],
             "send_time": DEFAULT_SEND_TIME, "recipients": [], "recipient_ids": [],
-            "body": DEFAULT_BODY,
-            "format": "text",
+            "instructions": "", "legacy": None,
             "active": True, "last_sent": None, "last_attempt": None, "sent_count": 0, "last_error": None,
             "done_at": None, "done_by": None, "created": None, "created_by": "",
             "escalate_after": 0, "escalate_ids": [], "template_id": "", "history": []}
@@ -228,7 +238,6 @@ def normalize_entry(raw: dict, default_time: str = DEFAULT_SEND_TIME) -> dict:
     e["mailbox"] = str(raw.get("mailbox") or "").strip().lower()
     e["name"] = str(raw.get("name") or "").strip()[:NAME_MAX]
     e["customer"] = " ".join(str(raw.get("customer") or "").split())[:NAME_MAX]
-    e["subject"] = " ".join(str(raw.get("subject") or "").split())[:SUBJECT_MAX]   # empty = "<name> [Noch N Tage]"
     e["target"] = _date(raw.get("target")) or ""
     try:
         e["span"] = int(str(raw.get("span", DEFAULT_SPAN)).strip())
@@ -244,9 +253,7 @@ def normalize_entry(raw: dict, default_time: str = DEFAULT_SEND_TIME) -> dict:
     e["recipients"] = parse_recipients(raw.get("recipients"))          # addresses typed in before 2.13
     ids = raw.get("recipient_ids") or []
     e["recipient_ids"] = list(dict.fromkeys(str(i).strip() for i in ids if str(i).strip()))
-    body = raw.get("body")
-    e["body"] = DEFAULT_BODY if body is None else str(body).replace("\r\n", "\n")
-    e["format"] = str(raw.get("format") or "text").strip().lower()
+    e["instructions"] = str(raw.get("instructions") or "").replace("\r\n", "\n")[:INSTRUCTIONS_MAX]
     e["active"] = _bool(raw.get("active", True))
     e["last_sent"] = _date(raw.get("last_sent"))
     e["last_attempt"] = _date(raw.get("last_attempt"))
@@ -262,10 +269,47 @@ def normalize_entry(raw: dict, default_time: str = DEFAULT_SEND_TIME) -> dict:
     e["escalate_after"] = _int(raw.get("escalate_after"), -1) if raw.get("escalate_after") not in (None, "") else 0
     ids = raw.get("escalate_ids") or []
     e["escalate_ids"] = list(dict.fromkeys(str(i).strip() for i in ids if str(i).strip()))
-    e["template_id"] = str(raw.get("template_id") or "").strip()    # template the subject/text came from
+    e["template_id"] = str(raw.get("template_id") or "").strip()    # subject, text and format come from it
+    lg = raw.get("legacy")
+    if isinstance(lg, dict) and str(lg.get("body") or "").strip():
+        e["legacy"] = _legacy(lg)
+    elif "instructions" not in raw and "body" in raw:               # saved before 3.0: own subject and text
+        e["legacy"] = _legacy({**raw, "template_id": e["template_id"]})
+        e["_migrate"] = True                                          # decided in load() against the templates
     hist = raw.get("history") or []
     e["history"] = [h for h in hist if isinstance(h, dict)][:HISTORY_MAX]
     return e
+
+
+def _legacy(raw: dict) -> dict:
+    """Subject and text a reminder had before 3.0 (kept for reference until a template is chosen)."""
+    return {"subject": " ".join(str(raw.get("subject") or "").split())[:SUBJECT_MAX],
+            "body": str(raw.get("body") or "").replace("\r\n", "\n"),
+            "format": str(raw.get("format") or "text").strip().lower(),
+            "template_id": str(raw.get("template_id") or "").strip()}
+
+
+def templates_index(path: Path) -> dict[str, dict]:
+    """{id: template} of reminder_templates.json next to the reminders file."""
+    from . import reminder_templates as rt           # imports this module – so not at the top
+    return {t["id"]: t for t in rt.load(Path(path).parent / TEMPLATES_FILE)}
+
+
+def resolve(e: dict, templates: dict[str, dict] | None) -> dict:
+    """The reminder with subject, text and format of its template – what render_mail() / subject() need.
+    Without (existing) template: empty text."""
+    t = (templates or {}).get(e.get("template_id") or "")
+    if t is None:
+        return {**e, "subject": "", "body": "", "format": "text"}
+    return {**e, "subject": t.get("subject") or "", "body": t.get("body") or "", "format": t.get("format") or "text"}
+
+
+def template_problem(e: dict, templates: dict[str, dict] | None) -> str | None:
+    if not e.get("template_id"):
+        return "no template chosen – every reminder mail is based on a template"
+    if templates is not None and e["template_id"] not in templates:
+        return "its template no longer exists – choose another one"
+    return None
 
 
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -289,7 +333,8 @@ def resolve_recipients(e: dict, recipients: dict[str, dict] | None) -> list[tupl
 
 
 def validate_entry(e: dict, known_mailboxes: list[str] | None = None,
-                   recipients: dict[str, dict] | None = None) -> list[str]:
+                   recipients: dict[str, dict] | None = None, templates: dict[str, dict] | None = None) -> list[str]:
+    """templates = {id: template}: the template is checked too (None: only that one is chosen)."""
     problems = []
     if not e.get("mailbox"):
         problems.append("no mailbox selected")
@@ -311,10 +356,9 @@ def validate_entry(e: dict, known_mailboxes: list[str] | None = None,
     bad = [a for a in e.get("recipients", []) if not _EMAIL.match(a)]
     if bad:
         problems.append("not a valid e-mail address: " + ", ".join(bad))
-    if not str(e.get("body") or "").strip():
-        problems.append("the message text is empty")
-    if e.get("format", "text") not in FORMATS:
-        problems.append(f"unknown text format {e.get('format')!r}")
+    tp = template_problem(e, templates)
+    if tp:
+        problems.append(tp)
     esc = e.get("escalate_after") or 0
     if not 0 <= esc <= ESCALATE_MAX:
         problems.append(f"escalation: enter 0 (off) to {ESCALATE_MAX} days after the due date")
@@ -342,11 +386,41 @@ def load(path: Path) -> dict:
         except (TypeError, ValueError):
             old = DEFAULT_SEND_TIME
         data["entries"] = [normalize_entry(e, old) for e in raw.get("entries", []) if isinstance(e, dict)]
+        data["version"] = raw.get("version", 1)
+        pending = [e for e in data["entries"] if e.pop("_migrate", False)]
+        if pending:
+            _migrate(pending, templates_index(path))
     return data
 
 
+def _migrate(entries: list[dict], templates: dict[str, dict]) -> None:
+    """Reminders from before 3.0: identical to the linked template -> keep it; otherwise no template (manual)."""
+    for e in entries:
+        lg, t = e["legacy"], templates.get(e["template_id"])
+        if t and (t["subject"], t["body"].strip(), t["format"]) == (lg["subject"], lg["body"].strip(), lg["format"]):
+            e["legacy"] = None
+        else:
+            e["template_id"] = ""
+
+
+def migrate_file(path: Path) -> int:
+    """Write reminders.json in the 3.0 format once (load() migrates on the fly anyway). Returns how many reminders
+    need a template now."""
+    with LOCK:
+        if not Path(path).exists():
+            return 0
+        data = load(path)
+        if data.get("version", 1) >= 3:
+            return 0
+        save(path, data)
+        n = sum(1 for e in data["entries"] if not e["template_id"])
+        log.info("Reminders converted to version 3 (texts come from templates): %d of %d need a template",
+                 n, len(data["entries"]))
+        return n
+
+
 def save(path: Path, data: dict) -> None:
-    out = {"version": 2, "entries": [normalize_entry(e) for e in data.get("entries", [])]}
+    out = {"version": 3, "entries": [normalize_entry(e) for e in data.get("entries", [])]}
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".reminders-", suffix=".json")
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
@@ -547,10 +621,17 @@ def _values(e: dict, today: date, base_url: str | None) -> dict:
     left = days_left(e, today) or 0
     target = format_date(date.fromisoformat(e["target"])) if e.get("target") else "–"
     # "user_display" is not stored – it is the recipient's name, set per mail when sending / previewing
-    return {"name": e.get("name", ""), "customer": e.get("customer", ""),
-            "username": e.get("user_display") or "", "target": target, "days": str(left), "status": status_text(left),
-            "span": str(e.get("span", "")), "mailbox": e.get("mailbox", ""), "appinstance": app_name(), "applogo": "",
-            "link": f"{base_url.rstrip('/')}/reminders/{e.get('id', '')}" if base_url else ""}
+    values = {"name": e.get("name", ""), "customer": e.get("customer", ""),
+              "username": e.get("user_display") or "", "target": target, "days": str(left), "status": status_text(left),
+              "span": str(e.get("span", "")), "mailbox": e.get("mailbox", ""), "appinstance": app_name(), "applogo": "",
+              "link": f"{base_url.rstrip('/')}/reminders/{e.get('id', '')}" if base_url else "", "instructions": ""}
+    values["instructions"] = _instructions(e, values)
+    return values
+
+
+def _instructions(e: dict, values: dict) -> str:
+    """The reminder's instructions with the other placeholders filled in ({instructions} itself stays empty)."""
+    return _fill(str(e.get("instructions") or ""), {**values, "instructions": ""}).strip()
 
 
 def _de(iso: str | None) -> str:
@@ -582,6 +663,9 @@ def render_html(e: dict, today: date, base_url: str | None = None, logo_src: str
         src = logo_src or f"cid:{branding.LOGO_CID}"
         values["applogo"] = (f'<img src="{html_mod.escape(src)}" alt="{html_mod.escape(app_name())}" '
                              'style="max-height:64px;max-width:240px;border:0">')
+    # instructions are Markdown too: escaped like a value, then filled with the (escaped) values
+    values["instructions"] = _instructions({"instructions": html_mod.escape(str(e.get("instructions") or ""),
+                                                                            quote=False)}, values)
     source = re.sub(r"\n{3,}", "\n\n", _fill(e.get("body") or "", values)).strip()
     return HTML_FRAME.replace("{content}", markdown.markdown(source, extensions=MD_EXTENSIONS))
 
@@ -594,7 +678,8 @@ def render_mail(e: dict, today: date, base_url: str | None = None, preview: bool
 
 
 def uses_logo(e: dict) -> bool:
-    return "{" + branding.LOGO_PLACEHOLDER + "}" in (e.get("body") or "")
+    ph, body = "{" + branding.LOGO_PLACEHOLDER + "}", e.get("body") or ""
+    return ph in body or ("{instructions}" in body and ph in (e.get("instructions") or ""))
 
 
 def mail_attachments(e: dict) -> list[dict]:
@@ -637,23 +722,28 @@ class SendResult:
 
 class ReminderService:
     def __init__(self, graph, store, path: Path, mailboxes: list[str], base_url: str | None = None,
-                 recipients=None):
+                 recipients=None, templates=None):
         self.graph = graph
         self.store = store
         self.path = Path(path)
         self.mailboxes = mailboxes
         # () -> {id: recipient} of the recipient list (read fresh for every reminder, so changes apply right away)
         self.recipients = recipients or (lambda: {})
+        # () -> {id: template}, also read fresh for every reminder: a changed template applies to the next mail
+        self.templates = templates or (lambda: templates_index(self.path))
         self.base_url = base_url if base_url is not None else (os.environ.get("MAILROUTER_BASE_URL") or "").strip() or None
         self.last_escalated: list[str] = []
 
     def send(self, e: dict, today: date) -> list[str]:
         """One mail per recipient ({username} = their display name). Returns the addresses it went to; raises if it
         went to nobody. Single failures are collected in the error text."""
-        index = self.recipients()
-        problems = validate_entry(e, self.mailboxes, index)
+        index, tindex = self.recipients(), self.templates()
+        problems = validate_entry(e, self.mailboxes, index, tindex)
         if problems:
             raise ValueError("; ".join(problems))
+        e = resolve(e, tindex)
+        if not e["body"].strip():
+            raise ValueError("the text of the template is empty")
         sent, failed = [], []
         targets = [(a, n, False) for a, n in resolve_recipients(e, index)]
         if escalated(e, today):              # overdue long enough: the escalation recipients get it too

@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from mailrouter import customers as cs  # noqa: E402
+from mailrouter import reminder_templates as rt  # noqa: E402
 from mailrouter import reminders as rm  # noqa: E402
 from mailrouter.web import create_app  # noqa: E402
 
@@ -17,7 +18,8 @@ from mailrouter.web import create_app  # noqa: E402
 def test_placeholder_customer_in_text_and_html():
     e = rm.normalize_entry({"mailbox": "a@x.de", "name": "Wartung", "customer": "  ACME   <Ltd> ",
                             "target": (date(2026, 11, 29) + timedelta(days=3)).isoformat(), "span": 30,
-                            "recipients": "a@x.de", "body": "Kunde: {customer}"})
+                            "recipients": "a@x.de"})
+    e.update(subject="", body="Kunde: {customer}", format="text")          # as rm.resolve() gives it
     assert e["customer"] == "ACME <Ltd>"                                    # spaces normalised
     assert rm.render_body(e, date(2026, 11, 29)) == "Kunde: ACME <Ltd>\n"
     html = rm.render_html({**e, "format": "markdown"}, date(2026, 11, 29))
@@ -50,6 +52,10 @@ def app(tmp_path, monkeypatch):
     rc.save(tmp_path / rc.FILE_NAME, [{"id": "r1", "email": "it@x.de", "name": "IT", "visibility": "all"}])
     a = create_app(tmp_path / "config.yaml")
     a.config["TESTING"] = True
+    # the "Standard" template created on the first start (default for new reminders) – with a short test text
+    std = rt.load(tmp_path / rt.FILE_NAME)[0]
+    rt.upsert(tmp_path / rt.FILE_NAME, {**std, "body": "Für {customer}\n{instructions}"})
+    a.config["STD_TEMPLATE"] = std["id"]
     return a
 
 
@@ -72,7 +78,7 @@ def reminder_form(c, **kw):
     target = (rm.today_local() + timedelta(days=20)).isoformat()
     return {"_csrf": c.csrf, "mailbox": "a@x.de", "name": "SSL", "target": target, "span": "20", "send_time": "08:00",
             "start": "30", "step_before": ["30", "14", "7", "", ""], "step_every": ["7", "3", "1", "", ""], 
-            "recipient_ids": "r1", "body": "Für {customer}", "format": "text", "active": "on", **kw}
+            "recipient_ids": "r1", "template_id": c.application.config["STD_TEMPLATE"], "active": "on", **kw}
 
 
 def test_admin_keeps_the_list_everybody_uses_it(app, tmp_path):

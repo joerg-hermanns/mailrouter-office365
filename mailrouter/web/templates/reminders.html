@@ -44,6 +44,7 @@
       <option value="active">active only</option>
       <option value="inactive">disabled only</option>
       <option value="error">with errors</option>
+      <option value="tag:notemplate">needs a template</option>
     </select>
     <select id="rule-customer" title="Show only the reminders of one customer">
       <option value="">all customers</option>
@@ -74,7 +75,7 @@
         <span class="muted small sub-count">{{ cg.rows|length }} reminder{{ '' if cg.rows|length == 1 else 's' }}</span></td></tr>
     {% for r in cg.rows %}{% set e = r.e %}
       {% set due_de = e.target[8:10] ~ '.' ~ e.target[5:7] ~ '.' ~ e.target[:4] if e.target else '' %}
-      {% set search = [e.name, e.customer, r.targets|map('join', ' ')|join(' '), e.body, e.target, due_de, r.status, e.send_time,
+      {% set search = [e.name, e.customer, r.targets|map('join', ' ')|join(' '), e.instructions, r.template.name if r.template else '', e.target, due_de, r.status, e.send_time,
                        e.span|string ~ ' days', e.done_by]|select|join(' ')|lower %}
       {% set due = [] %}
       {% if r.left is not none %}
@@ -82,12 +83,14 @@
         {% if 0 <= r.left <= 7 %}{% set _ = due.append('soon') %}{% endif %}
         {% if r.in_window %}{% set _ = due.append('window') %}{% else %}{% set _ = due.append('later') %}{% endif %}
       {% endif %}
+      {% if not r.template %}{% set _ = due.append('notemplate') %}{% endif %}
       <tr class="rule-row {{ 'inactive' if not e.active }} {{ 'has-error' if r.problems or e.last_error }}" data-search="{{ search }}"
           data-customer="{{ cg.key }}"
           data-state="{{ 'active' if e.active else 'inactive' }}" data-error="{{ '1' if r.problems or e.last_error else '' }}"
           data-tags="{{ due|join(' ') }}">
         <td class="main"><a href="{{ url_for('reminder_edit', entry_id=e.id) }}"><strong>{{ e.name }}</strong></a>
           {% if not e.active %}<span class="pill muted">disabled</span>{% endif %}
+          {% if r.template %}<div class="muted small" title="subject and text come from this template">📄 {{ r.template.name }}</div>{% endif %}
           {% if r.problems %}<div class="err-text small">⚠ {{ r.problems|join('; ') }}</div>{% endif %}
           {% if e.last_error %}<div class="err-text small">⚠ last mail failed: {{ e.last_error }}</div>{% endif %}
           {% if e.done_at %}<div class="muted small">last done {{ e.done_at|dt }}{{ ' by ' ~ e.done_by if e.done_by }}</div>{% endif %}</td>
@@ -143,11 +146,12 @@
     <p class="small">A CSV file (separated by <code>;</code> or <code>,</code>) or an Excel file, one reminder per row.
       Columns (German names work too): <code>mailbox</code>, <code>name</code>, <code>customer</code>, <code>due</code>
       (DD.MM.YYYY), <code>span</code> (days), <code>send time</code>, <code>recipients</code>, optional <code>start</code>,
-      <code>subject</code>, <code>text</code>.</p>
+      <code>template</code> (name), <code>instructions</code>.</p>
     <ul class="small muted">
       <li>Recipients must be in the <em>Mail recipients</em> list (by e-mail address) and available to you.</li>
       <li>Without <code>mailbox</code> the reminders go to your mailbox if you have exactly one.</li>
-      <li>Without <code>text</code> the default text is used; the schedule is the default one.</li>
+      <li>Without <code>template</code> the default template is used; the schedule is the default one. Subject and
+        text come from the template – a former <code>text</code> column becomes the instructions.</li>
       <li>Rows with errors are skipped and listed – the others are imported.</li>
     </ul>
     <p><a href="{{ url_for('reminders_import_sample') }}">Download a sample file</a></p>

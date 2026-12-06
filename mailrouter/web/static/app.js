@@ -397,6 +397,10 @@ const MR = (() => {
       return String(words[`${kind}_${c}`] || '').split('{n}').join(String(Math.abs(n)));
     };
     const tag = (n) => worded('subject', n);
+    const tplSel = document.getElementById('template-select');
+    let tpls = [];
+    try { tpls = JSON.parse((document.getElementById('tpl-data') || {}).textContent || '[]'); } catch (e) { tpls = []; }
+    const tplSubject = () => { const t = tplSel && tpls.find((x) => x.id === tplSel.value); return t ? (t.subject || '') : ''; };
     const show = () => {
       const n = left();
       if (n === null) { info.textContent = ''; return; }
@@ -407,7 +411,7 @@ const MR = (() => {
         : `Due on ${de} – ${n} day(s) from today. ` +
           (n <= s ? 'Reminders start at the next send time.' : `Reminders start on ${fmt(parse(target.value) - s * DAY).split('-').reverse().join('.')}.`);
       if (preview) {
-        const own = (subj && subj.value.trim()) || '';
+        const own = tplSubject().trim();
         const status = worded('status', n);
         const [yy, mm, dd] = target.value.split('-');
         const shown = String(words.date_format || '%d.%m.%Y').replace('%Y', yy).replace('%m', mm).replace('%d', dd);
@@ -416,9 +420,8 @@ const MR = (() => {
           : `${name.value || 'Name'} [${tag(n)}]`;
       }
     };
-    const subj = document.getElementById('subject-input');
     const cust = document.querySelector('input[name=customer]');
-    if (subj) subj.addEventListener('input', show);
+    if (tplSel) tplSel.addEventListener('change', show);
     if (cust) cust.addEventListener('input', show);
     target.addEventListener('input', () => {
       const n = left();
@@ -434,20 +437,9 @@ const MR = (() => {
 
     markdownHelp();
     mailPreview(document.getElementById('reminderform'));
-    templatePicker();
+    templateSelect(tpls);
     recipientPicker();
     scheduleCheck(show);
-    const reset = document.getElementById('reset-body');
-    if (reset) reset.addEventListener('click', (ev) => {
-      ev.preventDefault();
-      const tpl = document.getElementById('default-body');
-      document.querySelector('textarea[name=body]').value = tpl.innerHTML
-        .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
-      const sel = document.getElementById('body-format');
-      if (sel && tpl.dataset.format) { sel.value = tpl.dataset.format; sel.dispatchEvent(new Event('change')); }
-      const subj = document.getElementById('subject-input');
-      if (subj) { subj.value = tpl.dataset.subject || ''; subj.dispatchEvent(new Event('input', { bubbles: true })); }
-    });
     show();
   }
 
@@ -671,89 +663,30 @@ const MR = (() => {
     if (formatSel && help) formatSel.addEventListener('change', () => help.classList.toggle('hidden', formatSel.value !== 'markdown'));
   }
 
-  /* reminder form: pick a template (search + list) and copy its text into the reminder with "Use template" */
-  function templatePicker() {
-    const data = document.getElementById('tpl-data');
-    const sel = document.getElementById('tpl-select');
-    if (!data || !sel) return;
-    const templates = JSON.parse(data.textContent || '[]');
-    const search = document.getElementById('tpl-search');
-    const use = document.getElementById('tpl-use');
-    const info = document.getElementById('tpl-info');
-    const body = document.querySelector('textarea[name=body]');
-    const subject = document.getElementById('subject-input');
-    const link = document.getElementById('template-id');
-    const linkInfo = document.getElementById('tpl-linked');
-    const formatSel = document.getElementById('body-format');
-    const render = () => {
-      const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
-      const keep = sel.value;
-      sel.innerHTML = '';
-      templates.filter((t) => words.every((w) => `${t.name} ${t.body} ${t.owner}`.toLowerCase().includes(w)))
-        .forEach((t) => {
-          const o = document.createElement('option');
-          o.value = t.id;
-          o.textContent = `${t.name}  ·  ${t.format === 'markdown' ? 'Markdown' : 'Text'}  ·  ${t.owner}`;
-          sel.appendChild(o);
-        });
-      if ([...sel.options].some((o) => o.value === keep)) sel.value = keep;
-      else if (sel.options.length === 1) sel.selectedIndex = 0;
-      if (!sel.options.length) {
-        const o = document.createElement('option');
-        o.disabled = true;
-        o.textContent = 'No template matches the search';
-        sel.appendChild(o);
-      }
-      update();
-    };
-    const current = () => templates.find((t) => t.id === sel.value);
+  /* reminder form: the template the mail comes from – link to it, hint when it has no {instructions}, Markdown help
+     for Markdown templates; "Copy into the instructions" takes the text from before 3.0 */
+  function templateSelect(tpls) {
+    const sel = document.getElementById('template-select');
+    if (!sel) return;
+    const open = document.getElementById('tpl-open');
+    const noInstr = document.getElementById('tpl-no-instr');
+    const help = document.getElementById('md-help');
     const update = () => {
-      const t = current();
-      use.disabled = !t;
-      info.textContent = t ? `“${t.name}” – ${t.body.replace(/\s+/g, ' ').slice(0, 140)}${t.body.length > 140 ? ' …' : ''}`
-        : 'Choose a template – “Use template” replaces subject, text and text format above.';
+      const t = tpls.find((x) => x.id === sel.value);
+      if (open) { open.classList.toggle('hidden', !t); if (t) open.href = open.dataset.base + t.id; }
+      if (noInstr) noInstr.classList.toggle('hidden', !t || t.instructions);
+      if (help) help.classList.toggle('hidden', !t || t.format !== 'markdown');
     };
-    const apply = () => {
-      const t = current();
-      if (!t) return;
-      const cur = body.value.trim();
-      const curSubj = subject ? subject.value.trim() : '';
-      if (((cur && cur !== t.body.trim()) || (curSubj && curSubj !== (t.subject || '')))
-          && !window.confirm(`Replace the current subject and text with the template “${t.name}”?`)) return;
-      body.value = t.body;
-      if (subject) { subject.value = t.subject || ''; subject.dispatchEvent(new Event('input')); }
-      if (formatSel) { formatSel.value = t.format; formatSel.dispatchEvent(new Event('change')); }
-      body.dispatchEvent(new Event('input'));
-      if (link) link.value = t.id;
-      if (linkInfo) { linkInfo.querySelector('.tpl-linked-name').textContent = t.name; linkInfo.classList.remove('hidden'); }
-      info.textContent = `Template “${t.name}” copied into subject and text – save the reminder to keep it.`;
-    };
-    search.addEventListener('input', render);
-    search.addEventListener('keydown', (ev) => {
-      if (ev.key === 'ArrowDown') { ev.preventDefault(); sel.focus(); if (sel.selectedIndex < 0) sel.selectedIndex = 0; update(); }
-      if (ev.key === 'Enter') { ev.preventDefault(); apply(); }
-      if (ev.key === 'Escape') { search.value = ''; render(); }
-    });
     sel.addEventListener('change', update);
-    sel.addEventListener('dblclick', apply);
-    sel.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); apply(); } });
-    use.addEventListener('click', apply);
-    const unlink = document.getElementById('tpl-unlink');
-    if (unlink) unlink.addEventListener('click', (ev) => {
-      ev.preventDefault();
-      link.value = '';
-      linkInfo.classList.add('hidden');
-      link.dispatchEvent(new Event('change', { bubbles: true }));
+    update();
+    const copy = document.getElementById('legacy-copy');
+    if (copy) copy.addEventListener('click', () => {
+      const ta = document.querySelector('textarea[name=instructions]');
+      const old = document.getElementById('legacy-body').textContent.trim();
+      if (ta.value.trim() && !window.confirm('Replace the current instructions with the former text?')) return;
+      ta.value = old;
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    render();
-  }
-
-  /* settings page: default text for new reminders (own form with help, preview and reset) */
-  function reminderDefaultForm() {
-    const form = document.getElementById('reminderdefaultform');
-    if (!form) return;
-    markdownHelp();
-    mailPreview(form);
   }
 
   /* template form: user list only for "chosen users", with a search */
@@ -1043,7 +976,7 @@ const MR = (() => {
   wordingForm();
 
   return { senderDetails, pollStatus, ruleForm, folderPickers, loadFolders, ruleTest, logViewer, settingsPage,
-           ruleFilter, reminderForm, templateForm, reminderDefaultForm, visibilityUsers, conditionEditor };
+           ruleFilter, reminderForm, templateForm, visibilityUsers, conditionEditor };
 })();
 
 /* clickable placeholders: insert "{name}" etc. at the cursor position of the field they belong to */

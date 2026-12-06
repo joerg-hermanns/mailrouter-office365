@@ -138,8 +138,9 @@ def test_template_picker_in_reminder_form_shows_only_usable_templates(people, tm
     save_tpl(anna, tpl_name="Shared", visibility="all", body="Bitte {name} erledigen", format="text")
     form = ben.get("/reminders/new").get_data(as_text=True)
     data = json.loads(re.search(r'<script type="application/json" id="tpl-data">(.*?)</script>', form, re.S).group(1))
-    assert [t["name"] for t in data] == ["Shared"] and data[0]["format"] == "text"
-    assert 'id="tpl-use"' in form and 'id="tpl-search"' in form
+    # "Standard" (created on the first start, available to all) and anna's shared one – not her private one
+    assert [t["name"] for t in data] == ["Shared", "Standard"] and data[0]["format"] == "text"
+    assert 'id="template-select"' in form and "Anna private" not in form
     own = anna.get("/reminders/new").get_data(as_text=True)
     raw = re.search(r'id="tpl-data">(.*?)</script>', own, re.S).group(1)
     assert "<b>" not in raw and "Anna private" in raw                     # HTML inside JSON is escaped
@@ -178,7 +179,7 @@ def test_template_subject_is_stored_and_offered(people, tmp_path):
     form = anna.get("/reminders/new").get_data(as_text=True)
     data = json.loads(re.search(r'id="tpl-data">(.*?)</script>', form, re.S).group(1))
     assert data[0]["subject"] == "Zertifikat {name}"
-    assert 'name="template_id"' in form
+    assert '<select name="template_id" id="template-select" required>' in form
 
 
 def test_reminder_remembers_its_template(people, tmp_path):
@@ -188,43 +189,106 @@ def test_reminder_remembers_its_template(people, tmp_path):
     tid, secret = templates(tmp_path)["Cert"]["id"], templates(tmp_path)["Secret"]["id"]
     rc.save(tmp_path / rc.FILE_NAME, [{"id": "r1", "email": "it@x.de", "name": "IT Team", "visibility": "all"}])
     base = {"_csrf": anna.csrf, "name": "R1", "mailbox": "a@x.de", "target": "2099-01-01", "span": "30",
-            "send_time": "08:00", "start": "30", "step_before": ["30"], "step_every": ["7"], "body": "x",
-            "format": "text", "subject": "S", "active": "on", "recipient_ids": "r1"}
+            "send_time": "08:00", "start": "30", "step_before": ["30"], "step_every": ["7"],
+            "instructions": "nur für R1", "active": "on", "recipient_ids": "r1"}
     r = anna.post("/reminders/new", data={**base, "template_id": tid})
     assert r.status_code == 302, r.get_data(as_text=True)
     e = reminders(tmp_path)["R1"]
-    assert e["template_id"] == tid
-    assert "Based on the template" in anna.get(f"/reminders/{e['id']}").get_data(as_text=True)
-    # a template the user may not use cannot be linked
+    assert e["template_id"] == tid and e["instructions"] == "nur für R1"
+    page = anna.get(f"/reminders/{e['id']}").get_data(as_text=True)
+    assert f'<option value="{tid}" selected>Cert' in page and "Open the chosen template" in page
+    # a template is required, and a template the user may not use cannot be chosen
+    r = anna.post("/reminders/new", data={**base, "name": "R0", "template_id": ""})
+    assert r.status_code == 400 and "no template chosen" in r.get_data(as_text=True)
     r = ben.post("/reminders/new", data={**base, "_csrf": ben.csrf, "name": "R2", "template_id": secret})
-    assert r.status_code == 302 and reminders(tmp_path)["R2"]["template_id"] == ""
+    assert r.status_code == 400 and "R2" not in reminders(tmp_path)
 
 
-def test_update_reminders_from_template(people, tmp_path):
+def test_changed_template_changes_all_its_reminders_and_cannot_be_deleted_while_used(people, tmp_path):
+    from datetime import date
     anna, admin = people["anna"], people["admin"]
-    save_tpl(anna, tpl_name="Cert", subject="New {name}", body="new text", format="text", visibility="all")
+    save_tpl(anna, tpl_name="Cert", subject="New {name}", body="Text: {instructions}", format="text", visibility="all")
     t = templates(tmp_path)["Cert"]
     put_reminders(tmp_path,
-                  {"name": "A", "mailbox": "a@x.de", "subject": "old", "body": "old", "format": "markdown",
-                   "template_id": t["id"]},
-                  {"name": "B", "mailbox": "b@x.de", "subject": "old", "body": "old", "template_id": t["id"]},
-                  {"name": "C", "mailbox": "a@x.de", "subject": "old", "body": "old"})
+                  {"name": "A", "mailbox": "a@x.de", "template_id": t["id"], "instructions": "A {customer}",
+                   "customer": "ACME"},
+                  {"name": "B", "mailbox": "b@x.de", "template_id": t["id"]},
+                  {"name": "C", "mailbox": "a@x.de", "template_id": ""})
+    mail = lambda e: rm.render_body(rm.resolve(e, rm.templates_index(tmp_path / rm.FILE_NAME)), date(2098, 12, 1))
+    subj = lambda e: rm.subject(rm.resolve(e, rm.templates_index(tmp_path / rm.FILE_NAME)), date(2098, 12, 1))
+    a = reminders(tmp_path)["A"]
+    assert mail(a) == "Text: A ACME\n" and subj(a) == "New A"
     page = anna.get(f"/reminders/templates/{t['id']}").get_data(as_text=True)
     assert 'id="linked"' in page and ">A</a>" in page and ">B</a>" not in page   # anna can't see b@x.de
-    assert "Update 1 reminder" in page
-    r = anna.post(f"/reminders/templates/{t['id']}/apply", data={"_csrf": anna.csrf})
+    assert "A ACME" not in page and "A {customer}" in page and "Update" not in page and "apply right away" in page
+    assert anna.post(f"/reminders/templates/{t['id']}/apply", data={"_csrf": anna.csrf}).status_code in (404, 405)
+    # changing the template changes the next mail of every reminder based on it
+    r = save_tpl(admin, _url=f"/reminders/templates/{t['id']}", tpl_name="Cert", subject="V2 {name}",
+                 body="V2 – {instructions}", format="text", visibility="all")
     assert r.status_code == 302
     got = reminders(tmp_path)
-    assert (got["A"]["subject"], got["A"]["body"], got["A"]["format"]) == ("New {name}", "new text", "text")
-    assert got["A"]["history"][0]["event"] == "changed" and "from template" in got["A"]["history"][0]["text"]
-    assert got["B"]["body"] == "old" and got["C"]["body"] == "old"           # not visible / not linked
-    # admins reach every mailbox; "save and update" applies the changed template right away
-    r = save_tpl(admin, _url=f"/reminders/templates/{t['id']}", tpl_name="Cert", subject="V2", body="v2",
-                 format="text", visibility="all", then="apply")
-    assert r.status_code == 302
-    got = reminders(tmp_path)
-    assert got["A"]["subject"] == got["B"]["subject"] == "V2" and got["C"]["subject"] == "old"
-    # read-only users may not run it
-    assert people["ro"].post(f"/reminders/templates/{t['id']}/apply", data={"_csrf": people["ro"].csrf}).status_code == 403
+    assert mail(got["A"]) == "V2 – A ACME\n" and subj(got["B"]) == "V2 B" and "subject" not in got["A"]
+    # a template in use cannot be deleted
+    r = anna.post(f"/reminders/templates/{t['id']}/delete", data={"_csrf": anna.csrf}, follow_redirects=True)
+    assert "is used by 2 reminders" in r.get_data(as_text=True) and "Cert" in templates(tmp_path)
+    put_reminders(tmp_path, {"name": "C", "mailbox": "a@x.de", "template_id": ""})
+    assert anna.post(f"/reminders/templates/{t['id']}/delete", data={"_csrf": anna.csrf}).status_code == 302
+    assert "Cert" not in templates(tmp_path)
     # the list shows how many reminders use a template
-    assert f"/reminders/templates/{t['id']}#linked" in anna.get("/reminders/templates").get_data(as_text=True)
+    std = templates(tmp_path)["Standard"]
+    put_reminders(tmp_path, {"name": "D", "mailbox": "a@x.de", "template_id": std["id"]})
+    assert f"/reminders/templates/{std['id']}#linked" in anna.get("/reminders/templates").get_data(as_text=True)
+
+
+def test_switch_to_templates_in_3_0(tmp_path, monkeypatch):
+    """Reminders with an own text identical to their template keep it; all others need a template (manual);
+    the former default text of the settings becomes the template "Standard"."""
+    import json
+    monkeypatch.setenv("MAILROUTER_WEB_PASSWORD", "secret")
+    (tmp_path / "config.yaml").write_text(
+        "graph: {tenant_id: t, client_id: c, client_secret: s}\nmailboxes: [a@x.de]\n", encoding="utf-8")
+    (tmp_path / "settings.json").write_text(json.dumps({"reminder_default": {
+        "subject": "Def {name}", "body": "Default text", "format": "markdown"}}), encoding="utf-8")
+    rt.save(tmp_path / rt.FILE_NAME, [{"id": "t1", "name": "Cert", "subject": "S", "body": "Same text\n",
+                                       "format": "text", "owner": "anna", "visibility": "all"}])
+    rc.save(tmp_path / rc.FILE_NAME, [{"id": "r1", "email": "it@x.de", "name": "IT Team", "visibility": "all"}])
+    old = {"mailbox": "a@x.de", "target": "2099-01-01", "span": 30, "recipient_ids": ["r1"], "start": 30,
+           "steps": [{"before": 30, "every": 7}]}
+    (tmp_path / rm.FILE_NAME).write_text(json.dumps({"version": 2, "entries": [
+        {**old, "id": "x", "name": "Same", "subject": "S", "body": "Same text", "format": "text", "template_id": "t1"},
+        {**old, "id": "y", "name": "Differs", "subject": "S", "body": "Own text", "format": "text", "template_id": "t1"},
+        {**old, "id": "z", "name": "Free", "subject": "", "body": "Free text", "format": "markdown"}]}),
+        encoding="utf-8")
+    app = create_app(tmp_path / "config.yaml")
+    app.config["TESTING"] = True
+
+    settings = json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))
+    std = templates(tmp_path)["Standard"]
+    assert (std["subject"], std["body"], std["format"], std["visibility"]) == ("Def {name}", "Default text",
+                                                                               "markdown", "all")
+    assert settings["reminder_default_template"] == std["id"] and "reminder_default" not in settings
+    raw = json.loads((tmp_path / rm.FILE_NAME).read_text(encoding="utf-8"))
+    assert raw["version"] == 3 and all("body" not in e for e in raw["entries"])
+    got = reminders(tmp_path)
+    assert got["Same"]["template_id"] == "t1" and got["Same"]["legacy"] is None
+    assert got["Differs"]["template_id"] == "" and got["Differs"]["legacy"]["body"] == "Own text"
+    assert got["Differs"]["legacy"]["template_id"] == "t1"
+    assert got["Free"]["template_id"] == "" and got["Free"]["legacy"]["format"] == "markdown"
+
+    admin = login(app, "admin", "secret")
+    page = admin.get("/reminders").get_data(as_text=True)
+    assert page.count("no template chosen") == 2
+    form = admin.get("/reminders/y").get_data(as_text=True)
+    assert 'id="legacy-text"' in form and "Own text" in form and "/reminders/templates/t1" in form
+    r = admin.post("/reminders/y", data={"_csrf": admin.csrf, "name": "Differs", "mailbox": "a@x.de",
+                                         "target": "2099-01-01", "span": "30", "send_time": "08:00", "start": "30",
+                                         "step_before": ["30"], "step_every": ["7"], "recipient_ids": "r1",
+                                         "active": "on", "template_id": "t1", "instructions": "Own text"})
+    assert r.status_code == 302
+    got = reminders(tmp_path)["Differs"]
+    assert got["template_id"] == "t1" and got["legacy"] is None and got["instructions"] == "Own text"
+    assert "template" in got["history"][0]["text"] and "instructions" in got["history"][0]["text"]
+    # a second start changes nothing
+    create_app(tmp_path / "config.yaml")
+    assert [t["name"] for t in rt.load(tmp_path / rt.FILE_NAME)].count("Standard") == 1
+    assert reminders(tmp_path)["Differs"]["template_id"] == "t1"

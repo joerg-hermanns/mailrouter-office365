@@ -33,7 +33,7 @@
     <label class="mt">Subject
       <input name="subject" id="subject-input" value="{{ t.subject }}" maxlength="255"
              placeholder="empty = {{ subject_hint }}" autocomplete="off">
-      <small>Taken into the reminder together with the text. Empty = the reminder's name with the days left.</small>
+      <small>Used by every reminder based on this template. Empty = the reminder's name with the days left.</small>
     </label>
     {% with ph_field="subject", ph_items=subject_placeholders %}{% include "_placeholder_chips.html" %}{% endwith %}
     <div class="section-head mt">
@@ -48,7 +48,10 @@
       <textarea name="body" rows="14" required>{{ t.body }}</textarea>
     </label>
     {% with ph_field="body", ph_items=placeholders %}{% include "_placeholder_chips.html" %}{% endwith %}
-    <small class="muted ph-help">Click a placeholder to insert it at the cursor; point at it to see what it stands for.</small>
+    <small class="muted ph-help">Click a placeholder to insert it at the cursor; point at it to see what it stands for.
+      <code>{instructions}</code> is the text entered in each reminder – put it where reminder-specific details belong.</small>
+    {% if not is_new and linked %}<p class="small warn-text">Changes apply right away to the next mail of all
+      {{ linked|length }} reminder{{ '' if linked|length == 1 else 's' }} based on this template.</p>{% endif %}
     {% include "_markdown_help.html" %}
   </section>
 
@@ -73,9 +76,7 @@
   <div class="form-actions">
     <a class="btn ghost" href="{{ url_for('tpl_list') }}">{{ 'Back' if readonly else 'Cancel' }}</a>
     {% if not readonly %}
-      {% if linked %}<button class="btn" name="then" value="apply"
-        data-confirm-click="Save the template and take subject and text into {{ linked|selectattr('editable')|list|length }} reminder(s) based on it? Their current subject and text are replaced.">Save and update {{ linked|length }} reminder{{ '' if linked|length == 1 else 's' }}</button>{% endif %}
-      <button class="btn primary">Save</button>
+      <button class="btn primary" {% if linked %}data-confirm-click="Save the template? The next mail of {{ linked|length }} reminder{{ '' if linked|length == 1 else 's' }} based on it uses the changed subject and text."{% endif %}>Save</button>
     {% endif %}
   </div>
 </form>
@@ -84,31 +85,21 @@
 <section class="card flush" id="linked">
   <div class="group-head"><h2>Reminders based on this template
     <span class="muted group-count">{{ linked|length }} reminder{{ '' if linked|length == 1 else 's' }}</span></h2>
-    {% set n_edit = linked|selectattr('editable')|list|length %}
-    {% if n_edit %}
-    <form method="post" action="{{ url_for('tpl_apply', template_id=t.id) }}"
-          data-confirm="Take subject and text of “{{ t.name }}” into {{ n_edit }} reminder{{ '' if n_edit == 1 else 's' }}? Their current subject and text are replaced.">
-      <input type="hidden" name="_csrf" value="{{ csrf }}">
-      <button class="btn small primary">⟳ Update {{ n_edit }} reminder{{ '' if n_edit == 1 else 's' }} from the template</button>
-    </form>
-    {% endif %}
   </div>
   {% if linked %}
   <table class="table compact">
-    <thead><tr><th>Reminder</th><th class="fit">Mailbox</th><th class="fit">Customer</th><th class="fit">State</th></tr></thead>
+    <thead><tr><th>Reminder</th><th class="fit">Mailbox</th><th class="fit">Customer</th><th class="fit">Instructions</th></tr></thead>
     <tbody>
     {% for e in linked %}
-      {% set same = e.subject == t.subject and e.body == t.body and e.format == t.format %}
       <tr><td><a href="{{ url_for('reminder_edit', entry_id=e.id) }}">{{ e.name }}</a></td>
         <td class="fit small">{{ e.mailbox }}</td><td class="fit small">{{ e.customer or '–' }}</td>
-        <td class="fit">{% if not e.editable %}<span class="pill muted" title="you may not change reminders of this mailbox">read-only</span>
-          {% elif same %}<span class="pill ok">up to date</span>{% else %}<span class="pill warn">differs</span>{% endif %}</td></tr>
+        <td class="fit small">{% if e.instructions %}{{ e.instructions|truncate(60) }}{% else %}<span class="muted">–</span>{% endif %}</td></tr>
     {% endfor %}
     </tbody>
   </table>
   {% else %}
-  <p class="muted" style="padding:0 16px 14px">No reminder uses this template yet. In a reminder, pick it under
-    <em>Message → Use a template</em> – the reminder then remembers the template and can be updated from here.</p>
+  <p class="muted" style="padding:0 16px 14px">No reminder uses this template yet. In a reminder, choose it under
+    <em>Message → Template</em>. Only templates that no reminder uses can be deleted.</p>
   {% endif %}
 </section>
 {% endif %}

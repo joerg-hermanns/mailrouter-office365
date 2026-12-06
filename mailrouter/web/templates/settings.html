@@ -213,47 +213,22 @@
     <button class="btn primary">Save settings</button></div>
 </form>
 
-<form method="post" action="{{ url_for('settings_reminder_text') }}" id="reminderdefaultform" data-tab="reminders">
+<form method="post" action="{{ url_for('settings_reminder_template') }}" data-tab="reminders">
   <input type="hidden" name="_csrf" value="{{ csrf }}">
-  {# example values for the preview only #}
-  <input type="hidden" name="name" value="Example reminder">
-  <input type="hidden" name="customer" value="Example Customer Ltd">
-  <input type="hidden" name="target" value="{{ sample_target }}">
-  <input type="hidden" name="span" value="30">
-  <input type="hidden" name="mailbox" value="{{ c.mailbox }}">
-  <input type="hidden" name="sample" value="1">
-  <section class="card" id="reminder-default">
-    <div class="section-head">
-      <h2>Default subject and text for new reminders</h2>
-      {% if rd.custom %}<span class="pill ok">changed</span>{% else %}<span class="pill muted">built-in text</span>{% endif %}
-    </div>
-    <p class="muted small">Pre-filled in every new reminder (also in the Excel import when a row has no own subject and
-      text) and used by “restore the default subject and text” in the reminder form. Existing reminders keep theirs.
-      Saved separately from the settings above.</p>
-    <label>Subject
-      <input name="subject" id="subject-input" value="{{ rd.subject }}" maxlength="255"
-             placeholder="empty = {{ subject_hint }}" autocomplete="off">
-      <small>Empty = the reminder's name with the days left.</small>
+  <section class="card form-rows" id="reminder-default">
+    <h2>Default template for new reminders</h2>
+    <p class="muted small">Every reminder mail is based on a template – subject, text and text format come from it, the
+      reminder adds its own <em>instructions</em> (placeholder <code>{instructions}</code>). This template is pre-selected
+      in new reminders and used by the Excel import for rows without a <code>template</code> column.
+      <a href="{{ url_for('tpl_list') }}">Manage templates</a></p>
+    <label class="inline-select">Default template
+      <select name="template_id">
+        <option value="">– none (choose every time) –</option>
+        {% for t in all_templates %}<option value="{{ t.id }}" {{ 'selected' if t.id == default_tpl }}>{{ t.name }} · {{ t.owner }}{{ '' if t.visibility == 'all' else ' (not available to all users)' }}</option>{% endfor %}
+      </select>
     </label>
-    {% with ph_field="subject", ph_items=subject_placeholders %}{% include "_placeholder_chips.html" %}{% endwith %}
-    <div class="section-head">
-      <label class="inline-select">Text format
-        <select name="format" id="body-format">
-          {% for k, v in formats.items() %}<option value="{{ k }}" {{ 'selected' if rd.format == k }}>{{ v }}</option>{% endfor %}
-        </select>
-      </label>
-      <button type="button" class="btn small" id="preview-btn" data-url="{{ url_for('reminder_preview') }}" data-id="">👁 Preview</button>
-    </div>
-    <label>Text
-      <textarea name="body" rows="12" required>{{ rd.body }}</textarea>
-    </label>
-    {% with ph_field="body", ph_items=placeholders %}{% include "_placeholder_chips.html" %}{% endwith %}
-    <small class="muted ph-help">Click a placeholder to insert it at the cursor; point at it to see what it stands for.</small>
-    {% set t = rd %}{% include "_markdown_help.html" %}
     <div class="form-actions mt">
-      {% if rd.custom %}<button class="btn ghost" name="action" value="reset" formnovalidate
-              data-confirm-click="Reset the default subject and text to the built-in ones?">Reset to built-in text</button>{% endif %}
-      <button class="btn primary" name="action" value="save">Save default subject and text</button>
+      <button class="btn primary">Save default template</button>
     </div>
   </section>
 </form>
@@ -414,4 +389,4 @@
 <div class="card"><p>The configuration could not be loaded. Please check config.yaml and the environment variables and restart the container.</p></div>
 {% endif %}
 {% endblock %}
-{% block scripts %}<script>MR.settingsPage(); MR.loadFolders('folders'); MR.reminderDefaultForm();</script>{% endblock %}
+{% block scripts %}<script>MR.settingsPage(); MR.loadFolders('folders');</script>{% endblock %}

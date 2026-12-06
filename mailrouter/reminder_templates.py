@@ -6,6 +6,9 @@
 
 Who sees a template (and may use it in a reminder): the owner, administrators, and – depending on the visibility –
 everybody or the chosen users. Only the owner and administrators may change or delete it.
+
+Every reminder is based on exactly one template: subject, text and format are taken from it when a mail is sent, so a
+changed template changes all its reminders. A template that is still used by a reminder cannot be deleted.
 """
 from __future__ import annotations
 
@@ -130,9 +133,15 @@ def sort_key(t: dict):
     return t.get("name", "").lower()
 
 
-def apply_to(e: dict, t: dict) -> list[str]:
-    """Take subject, text and text format of template t into reminder e; returns the changed field labels."""
-    changed = [label for k, label in (("subject", "subject"), ("body", "text"), ("format", "format"))
-               if e.get(k) != t.get(k)]
-    e["subject"], e["body"], e["format"], e["template_id"] = t["subject"], t["body"], t["format"], t["id"]
-    return changed
+STANDARD_NAME = "Standard"
+
+
+def create_standard(path: Path, owner: str, subject: str, body: str, fmt: str) -> dict:
+    """The template "Standard" (available to all users) – created once when reminders switched to templates (3.0),
+    from the former default text of the settings or the built-in one."""
+    name, n = STANDARD_NAME, 2
+    names = {t["name"].lower() for t in load(path)}
+    while name.lower() in names:
+        name, n = f"{STANDARD_NAME} {n}", n + 1
+    return upsert(path, {**new_template(owner), "name": name, "subject": subject, "body": body,
+                         "format": fmt if fmt in FORMATS else "text", "visibility": "all"})

@@ -2,6 +2,29 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 3.0.0 – 2026-12-06
+**Every reminder mail is based on a template; reminder-specific text goes into the instructions**
+- A reminder no longer has its own subject, text and format. It **must** be based on a template (*Message →
+  Template*), and subject, text and format are taken from the template **when the mail is sent** – a changed template
+  changes the next mail of all its reminders. Updating reminders from a template (*⟳ Update reminders*, *Save and
+  update*) is gone, it is no longer needed.
+- New field **Instructions** in the reminder: a text for this reminder only, placeholder **`{instructions}`** in the
+  template (may contain the other placeholders; Markdown in Markdown templates). The form warns when the chosen
+  template has no `{instructions}`; so does the preview.
+- Settings → *Reminder defaults*: the default subject and text are replaced by a **default template** for new
+  reminders and the import.
+- A template that is still used by a reminder – or is the default template – **cannot be deleted**. The template page
+  lists its reminders with their instructions.
+- Import: new columns `template`/`Vorlage` (by name, otherwise the default template) and `instructions`/`Anweisungen`;
+  a former `text` column becomes the instructions, `subject`/`format` columns are ignored (with a note).
+- Reminder list: the template of each reminder is shown; new filter **needs a template**.
+- The built-in text (and so the template “Standard” on new installations) contains `{instructions}`.
+- **Upgrade from 2.x (manual assignment):** reminders whose text was identical to their linked template keep it; all
+  others have no template and **send nothing until one is chosen** (shown as “no template chosen”, filter *needs a
+  template*; their former subject and text stay visible in the form, with *Copy into the instructions*). The former
+  default text of the settings – or the built-in one if there were no templates – becomes the template **Standard**
+  (all users) and the default template. `reminders.json` is written as version 3.
+
 ## 2.24.0 – 2026-12-06
 **Wording of the days left and date format configurable (reminders in other languages)**
 - Settings → *Reminder defaults* → new card **Wording of the days left**: the texts for several days left, one day

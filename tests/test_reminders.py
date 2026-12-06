@@ -12,6 +12,7 @@ sys.path.insert(0, str(ROOT))
 
 from mailrouter import customers as cs  # noqa: E402
 from mailrouter import recipients as rc  # noqa: E402
+from mailrouter import reminder_templates as rt  # noqa: E402
 from mailrouter import reminders as rm  # noqa: E402
 from mailrouter.users import UserStore  # noqa: E402
 from mailrouter.web import create_app  # noqa: E402
@@ -19,10 +20,23 @@ from mailrouter.web import create_app  # noqa: E402
 TODAY = date(2026, 11, 28)
 
 
+TEXT = ("subject", "body", "format")
+
+
 def entry(**kw):
+    """A reminder based on template "t1" – subject, body and format given here are what that template would supply
+    (as rm.resolve() returns it), so the render functions can be tested directly."""
     e = rm.normalize_entry({"mailbox": "a@x.de", "name": "Zertifikat", "target": (TODAY + timedelta(days=10)).isoformat(),
-                            "span": 30, "recipients": "it@x.de, boss@x.de", **kw})
+                            "span": 30, "recipients": "it@x.de, boss@x.de", "template_id": "t1",
+                            **{k: v for k, v in kw.items() if k not in TEXT}})
+    e.update(subject=kw.get("subject", ""), body=kw.get("body", rm.DEFAULT_BODY), format=kw.get("format", "text"))
     return e
+
+
+def templates(tmp_path, *items):
+    """reminder_templates.json next to the reminders: default one template "t1" with the built-in text."""
+    items = items or ({"id": "t1", "name": "T1", "body": rm.DEFAULT_BODY},)
+    rt.save(tmp_path / rt.FILE_NAME, [{"format": "text", "owner": "admin", "visibility": "all", **t} for t in items])
 
 
 # ------------------------------------------------------------------ rules
@@ -65,21 +79,29 @@ def test_schedule_is_saved_from_the_form_and_checked(app, tmp_path):
 
 def test_subject_and_clickable_placeholders_in_the_forms(app, tmp_path):
     admin = login(app, "admin", "secret")
-    page = admin.get("/reminders/new").get_data(as_text=True)
-    subj = re.search(r'<div class="ph-chips" data-field="subject">(.*?)</div>', page, re.S).group(1)
+    tpage = admin.get("/reminders/templates/new").get_data(as_text=True)
+    subj = re.search(r'<div class="ph-chips" data-field="subject">(.*?)</div>', tpage, re.S).group(1)
     assert re.findall(r'data-ph="\{(\w+)\}"', subj) == ["name", "customer", "days", "target", "status", "appinstance"]
-    body = re.search(r'<div class="ph-chips" data-field="body">(.*?)</div>', page, re.S).group(1)
-    assert {"name", "customer", "username", "link"} <= set(re.findall(r'data-ph="\{(\w+)\}"', body))
-    for url in ("/reminders/templates/new", "/settings"):
-        assert '<div class="ph-chips" data-field="body">' in admin.get(url).get_data(as_text=True)
+    body = re.search(r'<div class="ph-chips" data-field="body">(.*?)</div>', tpage, re.S).group(1)
+    assert {"name", "customer", "username", "link", "instructions"} <= set(re.findall(r'data-ph="\{(\w+)\}"', body))
+    page = admin.get("/reminders/new").get_data(as_text=True)
+    instr = re.search(r'<div class="ph-chips" data-field="instructions">(.*?)</div>', page, re.S).group(1)
+    found = set(re.findall(r'data-ph="\{(\w+)\}"', instr))
+    assert {"name", "customer", "username", "link"} <= found and "instructions" not in found
+    assert 'name="subject"' not in page and 'name="body"' not in page          # both come from the template
 
-    admin.post("/reminders/new", data=form(admin, name="Subj", customer="ACME", subject="{customer} – {name} [{status}]"))
+    r = admin.post("/reminders/templates/new", data={"_csrf": admin.csrf, "tpl_name": "Subj", "visibility": "all",
+                                                      "subject": "{customer} – {name} [{status}]", "format": "text",
+                                                      "body": "Text {instructions}"})
+    assert r.status_code == 302
+    tid = next(t["id"] for t in rt.load(tmp_path / rt.FILE_NAME) if t["name"] == "Subj")
+    admin.post("/reminders/new", data=form(admin, name="Subj", customer="ACME", template_id=tid))
     e = next(x for x in reminders(tmp_path) if x["name"] == "Subj")
-    assert e["subject"] == "{customer} – {name} [{status}]"
+    assert e["template_id"] == tid and "subject" not in e
     assert "ACME – Subj [noch 20 Tage]" in admin.get(f"/reminders/{e['id']}").get_data(as_text=True)
-    d = admin.post("/reminders/preview", data=form(admin, name="Subj", customer="ACME",
-                                                   subject="{customer}: {name} ({days})")).get_json()
-    assert d["subject"] == "ACME: Subj (20)"
+    d = admin.post("/reminders/preview", data=form(admin, name="Subj", customer="ACME", template_id=tid,
+                                                   instructions="nur {customer}")).get_json()
+    assert d["subject"] == "ACME – Subj [noch 20 Tage]" and "Text nur ACME" in d["body"]
 
 
 def test_schedule_validation():
@@ -166,16 +188,19 @@ def test_markdown_is_sent_as_html():
     assert '<a href="https://mr.example/reminders/r1">https://mr.example/reminders/r1</a>' in body
     text, is_html = rm.render_mail(entry(body="**{name}**"), TODAY)
     assert not is_html and text == "**Zertifikat**\n"                   # plain text stays as it is
-    assert any("format" in p for p in rm.validate_entry(entry(format="rtf")))
+    assert any("no template chosen" in p for p in rm.validate_entry(entry(template_id="")))
+    assert any("no longer exists" in p for p in rm.validate_entry(entry(template_id="gone"), templates={}))
 
 
 def test_service_sends_markdown_as_html(tmp_path):
     path = tmp_path / rm.FILE_NAME
-    rm.save(path, {"entries": [entry(format="markdown", body="**fett**")]})
+    templates(tmp_path, {"id": "t1", "name": "MD", "format": "markdown", "body": "**fett**\n\n{instructions}"})
+    rm.save(path, {"entries": [entry(instructions="- *{name}*")]})
     graph = FakeGraph()
     rm.ReminderService(graph, FakeStore(), path, ["a@x.de"], base_url="").run(datetime(2026, 11, 28, 9, 0))
     assert graph.html is True and "<strong>fett</strong>" in graph.sent[0][3]
-    assert rm.load(path)["entries"][0]["format"] == "markdown"
+    assert "<li><em>Zertifikat</em></li>" in graph.sent[0][3]                 # instructions are Markdown too
+    assert "format" not in rm.load(path)["entries"][0]                         # comes from the template
 
 
 def test_own_subject_with_placeholders():
@@ -224,6 +249,7 @@ class FakeGraph:
 
 def test_service_sends_due_reminders_from_the_mailbox_and_records_state(tmp_path, caplog):
     path = tmp_path / rm.FILE_NAME
+    templates(tmp_path)
     due = entry(name="Due")
     later = entry(name="Later", target=(TODAY + timedelta(days=300)).isoformat())
     broken = entry(name="Broken", mailbox="b@x.de")
@@ -247,6 +273,7 @@ def test_service_sends_due_reminders_from_the_mailbox_and_records_state(tmp_path
 
 def test_service_respects_each_reminders_send_time(tmp_path):
     path = tmp_path / rm.FILE_NAME
+    templates(tmp_path)
     rm.save(path, {"entries": [entry(name="Early", send_time="07:00"), entry(name="Late", send_time="16:30")]})
     graph = FakeGraph()
     svc = rm.ReminderService(graph, FakeStore(), path, ["a@x.de"], base_url="")
@@ -267,6 +294,10 @@ def app(tmp_path, monkeypatch):
     rc.save(tmp_path / rc.FILE_NAME, [{"id": "r1", "email": "it@x.de", "name": "IT Team", "visibility": "all"}])
     a = create_app(tmp_path / "config.yaml")
     a.config["TESTING"] = True
+    # the "Standard" template created on the first start is the default one – with a short text for the tests
+    std = rt.load(tmp_path / rt.FILE_NAME)[0]
+    rt.upsert(tmp_path / rt.FILE_NAME, {**std, "body": "Bitte {name} erneuern – {status}.\n{instructions}"})
+    a.config["STD_TEMPLATE"] = std["id"]
     return a
 
 
@@ -290,7 +321,8 @@ def form(c, **kw):
     target = (rm.today_local() + timedelta(days=20)).isoformat()
     return {"_csrf": c.csrf, "mailbox": "a@x.de", "name": "SSL", "target": target, "span": "20", "send_time": "00:00",
             "start": "30", "step_before": ["30", "14", "7", "", ""], "step_every": ["7", "3", "1", "", ""], 
-            "recipient_ids": "r1", "body": "Bitte {name} erneuern – {status}.", "active": "on", **kw}
+            "recipient_ids": "r1", "template_id": c.application.config["STD_TEMPLATE"], "instructions": "",
+            "active": "on", **kw}
 
 
 def reminders(tmp_path):
@@ -350,12 +382,15 @@ def test_permissions_poweruser_readonly_and_done(app, tmp_path):
 
 
 def test_reminders_page_has_filter_and_search_data(app, tmp_path):
-    today = rm.today_local()
+    today, std = rm.today_local(), app.config["STD_TEMPLATE"]
     rm.save(tmp_path / rm.FILE_NAME, {"entries": [
-        entry(id="over", name="Overdue One", target=(today - timedelta(days=2)).isoformat(), recipients="x@x.de"),
-        entry(id="soon", name="Soon One", target=(today + timedelta(days=5)).isoformat(), body="Lizenz Text"),
+        entry(id="over", name="Overdue One", target=(today - timedelta(days=2)).isoformat(), recipients="x@x.de",
+              template_id=std),
+        entry(id="soon", name="Soon One", target=(today + timedelta(days=5)).isoformat(), instructions="Lizenz Text",
+              template_id=std),
         entry(id="late", name="Later One", mailbox="b@x.de", target=(today + timedelta(days=200)).isoformat(),
-              active=False)]})
+              active=False, template_id=std),
+        entry(id="none", name="Without One", template_id="")]})
     admin = login(app, "admin", "secret")
     page = admin.get("/reminders").get_data(as_text=True)
     assert 'id="rule-filter" data-key="mailrouter.reminders.mailboxes" data-noun="reminder|reminders"' in page
@@ -364,7 +399,9 @@ def test_reminders_page_has_filter_and_search_data(app, tmp_path):
     assert 'data-tags="overdue window"' in row("overdue one") and 'data-state="active"' in row("overdue one")
     assert 'data-tags="soon window"' in row("soon one") and "lizenz text" in row("soon one")
     assert 'data-tags="later"' in row("later one") and 'data-state="inactive"' in row("later one")
-    assert "x@x.de" in row("overdue one")
+    assert "x@x.de" in row("overdue one") and "notemplate" not in row("soon one")
+    assert "notemplate" in row("without one") and 'value="tag:notemplate"' in page
+    assert "no template chosen" in page
     assert page.count('class="filter-empty hidden"') == 2                 # one per mailbox with reminders
 
 
@@ -403,24 +440,34 @@ def test_link_in_mail_leads_to_the_reminder_after_login(app, tmp_path):
     assert r.headers["Location"].endswith(f"/reminders/{e['id']}")
 
 
+def md_template(tmp_path, body, name="MD", fmt="markdown", subject=""):
+    return rt.upsert(tmp_path / rt.FILE_NAME, {**rt.new_template("admin"), "name": name, "format": fmt, "body": body,
+                                                "subject": subject, "visibility": "all"})
+
+
 def test_preview_of_the_unsaved_form(app, tmp_path):
     admin = login(app, "admin", "secret")
-    r = admin.post("/reminders/preview", data=form(admin, format="markdown", body="**{name}** – {status}\n{link}",
-                                                   id="abc"))
+    md = md_template(tmp_path, "**{name}** – {status}\n{link}\n\n{instructions}")
+    r = admin.post("/reminders/preview", data=form(admin, template_id=md["id"], id="abc",
+                                                   instructions="*bis {target}*"))
     d = r.get_json()
     assert r.status_code == 200 and d["html"] is True
     assert d["subject"] == "SSL [Noch 20 Tage]" and d["sender"] == "a@x.de" and d["to"] == "IT Team <it@x.de>"
     assert "<strong>SSL</strong> – noch 20 Tage" in d["body"] and "/reminders/abc" in d["body"]
+    assert "<em>bis " in d["body"]                                       # instructions: Markdown with placeholders
     assert "MAILROUTER_BASE_URL" in d["link_note"]
-    d = admin.post("/reminders/preview", data=form(admin, format="text", body="**{name}**")).get_json()
-    assert d["html"] is False and d["body"] == "**SSL**\n"
+    plain = md_template(tmp_path, "**{name}**", name="Plain", fmt="text")
+    d = admin.post("/reminders/preview", data=form(admin, template_id=plain["id"], instructions="x")).get_json()
+    assert d["html"] is False and d["body"] == "**SSL**\n" and "does not contain {instructions}" in d["link_note"]
     assert admin.post("/reminders/preview", data=form(admin, target="")).status_code == 400
+    assert admin.post("/reminders/preview", data=form(admin, template_id="")).status_code == 400
     assert reminders(tmp_path) == []                                     # preview saves nothing
-    # the format is stored with the reminder and shown in the form
-    admin.post("/reminders/new", data=form(admin, format="markdown"))
+    # the template is stored with the reminder and selected in the form
+    admin.post("/reminders/new", data=form(admin, template_id=md["id"], instructions="Nur hier"))
     e = reminders(tmp_path)[0]
-    assert e["format"] == "markdown"
-    assert '<option value="markdown" selected>' in admin.get(f"/reminders/{e['id']}").get_data(as_text=True)
+    assert e["template_id"] == md["id"] and e["instructions"] == "Nur hier"
+    page = admin.get(f"/reminders/{e['id']}").get_data(as_text=True)
+    assert f'<option value="{md["id"]}" selected>' in page and ">Nur hier</textarea>" in page
 
 
 def test_send_now_without_background_service(app, tmp_path):
@@ -451,10 +498,13 @@ def test_username_is_the_recipients_display_name_one_mail_each(app, tmp_path):
         {"id": "r2", "email": "anna@x.de", "name": "Anna Muster", "visibility": "all"},
         {"id": "r3", "email": "old@x.de", "name": "Old Contact", "visibility": "all", "active": False}])
     admin = login(app, "admin", "secret")
-    d = admin.post("/reminders/preview", data=form(admin, recipient_ids=["r2", "r1"], body="Hallo {username}")).get_json()
+    hallo = md_template(tmp_path, "Hallo {username}", name="Hallo", fmt="text")
+    d = admin.post("/reminders/preview", data=form(admin, recipient_ids=["r2", "r1"],
+                                                   template_id=hallo["id"])).get_json()
     assert d["body"] == "Hallo Anna Muster\n" and d["to"] == "Anna Muster <anna@x.de>, IT Team <it@x.de>"
     assert "own mail" in d["link_note"]
-    admin.post("/reminders/new", data=form(admin, name="Both", recipient_ids=["r1", "r2", "r3"], body="Hallo {username}"))
+    admin.post("/reminders/new", data=form(admin, name="Both", recipient_ids=["r1", "r2", "r3"],
+                                           template_id=hallo["id"]))
     e = next(x for x in reminders(tmp_path) if x["name"] == "Both")
     assert e["recipient_ids"] == ["r1", "r2"]                       # inactive recipients can't be picked
     # sending: one mail per active recipient, each with their own name; the name is looked up when sending
@@ -488,6 +538,7 @@ def test_partial_failure_counts_as_sent_and_is_reported(tmp_path, caplog):
             if to == ["boss@x.de"]:
                 raise RuntimeError("550 mailbox unavailable")
     path = tmp_path / rm.FILE_NAME
+    templates(tmp_path)
     rm.save(path, {"entries": [entry(id="p1")]})
     res = rm.ReminderService(G(), None, path, ["a@x.de"], base_url="").send_one(rm.load(path)["entries"][0], TODAY)
     saved = rm.load(path)["entries"][0]
@@ -497,35 +548,28 @@ def test_partial_failure_counts_as_sent_and_is_reported(tmp_path, caplog):
 
 
 def test_old_reminders_without_creator_get_the_next_editor(app, tmp_path):
-    rm.save(tmp_path / rm.FILE_NAME, {"entries": [entry(id="old1", name="Old", mailbox="a@x.de")]})
+    rm.save(tmp_path / rm.FILE_NAME, {"entries": [entry(id="old1", name="Old", mailbox="a@x.de",
+                                                        template_id=app.config["STD_TEMPLATE"])]})
     admin = login(app, "admin", "secret")
     assert "unknown – set when the reminder is saved" in admin.get("/reminders/old1").get_data(as_text=True)
     admin.post("/reminders/old1", data=form(admin, name="Old"))
     assert reminders(tmp_path)[0]["created_by"] == "admin"
 
 
-# ------------------------------------------------- default text (Settings)
-def test_default_text_is_edited_in_settings(app, tmp_path):
+# --------------------------------------------- default template (Settings)
+def test_default_template_is_chosen_in_settings(app, tmp_path):
     admin = login(app, "admin", "secret")
+    std = app.config["STD_TEMPLATE"]
     page = admin.get("/settings").get_data(as_text=True)
-    assert 'id="reminderdefaultform"' in page and "built-in text" in page and "Hallo," in page
-    new = admin.get("/reminders/new").get_data(as_text=True)
-    assert "Hallo," in new and 'data-format="text"' in new                  # built-in default
+    assert 'id="reminder-default"' in page and f'<option value="{std}" selected>Standard' in page
+    assert f'<option value="{std}" selected>' in admin.get("/reminders/new").get_data(as_text=True)
 
-    r = admin.post("/settings/reminder-text", data={"_csrf": admin.csrf, "action": "save", "format": "markdown",
-                                                    "subject": " Bitte  {name} prüfen ",
-                                                    "body": "# Hinweis\r\n**{name}** für {customer}"})
+    other = md_template(tmp_path, "Andere {instructions}", name="Other", fmt="text")
+    r = admin.post("/settings/reminder-template", data={"_csrf": admin.csrf, "template_id": other["id"]})
     assert r.status_code == 302 and r.headers["Location"].endswith("/settings#reminder-default")
-    saved = json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))["reminder_default"]
-    assert saved == {"subject": "Bitte {name} prüfen", "body": "# Hinweis\n**{name}** für {customer}",
-                     "format": "markdown"}
-    assert 'value="Bitte {name} prüfen"' in admin.get("/settings").get_data(as_text=True)
-    new = admin.get("/reminders/new").get_data(as_text=True)
-    assert "# Hinweis" in new and '<option value="markdown" selected>' in new and 'data-format="markdown"' in new
-    assert 'id="subject-input" value="Bitte {name} prüfen"' in new and 'data-subject="Bitte {name} prüfen"' in new
-    assert "changed" in admin.get("/settings").get_data(as_text=True)
-
-    # saving the main settings form keeps the default text
+    assert json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))["reminder_default_template"] == other["id"]
+    assert f'<option value="{other["id"]}" selected>' in admin.get("/reminders/new").get_data(as_text=True)
+    # saving the main settings form keeps it
     r = admin.post("/settings", data={"_csrf": admin.csrf, "source": "inbox", "error": "Inbox/Errors",
                                       "mbx_address": ["a@x.de", "b@x.de"], "mbx_source": ["", ""],
                                       "mbx_error": ["", ""], "mbx_unmatched": ["", ""], "mbx_active": ["0", "1"],
@@ -533,21 +577,23 @@ def test_default_text_is_edited_in_settings(app, tmp_path):
                                       "log_level": "INFO"})
     assert r.status_code == 302
     after = json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))
-    assert after["poll_interval_seconds"] == 120 and after["reminder_default"]["format"] == "markdown"
-
-    # empty text / unknown format are refused, reset brings back the built-in text
-    admin.post("/settings/reminder-text", data={"_csrf": admin.csrf, "action": "save", "format": "text", "body": " "})
-    admin.post("/settings/reminder-text", data={"_csrf": admin.csrf, "action": "save", "format": "rtf", "body": "x"})
-    assert json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))["reminder_default"]["body"].startswith("# Hinweis")
-    admin.post("/settings/reminder-text", data={"_csrf": admin.csrf, "action": "reset"})
-    assert "reminder_default" not in json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))
-    new = admin.get("/reminders/new").get_data(as_text=True)
-    assert "Hallo," in new and 'id="subject-input" value=""' in new
-
+    assert after["poll_interval_seconds"] == 120 and after["reminder_default_template"] == other["id"]
+    # unknown template refused, empty = none
+    admin.post("/settings/reminder-template", data={"_csrf": admin.csrf, "template_id": "nope"})
+    assert json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))["reminder_default_template"] == other["id"]
+    # the default template cannot be deleted
+    r = admin.post(f"/reminders/templates/{other['id']}/delete", data={"_csrf": admin.csrf}, follow_redirects=True)
+    assert "default template" in r.get_data(as_text=True) and any(t["id"] == other["id"]
+                                                                  for t in rt.load(tmp_path / rt.FILE_NAME))
+    admin.post("/settings/reminder-template", data={"_csrf": admin.csrf, "template_id": ""})
+    assert "reminder_default_template" not in json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))
+    assert '<option value="" selected>' not in admin.get("/reminders/new").get_data(as_text=True)
+    assert 'selected>' not in re.search(r'<select name="template_id".*?</select>',
+                                        admin.get("/reminders/new").get_data(as_text=True), re.S).group(0)
     # administrators only
     make_user(admin, "pu", "poweruser", ["a@x.de"])
     pu = login(app, "pu", "password1")
-    assert pu.post("/settings/reminder-text", data={"_csrf": pu.csrf, "body": "x", "format": "text"}).status_code == 403
+    assert pu.post("/settings/reminder-template", data={"_csrf": pu.csrf, "template_id": ""}).status_code == 403
 
 
 # --------------------------------------------------------------- top menu
@@ -624,7 +670,8 @@ def test_wording_is_saved_in_the_settings_and_used_everywhere(app, tmp_path, res
     assert saved["status_days"] == "{n} days left" and saved["subject_overdue_days"] == "Overdue by {n} days"
     assert rm.status_text(2) == "2 days left"
     new = admin.get("/reminders/new").get_data(as_text=True)
-    assert 'placeholder="empty = {name} [N days left]"' in new and "days left" in new   # data-wording for the preview
+    assert "N days left" in admin.get("/reminders/templates/new").get_data(as_text=True)
+    assert "days left" in new                                                      # data-wording for the preview
     admin.post("/reminders/new", data=form(admin, name="Worded"))
     e = next(x for x in reminders(tmp_path) if x["name"] == "Worded")
     assert "Worded [20 days left]" in admin.get(f"/reminders/{e['id']}").get_data(as_text=True)

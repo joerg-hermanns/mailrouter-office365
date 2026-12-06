@@ -73,11 +73,11 @@ INSPECT_LABELS = {
 TAB_LABELS = {"focused": "Focused", "other": "Other"}
 RULE_STATS_DAYS = 30
 # reminder fields shown in the history when they were changed in the form
-REMINDER_FIELDS = {"name": "name", "mailbox": "mailbox", "customer": "customer", "subject": "subject",
+REMINDER_FIELDS = {"name": "name", "mailbox": "mailbox", "customer": "customer",
                    "target": "due date", "span": "time span", "start": "start sending", "steps": "intervals",
                    "send_time": "send time", "recipient_ids": "recipients", "recipients": "recipients (typed in)",
-                   "body": "text", "format": "format", "active": "active", "escalate_after": "escalation",
-                   "escalate_ids": "escalation recipients", "template_id": "template"}
+                   "template_id": "template", "instructions": "instructions", "active": "active",
+                   "escalate_after": "escalation", "escalate_ids": "escalation recipients"}
 REMINDER_EVENTS = {"created": "created", "changed": "changed", "sent": "sent", "partly": "partly sent",
                    "failed": "failed", "escalated": "escalated", "done": "done", "enabled": "enabled",
                    "disabled": "disabled", "imported": "imported"}
@@ -986,18 +986,14 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                 out.append((u["username"], u.get("name") or u["username"]))
         return sorted(out, key=lambda x: x[1].lower())
 
-    def reminder_default() -> dict:
-        """Default subject and text for new reminders: {"subject", "body", "format", "custom"} – custom = changed by
-        an administrator under Settings. An empty subject means the built-in one ("<name> [Noch N Tage]")."""
+    def default_template_id() -> str:
+        """Template new reminders and the Excel import start with (Settings → Reminder defaults); "" = none."""
         try:
-            rd = (Config.read_overrides(config_path) if config_path.exists() else {}).get("reminder_default") or {}
+            tid = str((Config.read_overrides(config_path) if config_path.exists() else {})
+                      .get("reminder_default_template") or "")
         except ConfigError:
-            rd = {}
-        body, fmt = str(rd.get("body") or ""), str(rd.get("format") or "text")
-        subject = " ".join(str(rd.get("subject") or "").split())[:rm.SUBJECT_MAX]
-        if body.strip() and fmt in rm.FORMATS:
-            return {"subject": subject, "body": body, "format": fmt, "custom": True}
-        return {"subject": "", "body": rm.DEFAULT_BODY, "format": "text", "custom": False}
+            tid = ""
+        return tid if tid and any(t["id"] == tid for t in rt.load(templates_file())) else ""
 
     @app.post("/settings/branding")
     @admin_required
@@ -1095,29 +1091,25 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         flash("Wording of the days left and date format saved. They apply to all reminders from now on.", "ok")
         return redirect(url_for("settings") + "#reminder-wording")
 
-    @app.post("/settings/reminder-text")
+    @app.post("/settings/reminder-template")
     @admin_required
-    def settings_reminder_text():
-        """Separate form on the settings page – saving it leaves all other settings alone."""
+    def settings_reminder_template():
+        """Default template for new reminders and the import – own form on the settings page."""
         overrides = Config.read_overrides(config_path) if config_path.exists() else {}
-        if request.form.get("action") == "reset":
-            overrides.pop("reminder_default", None)
-            Config.write_overrides(config_path, overrides)
-            log.info("Default reminder subject and text reset to the built-in ones by %s", current_user()["username"])
-            flash("Default subject and text for new reminders reset to the built-in ones.", "ok")
+        tid = (request.form.get("template_id") or "").strip()
+        known = {t["id"]: t for t in rt.load(templates_file())}
+        if tid and tid not in known:
+            flash("This template does not exist (any more).", "err")
             return redirect(url_for("settings") + "#reminder-default")
-        body = (request.form.get("body") or "").replace("\r\n", "\n")
-        fmt = request.form.get("format") or "text"
-        subject = " ".join((request.form.get("subject") or "").split())[:rm.SUBJECT_MAX]
-        if not body.strip():
-            flash("The default text for new reminders must not be empty.", "err")
-        elif fmt not in rm.FORMATS:
-            flash("Unknown text format.", "err")
+        if tid:
+            overrides["reminder_default_template"] = tid
         else:
-            overrides["reminder_default"] = {"subject": subject, "body": body, "format": fmt}
-            Config.write_overrides(config_path, overrides)
-            log.info("Default reminder subject and text changed by %s (%s)", current_user()["username"], fmt)
-            flash("Default subject and text for new reminders saved. Existing reminders keep theirs.", "ok")
+            overrides.pop("reminder_default_template", None)
+        Config.write_overrides(config_path, overrides)
+        name = known[tid]["name"] if tid else "none"
+        log.info("Default template for new reminders set to '%s' by %s", name, current_user()["username"])
+        flash(f"Default template for new reminders: {name if tid else 'none – it has to be chosen every time'}.",
+              "ok")
         return redirect(url_for("settings") + "#reminder-default")
 
     @app.route("/settings", methods=["GET", "POST"])
@@ -1258,7 +1250,9 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                 return redirect(url_for("settings"))
         s = store()
         return render_template("settings.html", c=cfg(), levels=LEVELS, config_path=str(config_path),
-                               rd=reminder_default(), app_name_max=branding.NAME_MAX, rs=reminder_schedule(),
+                               default_tpl=default_template_id(), app_name_max=branding.NAME_MAX,
+                               all_templates=sorted(rt.load(templates_file()), key=rt.sort_key),
+                               rs=reminder_schedule(),
                                wording_cases=rm.WORDING_CASES, wording_custom=rm.wording_custom(),
                                wording_max=rm.WORDING_MAX, wording_english=rm.wording_english(),
                                date_formats=rm.DATE_FORMATS, date_sample=date(2026, 12, 31),
@@ -1707,12 +1701,14 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         today = now.date()
         known = mailbox_addresses()
         rindex = recipient_index()
+        tindex = {t["id"]: t for t in rt.load(templates_file())}
         entries = [e for e in data["entries"] if can_see(e["mailbox"])]
         rows = []
         for e in sorted(entries, key=rm.sort_key):
             left = rm.days_left(e, today)
             rows.append({"e": e, "left": left, "in_window": rm.in_window(e, today),
-                         "next": rm.next_send(e, now), "problems": rm.validate_entry(e, known, rindex),
+                         "template": tindex.get(e.get("template_id") or ""),
+                         "next": rm.next_send(e, now), "problems": rm.validate_entry(e, known, rindex, tindex),
                          "targets": rm.resolve_recipients(e, rindex),
                          "inactive": [rindex[i]["name"] for i in e["recipient_ids"]
                                       if i in rindex and not rindex[i]["active"]],
@@ -1794,12 +1790,18 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         return out
 
     def _reminder_form(e: dict, is_new: bool, problems: list[str] | None = None, readonly: bool = False):
-        tpls = [] if readonly else [{"id": t["id"], "name": t["name"], "format": t["format"], "body": t["body"],
-                                     "subject": t["subject"], "owner": t["owner"]} for t in my_templates()]
-        linked = next((t for t in rt.load(templates_file()) if t["id"] == e.get("template_id")), None)             if e.get("template_id") else None
+        all_t = {t["id"]: t for t in rt.load(templates_file())}
+        usable = my_templates()
+        linked = all_t.get(e.get("template_id") or "")
+        choices = usable + ([linked] if linked and linked["id"] not in {t["id"] for t in usable} else [])
+        tpls = [{"id": t["id"], "name": t["name"], "format": t["format"], "subject": t["subject"], "owner": t["owner"],
+                 "instructions": "{instructions}" in t["body"], "usable": t in usable} for t in choices]
+        legacy_t = all_t.get((e.get("legacy") or {}).get("template_id") or "")
         creator = e.get("created_by") or (current_user()["username"] if is_new else "")
+        today = rm.today_local()
         return render_template("reminder_form.html", e=e, is_new=is_new, problems=problems or [], readonly=readonly,
-                               templates=tpls, linked_template=linked,
+                               templates=tpls, linked_template=linked, legacy_template=legacy_t,
+                               instructions_max=rm.INSTRUCTIONS_MAX,
                                customers=[c for c in cu_store.load(customers_file())
                                           if cu_store.usable_by(c, current_user()["username"], is_admin())],
                                rcpts=recipient_choices(e),
@@ -1811,12 +1813,11 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                                history_labels=REMINDER_EVENTS,
                                creator=creator, creator_name=users.display_name(creator),
                                edit_mailboxes=editable_mailboxes(), today=rm.today_local().isoformat(),
-                               span_min=rm.SPAN_MIN, span_max=rm.SPAN_MAX, placeholders=rm.PLACEHOLDERS,
-                               rd=reminder_default(),
+                               span_min=rm.SPAN_MIN, span_max=rm.SPAN_MAX,
+                               placeholders={k: v for k, v in rm.PLACEHOLDERS.items() if k != "instructions"},
                                max_steps=rm.MAX_STEPS, every_max=rm.EVERY_MAX, tz=str(_tz()), formats=rm.FORMATS,
-                               subject_placeholders={k: rm.PLACEHOLDERS[k] for k in rm.SUBJECT_PLACEHOLDERS},
-                               preview_subject=rm.subject(e, rm.today_local())
-                               if (e.get("name") or e.get("subject")) and e.get("target") else ""), \
+                               preview_subject=rm.subject(rm.resolve(e, all_t), today)
+                               if e.get("name") and e.get("target") else ""), \
             (400 if problems else 200)
 
     @app.route("/reminders/new", methods=["GET", "POST"])
@@ -1831,8 +1832,8 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
             if not editable_mailboxes():
                 abort(403)
             e = rm.new_entry()
-            rd = reminder_default()                                # set by administrators under Settings
-            e["subject"], e["body"], e["format"] = rd["subject"], rd["body"], rd["format"]
+            tid = default_template_id()                            # set by administrators under Settings
+            e["template_id"] = tid if tid in {t["id"] for t in my_templates()} else ""
             rs = reminder_schedule()
             e["start"], e["steps"] = rs["start"], [dict(s) for s in rs["steps"]]
             pre = (request.args.get("mailbox") or "").lower()
@@ -1852,13 +1853,17 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         e = rm.normalize_entry({**(existing or {}), "id": entry_id or None, "mailbox": f.get("mailbox"),
                                 "escalate_after": f.get("escalate_after") or "0", "escalate_ids": esc_ids,
                                 "name": f.get("name"), "target": f.get("target"), "span": f.get("span"),
-                                "send_time": f.get("send_time") or "", "format": f.get("format") or "text",
-                                "customer": f.get("customer") or "", "subject": f.get("subject") or "",
-                                "recipient_ids": ids, "recipients": legacy, "body": f.get("body"),
+                                "send_time": f.get("send_time") or "",
+                                "customer": f.get("customer") or "",
+                                "recipient_ids": ids, "recipients": legacy,
+                                "instructions": f.get("instructions") or "",
                                 "start": f.get("start") or "0",
                                 "steps": list(zip(f.getlist("step_before"), f.getlist("step_every"))),
-                                "active": f.get("active") == "on", "template_id": tpl_id})
-        problems = rm.validate_entry(e, mailbox_addresses(), recipient_index())
+                                "active": f.get("active") == "on", "template_id": tpl_id,
+                                # the text from before 3.0 is kept until a template is chosen
+                                "legacy": None if tpl_id else (existing or {}).get("legacy")})
+        problems = rm.validate_entry(e, mailbox_addresses(), recipient_index(),
+                                     {t["id"]: t for t in rt.load(templates_file())})
         if e["mailbox"] and not can_edit(e["mailbox"]):
             problems.append(f"you may not create reminders for {e['mailbox']}")
         today = rm.today_local()
@@ -1967,47 +1972,10 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         log.info("Reminder template '%s' %s by %s (%s%s)", saved["name"], "changed" if existing else "created", me,
                  rt.VISIBILITY[saved["visibility"]],
                  f": {', '.join(saved['users'])}" if saved["visibility"] == "users" else "")
-        flash(f"Template “{saved['name']}” saved.", "ok")
-        if existing and f.get("then") == "apply":            # "Save and update reminders"
-            return tpl_apply(saved["id"])
-        if existing and linked_reminders(saved["id"]):
-            return redirect(url_for("tpl_edit", template_id=saved["id"], _anchor="linked"))
+        n = sum(1 for e in rm.load(reminders_file())["entries"] if e.get("template_id") == saved["id"])
+        flash(f"Template “{saved['name']}” saved." + (f" It applies to the next mail of its {n} reminder"
+                                                      f"{'' if n == 1 else 's'}." if existing and n else ""), "ok")
         return redirect(url_for("tpl_list"))
-
-    @app.post("/reminders/templates/<template_id>/apply")
-    @writer_required
-    def tpl_apply(template_id: str):
-        """Take subject, text and format of the template into every reminder based on it that the user may change."""
-        me = current_user()["username"]
-        t = next((x for x in rt.load(templates_file()) if x["id"] == template_id), None)
-        if t is None or not rt.visible_to(t, me, is_admin()):
-            abort(404)
-        updated, unchanged, locked = [], 0, 0
-        with rm.LOCK:
-            data = rm.load(reminders_file())
-            for e in data["entries"]:
-                if e.get("template_id") != template_id or not can_see(e["mailbox"]):
-                    continue
-                if not can_edit(e["mailbox"]):
-                    locked += 1
-                    continue
-                changed = rt.apply_to(e, t)
-                if changed:
-                    rm.add_history(e, "changed", f"{', '.join(changed)} from template “{t['name']}”", me)
-                    updated.append(e["name"])
-                else:
-                    unchanged += 1
-            if updated:
-                rm.save(reminders_file(), data)
-        log.info("Reminder template '%s' applied by %s: %d reminder(s) updated%s", t["name"], me, len(updated),
-                 f" ({', '.join(updated)})" if updated else "")
-        msg = f"Template “{t['name']}”: {len(updated)} reminder{'' if len(updated) == 1 else 's'} updated"
-        if unchanged:
-            msg += f", {unchanged} already up to date"
-        if locked:
-            msg += f", {locked} skipped (you may not change them)"
-        flash(msg + ".", "ok" if not locked else "warn")
-        return redirect(url_for("tpl_edit", template_id=template_id, _anchor="linked"))
 
     @app.post("/reminders/templates/<template_id>/delete")
     @writer_required
@@ -2018,9 +1986,19 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
             abort(404)
         if not rt.editable_by(t, me, is_admin()):
             abort(403)
+        used = [e["name"] for e in rm.load(reminders_file())["entries"] if e.get("template_id") == template_id]
+        if used:
+            flash(f"Template “{t['name']}” is used by {len(used)} reminder{'' if len(used) == 1 else 's'} and cannot "
+                  f"be deleted – choose another template there first: {', '.join(sorted(used)[:10])}"
+                  + (" …" if len(used) > 10 else ""), "err")
+            return redirect(url_for("tpl_edit", template_id=template_id, _anchor="linked"))
+        if default_template_id() == template_id:
+            flash(f"Template “{t['name']}” is the default template for new reminders and cannot be deleted – "
+                  "choose another one under Settings → Reminder defaults first.", "err")
+            return redirect(url_for("tpl_list"))
         rt.delete(templates_file(), template_id)
         log.info("Reminder template '%s' deleted by %s", t["name"], me)
-        flash(f"Template “{t['name']}” deleted. Reminders that used it keep their text.", "ok")
+        flash(f"Template “{t['name']}” deleted.", "ok")
         return redirect(url_for("tpl_list"))
 
     # ------------------------------------------------------- mail recipients
@@ -2213,12 +2191,22 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
             saved = None
         ids, legacy = chosen_recipients(f, saved)
         e = rm.normalize_entry({"id": f.get("id") or "", "mailbox": f.get("mailbox"), "name": f.get("name"),
-                                "customer": f.get("customer") or "", "subject": f.get("subject") or "",
+                                "customer": f.get("customer") or "", "template_id": f.get("template_id") or "",
                                 "recipient_ids": ids, "recipients": legacy,
                                 "target": f.get("target"), "span": f.get("span"),
-                                "body": f.get("body") or "", "format": f.get("format") or "text"})
+                                "instructions": f.get("instructions") or ""})
         if f.get("id"):
             e["id"] = f["id"]
+        if "body" in f:                                    # template form: its unsaved subject and text
+            e = {**e, "subject": " ".join((f.get("subject") or "").split())[:rm.SUBJECT_MAX],
+                 "body": (f.get("body") or "").replace("\r\n", "\n"), "format": f.get("format") or "text",
+                 "instructions": "Example instructions – the text entered in each reminder."}
+        else:
+            t = next((x for x in rt.load(templates_file()) if x["id"] == e["template_id"]), None)
+            if t is None or not (rt.visible_to(t, current_user()["username"], is_admin())
+                                 or (saved and saved.get("template_id") == t["id"])):
+                return jsonify(error="please choose a template first"), 400
+            e = rm.resolve(e, {t["id"]: t})
         # {username}: display name of the (first) recipient – templates and the settings page use an example
         targets = rm.resolve_recipients(e, recipient_index())
         if f.get("sample") == "1" or not targets:
@@ -2235,6 +2223,8 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         except Exception as exc:
             return jsonify(error=f"the text could not be converted: {exc}"), 400
         notes = []
+        if e.get("instructions") and "{instructions}" not in e["body"]:
+            notes.append("The template does not contain {instructions} – the instructions are not in the mail.")
         if rm.uses_logo(e):
             if e["format"] != "markdown":
                 notes.append("{applogo} only shows the logo in Markdown texts – in plain text it stays empty.")
@@ -2297,6 +2287,34 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         flash(msg, "ok")
         return redirect(url_for("reminders_page"))
 
+    def migrate_to_templates() -> None:
+        """3.0: every reminder is based on a template. Once: the former default text of the settings (or the
+        built-in one, if there are no templates yet) becomes the template "Standard" and the default template;
+        reminders.json is written in the new format (see reminders.load for how reminders are converted)."""
+        try:
+            overrides = Config.read_overrides(config_path) if config_path.exists() else {}
+            if not overrides.get("templates_v3"):
+                rd = overrides.pop("reminder_default", None) or {}
+                std = None
+                if str(rd.get("body") or "").strip():
+                    std = rt.create_standard(templates_file(), web_user, " ".join(str(rd.get("subject") or "").split()),
+                                             str(rd["body"]), str(rd.get("format") or "text"))
+                elif not rt.load(templates_file()):
+                    std = rt.create_standard(templates_file(), web_user, "", rm.DEFAULT_BODY, "text")
+                if std:
+                    overrides.setdefault("reminder_default_template", std["id"])
+                    log.info("Reminder template '%s' created from the former default text", std["name"])
+                overrides["templates_v3"] = True
+                Config.write_overrides(config_path, overrides)
+            n = rm.migrate_file(reminders_file())
+            if n:
+                log.warning("%d reminder(s) had an own text and need a template now – they send nothing until one "
+                            "is chosen (Mail-Reminders, filter “with errors”)", n)
+        except Exception as exc:                            # never block the start of the web UI
+            log.error("Switching reminders to templates failed: %s", exc)
+
+    migrate_to_templates()
+
     from . import extras
     extras.register(app, SimpleNamespace(
         login_required=login_required, writer_required=writer_required, admin_required=admin_required,
@@ -2305,6 +2323,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         mailbox_addresses=mailbox_addresses, load_entries=load_entries, snapshot=snapshot, save_rules=save_rules,
         normalize_entry=normalize_entry, rules_lock=rules_lock, rules_path=rules_path, worker=worker, cfg=cfg,
         store=store, reminders_file=reminders_file, recipients_file=recipients_file,
-        recipient_index=recipient_index, reminder_default=reminder_default, reminder_schedule=reminder_schedule, config_path=config_path,
+        recipient_index=recipient_index, default_template_id=default_template_id, templates_file=templates_file,
+        my_templates=my_templates, reminder_schedule=reminder_schedule, config_path=config_path,
         data_dir=data_dir, access=access, config_error=config_error))
     return app

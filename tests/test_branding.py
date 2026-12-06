@@ -9,7 +9,8 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from mailrouter import branding  # noqa: E402
+from mailrouter import __version__, branding  # noqa: E402
+from mailrouter import reminder_templates as rt  # noqa: E402
 from mailrouter import reminders as rm  # noqa: E402
 from mailrouter import templating  # noqa: E402
 from mailrouter.web import create_app  # noqa: E402
@@ -41,8 +42,11 @@ def login(app, user="admin", pw="secret"):
 
 
 def entry(**kw):
-    return rm.normalize_entry({"id": "r1", "name": "Zertifikat", "mailbox": "a@x.de", "target": "2026-12-08",
-                               "span": 30, **kw})
+    """subject/body/format: what the reminder's template supplies (as rm.resolve() gives it)."""
+    text = {k: kw.pop(k) for k in ("subject", "body", "format") if k in kw}
+    e = rm.normalize_entry({"id": "r1", "name": "Zertifikat", "mailbox": "a@x.de", "target": "2026-12-08",
+                            "span": 30, **kw})
+    return {**e, **text} if text else e
 
 
 def save(c, **data):
@@ -55,7 +59,7 @@ def test_name_is_configurable_and_used_everywhere(app, tmp_path):
     assert save(admin, app_name="  ACME   Mail  ").status_code == 302
     assert json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))["app_name"] == "ACME Mail"
     page = admin.get("/").get_data(as_text=True)
-    assert "· ACME Mail</title>" in page and "ACME Mail 2." in page        # title and footer
+    assert "· ACME Mail</title>" in page and f"ACME Mail {__version__}" in page        # title and footer
     assert "ACME Mail" in app.test_client().get("/login").get_data(as_text=True)
     # placeholders: reminders (subject and text) and rule actions
     e = entry(subject="{appinstance}: {name}", body="Gesendet von {appinstance}")
@@ -119,10 +123,17 @@ def test_logo_placeholder_in_reminders(app, tmp_path):
         def send_mail(self, to, subject, body, **kw):
             sent.append(kw)
 
+    logo_t = rt.upsert(tmp_path / rt.FILE_NAME, {**rt.new_template("admin"), "name": "Logo", "format": "markdown",
+                                                  "body": "{applogo}\n\nHallo"})
+    plain_t = rt.upsert(tmp_path / rt.FILE_NAME, {**rt.new_template("admin"), "name": "Plain", "format": "markdown",
+                                                   "body": "ohne Logo"})
     svc = rm.ReminderService(Graph(), None, tmp_path / "x.json", ["a@x.de"], recipients=lambda: {"x": {"id": "x", "email": "it@x.de",
                                                                              "name": "IT", "active": True}})
-    svc.send({**e, "recipient_ids": ["x"]}, TODAY)
-    svc.send({**entry(format="markdown", body="ohne Logo"), "recipient_ids": ["x"]}, TODAY)
+    svc.send({**entry(template_id=logo_t["id"]), "recipient_ids": ["x"]}, TODAY)
+    svc.send({**entry(template_id=plain_t["id"]), "recipient_ids": ["x"]}, TODAY)
+    # {applogo} in the instructions counts too (when the template contains {instructions})
+    assert rm.uses_logo({"body": "{instructions}", "instructions": "{applogo}"})
+    assert not rm.uses_logo({"body": "x", "instructions": "{applogo}"})
     assert sent[0]["attachments"][0]["contentId"] == "applogo" and "attachments" not in sent[1]
 
 
