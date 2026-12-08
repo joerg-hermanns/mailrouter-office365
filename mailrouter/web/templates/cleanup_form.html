@@ -23,6 +23,10 @@
     </div>
     {% set known = all_mailboxes|map('lower')|list %}
     <div class="grid cols2">
+      <label>No. <input name="no" type="number" min="0" step="1" value="{{ e.no if e.no is not none else '' }}"
+                        {% if next_numbers %}data-next="{{ next_numbers|tojson|forceescape }}"{% endif %}>
+        <small>The folders of a mailbox are cleaned up in this order (lower first). Empty = after the last one.</small></label>
+      <span></span>
       <label>Mailbox
         <select name="mailbox" id="mailbox-select" required>
           <option value="">– choose a mailbox –</option>

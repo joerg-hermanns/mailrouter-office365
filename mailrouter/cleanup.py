@@ -2,9 +2,11 @@
 
 The list of folders is kept in folder_cleanup.json next to the rules file:
 
-    {"version": 1, "run_hour": 3, "entries": [
-        {"id": "…", "mailbox": "box@x.de", "folder": "Inbox/Monitoring", "days": 30,
+    {"version": 2, "run_hour": 3, "entries": [
+        {"id": "…", "no": 10, "mailbox": "box@x.de", "folder": "Inbox/Monitoring", "days": 30,
          "mode": "trash", "subfolders": false, "active": true}]}
+
+"no" is the running number inside the mailbox: the folders of a mailbox are cleaned up in this order (3.3).
 
 The job runs once a day (at run_hour, container time) from the worker thread and can be started from the web UI,
 also as a preview that only counts. Age = received time of the mail.
@@ -20,9 +22,12 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from . import numbering
+
 log = logging.getLogger(__name__)
 
 FILE_NAME = "folder_cleanup.json"
+VERSION = 2                    # 2 (3.3): running number per mailbox
 MODES = {"trash": "move to Deleted Items (recoverable)", "permanent": "delete permanently"}
 DAYS_MIN, DAYS_MAX = 1, 3650
 DEFAULT_RUN_HOUR = 3
@@ -38,13 +43,14 @@ def cleanup_path(config) -> Path:
 
 # ------------------------------------------------------------------ entries
 def new_entry() -> dict:
-    return {"id": uuid.uuid4().hex[:12], "mailbox": "", "folder": "", "days": 90, "mode": "trash",
+    return {"id": uuid.uuid4().hex[:12], "no": None, "mailbox": "", "folder": "", "days": 90, "mode": "trash",
             "subfolders": False, "active": True}
 
 
 def normalize_entry(raw: dict) -> dict:
     e = new_entry()
     e["id"] = str(raw.get("id") or e["id"])
+    e["no"] = _number(raw.get("no"))
     e["mailbox"] = str(raw.get("mailbox") or "").strip().lower()
     e["folder"] = str(raw.get("folder") or "").strip().strip("/")
     try:
@@ -56,6 +62,16 @@ def normalize_entry(raw: dict) -> dict:
     e["subfolders"] = _bool(raw.get("subfolders", False))
     e["active"] = _bool(raw.get("active", True))
     return e
+
+
+def _number(v) -> int | None:
+    if isinstance(v, bool):
+        return None
+    try:
+        n = int(str(v).strip())
+    except (TypeError, ValueError):
+        return None
+    return n if 0 <= n <= 10**9 else None
 
 
 def _bool(v) -> bool:
@@ -80,9 +96,10 @@ def validate_entry(e: dict, known_mailboxes: list[str] | None = None) -> list[st
 
 
 def load(path: Path) -> dict:
-    data = {"version": 1, "run_hour": DEFAULT_RUN_HOUR, "entries": []}
+    data = {"version": VERSION, "run_hour": DEFAULT_RUN_HOUR, "entries": []}
     if path.exists():
         raw = json.loads(path.read_text(encoding="utf-8") or "{}")
+        data["version"] = raw.get("version", 1) if isinstance(raw.get("version"), int) else 1
         data["run_hour"] = _hour(raw.get("run_hour", DEFAULT_RUN_HOUR))
         data["entries"] = [normalize_entry(e) for e in raw.get("entries", []) if isinstance(e, dict)]
     return data
@@ -97,7 +114,7 @@ def _hour(v) -> int:
 
 
 def save(path: Path, data: dict) -> None:
-    out = {"version": 1, "run_hour": _hour(data.get("run_hour")),
+    out = {"version": VERSION, "run_hour": _hour(data.get("run_hour")),
            "entries": [normalize_entry(e) for e in data.get("entries", [])]}
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".cleanup-", suffix=".json")
@@ -107,7 +124,34 @@ def save(path: Path, data: dict) -> None:
 
 
 def sort_key(e: dict):
-    return (e.get("mailbox", ""), e.get("folder", "").lower())
+    """Inside a mailbox: by running number; without one (not yet numbered) by folder name, after the numbered."""
+    no = e.get("no")
+    return (e.get("mailbox", ""), no if isinstance(no, int) else 10**12, e.get("folder", "").lower())
+
+
+def next_number(entries: list[dict], mailbox: str, start: int = numbering.DEFAULT_START,
+                step: int = numbering.DEFAULT_STEP) -> int:
+    return numbering.next_number(entries, mailbox, "no", start, step)
+
+
+def renumber(entries: list[dict], start_step: numbering.StartStep = numbering.defaults,
+             mailboxes: list[str] | None = None) -> int:
+    """Number the folders of every mailbox (or only of `mailboxes`) in their current order."""
+    return numbering.renumber(entries, "no", start_step, mailboxes,
+                              tiebreak=lambda e: e.get("folder", "").lower())
+
+
+def migrate_numbering(path: Path, start_step: numbering.StartStep = numbering.defaults) -> int:
+    """3.3: clean-up folders have a running number. Once (file < version 2): the folders of every mailbox are
+    numbered in their previous order (by folder name). Returns the number of numbered entries."""
+    if not path.exists():
+        return 0
+    data = load(path)
+    if data["version"] >= VERSION:
+        return 0
+    n = renumber(data["entries"], start_step)
+    save(path, data)
+    return n
 
 
 # --------------------------------------------------------------------- runs

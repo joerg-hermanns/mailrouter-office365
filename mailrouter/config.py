@@ -10,7 +10,7 @@ from typing import Any
 
 import yaml
 
-from . import branding
+from . import branding, numbering
 
 _ENV_PATTERN = re.compile(r"\$\{([A-Z0-9_]+)\}")
 
@@ -44,10 +44,13 @@ class MailboxConfig:
     unmatched: str | None = None
     active: bool = True
     no: int = 0             # group number: mailboxes – and so their rules, reminders and clean-up – go in this order
+    num_start: int = 10     # numbering of rules and clean-up folders of this mailbox: first number …
+    num_step: int = 10      # … and step (new entries, "Renumber")
 
     def to_dict(self) -> dict:
         return {"number": self.no, "address": self.address, "source": self.source, "error": self.error,
-                "unmatched": self.unmatched, "active": self.active}
+                "unmatched": self.unmatched, "active": self.active,
+                "number_start": self.num_start, "number_step": self.num_step}
 
 
 @dataclass
@@ -319,6 +322,8 @@ def _parse_mailboxes(raw: dict) -> list[MailboxConfig]:
             unmatched=(item.get("unmatched") or None),
             active=bool(item.get("active", True)),
             no=_mailbox_no(item.get("number"), pos),        # key "number" – YAML reads "no" as false
+            num_start=numbering.clamp_start(item.get("number_start")),
+            num_step=numbering.clamp_step(item.get("number_step")),
         ))
     # group order: by number, equal numbers keep the order of the list
     return sorted(result, key=lambda m: m.no)

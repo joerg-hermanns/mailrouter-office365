@@ -1,2 +1,2 @@
 """MailRouter – rule-based processing of Office 365 mailboxes via Microsoft Graph."""
-__version__ = "3.2.0"
+__version__ = "3.3.0"

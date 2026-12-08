@@ -72,15 +72,25 @@
 {% endif %}
 
 {% for grp in groups %}
-<section class="card flush rule-group" data-mailbox="{{ grp.mailbox }}">
+<section class="card flush rule-group" data-mailbox="{{ grp.mailbox }}" id="group-{{ grp.mailbox }}">
   <div class="group-head">
     <h2>{% if mailbox_no.get(grp.mailbox) %}<span class="group-no" title="Mailbox number – order of the groups">{{ mailbox_no[grp.mailbox] }}</span>{% endif %}{{ grp.mailbox }} <span class="muted group-count">{{ grp.entries|length }} folder{{ '' if grp.entries|length == 1 else 's' }}</span>
       {% if not grp.configured %}<span class="pill err">not configured – skipped</span>{% endif %}</h2>
-    {% if grp.configured %}<a class="btn small ghost" href="{{ url_for('cleanup_edit', mailbox=grp.mailbox) }}">+ Folder for this mailbox</a>{% endif %}
+    {% if grp.configured %}
+    <div class="actions">
+      {% if grp.entries %}{% set ns = numbering_of(grp.mailbox) %}
+      <form method="post" action="{{ url_for('cleanup_renumber') }}" class="renumber"
+            data-confirm="Renumber the {{ grp.entries|length }} clean-up folder(s) of {{ grp.mailbox }} as {{ ns[0] }}, {{ ns[0] + ns[1] }}, {{ ns[0] + 2 * ns[1] }} …? The order stays the same.">
+        <input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="mailbox" value="{{ grp.mailbox }}">
+        <button class="btn small ghost" title="Number the folders of this mailbox {{ ns[0] }}, {{ ns[0] + ns[1] }}, … in their current order (start and step: Settings → General → Mailboxes)">⇅ Renumber</button></form>
+      {% endif %}
+      <a class="btn small ghost" href="{{ url_for('cleanup_edit', mailbox=grp.mailbox) }}">+ Folder for this mailbox</a>
+    </div>
+    {% endif %}
   </div>
   {% if grp.entries %}
 <table class="table">
-  <thead><tr><th>Folder</th><th class="fit">Older than</th><th class="fit">How</th><th>Last result</th><th class="right fit"></th></tr></thead>
+  <thead><tr><th class="fit" title="Running number – the folders of a mailbox are cleaned up in this order">No.</th><th>Folder</th><th class="fit">Older than</th><th class="fit">How</th><th>Last result</th><th class="right fit"></th></tr></thead>
   <tbody>
   {% for e in grp.entries %}
     {% set probs = problems.get(e.id) %}
@@ -92,6 +102,7 @@
     <tr class="rule-row {{ 'inactive' if not e.active }} {{ 'has-error' if probs }}" data-search="{{ search }}"
         data-state="{{ 'active' if e.active else 'inactive' }}" data-error="{{ '1' if probs or (last and (last[1].error or last[1].failed)) else '' }}"
         data-tags="{{ tags }}">
+      <td class="num fit">{{ e.no if e.no is not none else '–' }}</td>
       <td class="main"><a href="{{ url_for('cleanup_edit', entry_id=e.id) }}"><strong>{{ e.folder }}</strong></a>
         {% if e.subfolders %}<span class="tag">+ subfolders</span>{% endif %}
         {% if not e.active %}<span class="pill muted">disabled</span>{% endif %}
@@ -118,7 +129,7 @@
       </td>
     </tr>
   {% endfor %}
-    <tr class="filter-empty hidden"><td colspan="5" class="empty">No folder in this mailbox matches the filter.</td></tr>
+    <tr class="filter-empty hidden"><td colspan="6" class="empty">No folder in this mailbox matches the filter.</td></tr>
   </tbody>
 </table>
   {% else %}

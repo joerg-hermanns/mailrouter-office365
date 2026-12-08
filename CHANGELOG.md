@@ -2,6 +2,20 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 3.3.0 – 2026-12-08
+**Clean-up folders with a running number; renumber per mailbox; start and step per mailbox**
+- **Clean-up folders have a running number** (*No.*, in the list and the form): the folders of a mailbox are cleaned
+  up in this order. A new folder gets the highest number of its mailbox + step (the form follows a change of the
+  mailbox); left empty, it goes after the last one. On the first start the existing folders are numbered once in
+  their previous order (by folder name); `folder_cleanup.json` is written as version 2.
+- **⇅ Renumber** in every mailbox group of the rules and the clean-up page: numbers the entries of that mailbox
+  start, start + step, … in their current order (with a confirmation; the order does not change). Rules: entry in the
+  rule history (“renumbered”).
+- *Settings → General → Mailboxes*: new columns **Start** and **Step** per mailbox (default 10 / 10; in `config.yaml`
+  `number_start` / `number_step`) – used for new rules and clean-up folders and for *Renumber*.
+- New rules: the next number is now the highest one of the mailbox + step (before: rounded up to the next ten).
+- The address column of the mailbox list is wider.
+
 ## 3.2.0 – 2026-12-08
 **Groups = mailboxes with a number; rule numbers count per mailbox**
 - Every mailbox has a **number** – the group number (*Settings → General → Mailboxes*, new column *No.*; in

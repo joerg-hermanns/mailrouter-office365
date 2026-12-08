@@ -293,3 +293,42 @@ def test_worker_runs_cleanup_daily_and_on_demand(tmp_path, monkeypatch):
     w._cleanup_if_due()                                    # not twice a day
     assert graph.deleted == []
     assert [r.trigger for r in w.cleaner.history()] == ["schedule", "preview"]
+
+
+# ------------------------------------------------------------------ 3.3: running number per mailbox
+def test_folders_run_in_the_order_of_their_number(env):
+    graph, store, path = env
+    graph.folders["inbox/zzz"] = "F3"
+    fc.save(path, {"entries": [entry(folder="Archive", no=20), entry(folder="Inbox/Monitoring", no=30),
+                               entry(folder="Inbox/zzz", no=10)]})
+    run = fc.FolderCleaner(graph, store, path, ["box@x.de"]).run(dry_run=True)
+    assert [r.folder for r in run.results] == ["Inbox/zzz", "Archive", "Inbox/Monitoring"]
+
+
+def test_old_cleanup_file_is_numbered_once_by_folder_name(tmp_path):
+    path = tmp_path / fc.FILE_NAME
+    path.write_text(json.dumps({"version": 1, "entries": [
+        {"id": "b", "mailbox": "a@x.de", "folder": "Zeta", "days": 30},
+        {"id": "a", "mailbox": "a@x.de", "folder": "Alpha", "days": 30},
+        {"id": "c", "mailbox": "b@x.de", "folder": "Mid", "days": 30}]}), encoding="utf-8")
+    assert fc.migrate_numbering(path, lambda m: (100, 5) if m == "b@x.de" else (10, 10)) == 3
+    got = {e["folder"]: e["no"] for e in fc.load(path)["entries"]}
+    assert got == {"Alpha": 10, "Zeta": 20, "Mid": 100}
+    assert fc.migrate_numbering(path) == 0                       # only once
+
+
+def test_web_number_new_folder_and_renumber(client):
+    form = {"_csrf": client.csrf, "mailbox": "box@x.de", "days": "30", "mode": "trash", "active": "on"}
+    page = client.get("/cleanup/new?mailbox=box@x.de").get_data(as_text=True)
+    assert 'name="no" type="number" min="0" step="1" value="10"' in page
+    for folder, no in (("A", ""), ("B", ""), ("C", "15")):
+        assert client.post("/cleanup/new", data={**form, "folder": folder, "no": no}).status_code == 302
+    nums = {e["folder"]: e["no"] for e in json.loads(client.path.read_text())["entries"]}
+    assert nums == {"A": 10, "B": 20, "C": 15}                   # empty = after the last one
+    html = client.get("/cleanup").get_data(as_text=True)
+    assert html.index("<strong>A</strong>") < html.index("<strong>C</strong>") < html.index("<strong>B</strong>")
+    assert "⇅ Renumber" in html
+    r = client.post("/cleanup/renumber", data={"_csrf": client.csrf, "mailbox": "box@x.de"}, follow_redirects=True)
+    assert "renumbered" in r.get_data(as_text=True)
+    nums = {e["folder"]: e["no"] for e in json.loads(client.path.read_text())["entries"]}
+    assert nums == {"A": 10, "C": 20, "B": 30}                   # same order, start 10, step 10

@@ -17,6 +17,8 @@ mailboxes:
   - inbox@your-company.com
   # - address: support@your-company.com
   #   number: 2
+  #   number_start: 10                 # numbering of rules and clean-up folders: first number …
+  #   number_step: 10                  # … and step
   #   source: Inbox
   #   error: Inbox/MailRouter-Errors
   #   unmatched: Inbox/No rule

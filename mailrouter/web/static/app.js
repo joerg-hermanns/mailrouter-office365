@@ -50,9 +50,10 @@ const MR = (() => {
 
   /* Folder pickers: a select with the folders of the selected mailbox, plus "New folder …".
      The real form value lives in a hidden input. Falls back to a text field if the list cannot be loaded. */
-  /* New rule: the number follows the chosen mailbox (rule numbers count per mailbox) – until it is typed in by hand. */
+  /* New rule / clean-up folder: the number follows the chosen mailbox (numbers count per mailbox) – until it is
+     typed in by hand. */
   function ruleNumber() {
-    const inp = document.querySelector('input[name=priority][data-next]');
+    const inp = document.querySelector('input[data-next]');
     const sel = document.getElementById('mailbox-select');
     if (!inp || !sel) return;
     let next = {};
@@ -199,7 +200,10 @@ const MR = (() => {
     const tpl = (kind) => kind === 'mbx' ? `<div class="kvrow mbx"><input name="mbx_no" type="number" min="1" max="9999" step="1" value="${nextNo()}" title="Group number – order of the mailboxes" aria-label="Number">
         <input name="mbx_address" placeholder="mailbox@company.com" required>
         <input name="mbx_source" placeholder="default"><input name="mbx_error" placeholder="default">
-        <input name="mbx_unmatched" placeholder="default"><input type="checkbox" name="mbx_active" checked title="active">
+        <input name="mbx_unmatched" placeholder="default">
+        <input name="mbx_start" type="number" min="0" max="99999" step="1" value="10" title="Numbering: first number" aria-label="Start number">
+        <input name="mbx_step" type="number" min="1" max="1000" step="1" value="10" title="Numbering: step" aria-label="Step">
+        <input type="checkbox" name="mbx_active" checked title="active">
         <button type="button" class="btn small danger" data-remove>✕</button></div>`
       : `<div class="kvrow"><input name="${kind}_name" placeholder="Name"><input name="${kind}_url" placeholder="https://…">
       ${kind === 'teams' ? '<button type="button" class="btn small ghost" data-test-teams>Test</button>' : ''}

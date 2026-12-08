@@ -21,6 +21,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
+from . import numbering
+
 log = logging.getLogger(__name__)
 
 # Table column header -> field of the canonical format (case-insensitive; German headers still accepted)
@@ -830,29 +832,19 @@ def save_entries(path: Path, entries: list[dict], keep_backups: int = 20) -> Non
 
 
 RULES_VERSION = 3          # 3 (3.2): rule numbers count per mailbox
-NUMBER_STEP = 10
 
 
-def next_number(entries: list[dict], mailbox: str) -> int:
-    """Number for a new rule in this mailbox: after its last rule, in steps of 10."""
-    nums = [e["priority"] for e in entries
-            if isinstance(e.get("priority"), int) and (e.get("mailbox") or "").lower() == (mailbox or "").lower()]
-    return (max(nums, default=0) // NUMBER_STEP + 1) * NUMBER_STEP
+def next_number(entries: list[dict], mailbox: str, start: int = numbering.DEFAULT_START,
+                step: int = numbering.DEFAULT_STEP) -> int:
+    """Number for a new rule in this mailbox (start number of the mailbox, or its highest number + step)."""
+    return numbering.next_number(entries, mailbox, "priority", start, step)
 
 
-def renumber_per_mailbox(entries: list[dict], mailboxes: list[str] | None = None) -> list[dict]:
-    """Number the rules of every mailbox 10, 20, 30 … – in the order they are evaluated now (number, position).
-    With `mailboxes` only those mailboxes are renumbered."""
-    wanted = {m.lower() for m in mailboxes} if mailboxes is not None else None
-    groups: dict[str, list[tuple[int, dict]]] = {}
-    for pos, e in enumerate(entries):
-        mbx = (e.get("mailbox") or "").lower()
-        if wanted is None or mbx in wanted:
-            groups.setdefault(mbx, []).append((pos, e))
-    for items in groups.values():
-        items.sort(key=lambda t: (t[1]["priority"] if isinstance(t[1].get("priority"), int) else 10**9, t[0]))
-        for n, (_, e) in enumerate(items, 1):
-            e["priority"] = n * NUMBER_STEP
+def renumber_per_mailbox(entries: list[dict], mailboxes: list[str] | None = None,
+                         start_step: numbering.StartStep = numbering.defaults) -> list[dict]:
+    """Number the rules of every mailbox (or only of `mailboxes`) start, start + step, … – in the order they are
+    evaluated now (number, position), so the order does not change."""
+    numbering.renumber(entries, "priority", start_step, mailboxes)
     return entries
 
 

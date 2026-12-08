@@ -61,13 +61,21 @@
 {% endif %}
 
 {% for g in groups %}
-<section class="card flush rule-group" data-mailbox="{{ g.mailbox }}">
+<section class="card flush rule-group" data-mailbox="{{ g.mailbox }}" id="group-{{ g.mailbox }}">
   <div class="group-head">
     <h2>{% if mailbox_no.get(g.mailbox) %}<span class="group-no" title="Mailbox number – order of the groups">{{ mailbox_no[g.mailbox] }}</span>{% endif %}{{ g.label }}
       {% if not g.configured %}<span class="pill err small">{{ 'not configured – rules are skipped' if g.mailbox else 'rules are skipped until a mailbox is set' }}</span>{% endif %}
       <span class="muted small group-count">{{ g.entries|length }} {{ 'rule' if g.entries|length == 1 else 'rules' }}</span></h2>
     {% if g.configured and can_edit(g.mailbox) %}
+    <div class="actions">
+      {% if g.entries %}{% set ns = numbering_of(g.mailbox) %}
+      <form method="post" action="{{ url_for('rules_renumber') }}" class="renumber"
+            data-confirm="Renumber the {{ g.entries|length }} rule(s) of {{ g.label }} as {{ ns[0] }}, {{ ns[0] + ns[1] }}, {{ ns[0] + 2 * ns[1] }} …? The order stays the same.">
+        <input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="mailbox" value="{{ g.mailbox }}">
+        <button class="btn small ghost" title="Number the rules of this mailbox {{ ns[0] }}, {{ ns[0] + ns[1] }}, … in their current order (start and step: Settings → General → Mailboxes)">⇅ Renumber</button></form>
+      {% endif %}
       <a class="btn small ghost" href="{{ url_for('rule_edit', mailbox=g.mailbox) }}">+ Rule for this mailbox</a>
+    </div>
     {% endif %}
   </div>
   <table class="table rules">

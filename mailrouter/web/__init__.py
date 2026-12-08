@@ -33,6 +33,7 @@ from ..rules import (ATTACHMENT, COND_MAX_DEPTH, COND_MAX_LEAVES, DELETE_MODES, 
                      KEYWORD_LOGIC, RULE_MODES, SEARCH_IN_LABELS, WEEKDAYS, MailView, build_ruleset,
                      condition_leaves, describe_condition, describe_time, migrate_numbering, new_entry, next_number,
                      normalize_entry, read_entries, read_table_entries, save_entries)
+from .. import numbering
 from .. import rule_history as rh
 from ..templating import PLACEHOLDERS
 from .. import access as acc
@@ -196,6 +197,12 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     def mailbox_numbers() -> dict[str, int]:
         c = cfg()
         return {m.address.lower(): m.no for m in c.mailboxes} if c else {}
+
+    def start_step(mailbox: str) -> tuple[int, int]:
+        """Numbering of rules and clean-up folders of a mailbox (Settings → General → Mailboxes)."""
+        c = cfg()
+        m = c.mailbox_config(mailbox) if c and mailbox else None
+        return (m.num_start, m.num_step) if m else (10, 10)
 
     def ruleset(entries=None):
         entries = load_entries() if entries is None else entries
@@ -365,7 +372,8 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                 "all_mailboxes": visible_mailboxes() if cu else [], "TAB_LABELS": TAB_LABELS,
                 "theme": cu["theme"] if cu else "auto", "THEMES": THEMES, "app_name": app_name(),
                 "logo_v": branding.version_tag("logo"), "favicon_v": branding.version_tag("favicon"),
-                "mailbox_no": mailbox_numbers() if cu else {}}
+                "mailbox_no": mailbox_numbers() if cu else {},
+                "numbering_of": start_step}
 
     @app.route("/branding/<kind>")
     def branding_file(kind: str):
@@ -718,8 +726,9 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                 preselect = wanted if wanted in {b.lower() for b in boxes} \
                     else (boxes[0].lower() if len(boxes) == 1 else "")   # only one mailbox -> obvious choice
                 # rule numbers count per mailbox: the next free one of the chosen mailbox (the form follows a change)
-                return _render_form(new_entry(priority=next_number(entries, preselect), mailbox=preselect), True,
-                                    next_numbers={b.lower(): next_number(entries, b) for b in boxes})
+                return _render_form(new_entry(priority=next_number(entries, preselect, *start_step(preselect)),
+                                              mailbox=preselect), True,
+                                    next_numbers={b.lower(): next_number(entries, b, *start_step(b)) for b in boxes})
 
             if (existing and not can_edit(existing["mailbox"])) or not can_write():
                 abort(403)
@@ -774,6 +783,30 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         log.info("[%s] Web UI: %s (by %s)", entry["mailbox"] or "-", msg, current_user()["username"])
         flash(msg, "ok")
         return redirect(url_for("rules_list"))
+
+    @app.post("/rules/renumber")
+    @login_required
+    def rules_renumber():
+        """Number the rules of one mailbox start, start + step, … in their current order (button in the group)."""
+        mbx = (request.form.get("mailbox") or "").strip().lower()
+        if not mbx or mbx not in mailbox_numbers() or not can_see(mbx):     # configured mailboxes only
+            abort(404)
+        if not can_edit(mbx):
+            abort(403)
+        start, step = start_step(mbx)
+        with rules_lock:
+            entries = load_entries()
+            before = snapshot(entries)
+            n = sum(1 for e in entries if e["mailbox"] == mbx)
+            changed = numbering.renumber(entries, "priority", lambda _m: (start, step), [mbx])
+            if changed:
+                save_rules(before, entries, note="renumbered")
+        log.info("[%s] Web UI: %d rule(s) renumbered from %d in steps of %d, %d changed (by %s)", mbx, n, start, step,
+                 changed, current_user()["username"])
+        flash(f"Rules of {mbx} renumbered: {start}, {start + step}, {start + 2 * step} … – {changed} of {n} changed, "
+              "the order is the same." if changed else f"The rules of {mbx} are already numbered from {start} in "
+              f"steps of {step}.", "ok")
+        return redirect(url_for("rules_list") + f"#group-{mbx}")
 
     @app.post("/rules/test")
     @login_required
@@ -1185,7 +1218,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                 errors.append("Default source and error folder must not be empty.")
             boxes, seen = [], set()
             addrs, srcs, errs, unms = (f.getlist(k) for k in ("mbx_address", "mbx_source", "mbx_error", "mbx_unmatched"))
-            nos = f.getlist("mbx_no")
+            nos, starts, steps = f.getlist("mbx_no"), f.getlist("mbx_start"), f.getlist("mbx_step")
             active_set = set(f.getlist("mbx_active"))
             for i, addr in enumerate(addrs):
                 addr = addr.strip()
@@ -1202,9 +1235,20 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                 no = int(raw_no) if raw_no.isdigit() and 1 <= int(raw_no) <= 9999 else None
                 if raw_no and no is None:
                     errors.append(f"Mailbox {addr}: the number must be between 1 and 9999.")
+                raw_start = (starts[i] if i < len(starts) else "").strip()
+                raw_step = (steps[i] if i < len(steps) else "").strip()
+                n_start = int(raw_start) if raw_start.isdigit() else numbering.DEFAULT_START
+                n_step = int(raw_step) if raw_step.isdigit() else numbering.DEFAULT_STEP
+                if raw_start and not (raw_start.isdigit() and numbering.START_MIN <= n_start <= numbering.START_MAX):
+                    errors.append(f"Mailbox {addr}: the start number must be between {numbering.START_MIN} and "
+                                  f"{numbering.START_MAX}.")
+                if raw_step and not (raw_step.isdigit() and numbering.STEP_MIN <= n_step <= numbering.STEP_MAX):
+                    errors.append(f"Mailbox {addr}: the step must be between {numbering.STEP_MIN} and "
+                                  f"{numbering.STEP_MAX}.")
                 boxes.append({"number": no or (max([b["number"] for b in boxes], default=0) + 1), "address": addr,
                               "source": srcs[i].strip() or None, "error": errs[i].strip() or None,
-                              "unmatched": unms[i].strip() or None, "active": str(i) in active_set})
+                              "unmatched": unms[i].strip() or None, "active": str(i) in active_set,
+                              "number_start": n_start, "number_step": n_step})
             if not boxes:
                 errors.append("Enter at least one mailbox.")
             boxes.sort(key=lambda b: b["number"])          # group order; equal numbers keep the order of the rows
@@ -1402,10 +1446,11 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                                last_day=s.get_meta(fc.LAST_DAY_META) if s else None,
                                tz=str(_tz()), max_per_folder=fc.MAX_PER_FOLDER)
 
-    def _cleanup_form(entry: dict, is_new: bool, problems: list[str] | None = None):
+    def _cleanup_form(entry: dict, is_new: bool, problems: list[str] | None = None,
+                      next_numbers: dict[str, int] | None = None):
         return render_template("cleanup_form.html", e=entry, is_new=is_new, problems=problems or [],
                                modes=fc.MODES, all_mailboxes=mailbox_addresses(),
-                               days_min=fc.DAYS_MIN, days_max=fc.DAYS_MAX)
+                               days_min=fc.DAYS_MIN, days_max=fc.DAYS_MAX, next_numbers=next_numbers)
 
     @app.route("/cleanup/new", methods=["GET", "POST"])
     @app.route("/cleanup/<entry_id>", methods=["GET", "POST"])
@@ -1424,9 +1469,13 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                 pre = (request.args.get("mailbox") or "").lower()
                 if not existing and pre in {m.lower() for m in mailbox_addresses()}:
                     e["mailbox"] = pre
-                return _cleanup_form(e, existing is None)
+                nexts = {m.lower(): fc.next_number(data["entries"], m, *start_step(m)) for m in mailbox_addresses()}
+                if not existing:
+                    e["no"] = nexts.get(e["mailbox"]) or fc.next_number([], "", *start_step(e["mailbox"]))
+                return _cleanup_form(e, existing is None, next_numbers=None if existing else nexts)
             f = request.form
-            e = fc.normalize_entry({"id": entry_id or None, "mailbox": f.get("mailbox"), "folder": f.get("folder"),
+            e = fc.normalize_entry({"id": entry_id or None, "no": f.get("no"),
+                                    "mailbox": f.get("mailbox"), "folder": f.get("folder"),
                                     "days": f.get("days"), "mode": f.get("mode"),
                                     "subfolders": f.get("subfolders") == "on", "active": f.get("active") == "on"})
             problems = fc.validate_entry(e, mailbox_addresses())
@@ -1434,8 +1483,13 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                         and x["folder"].lower() == e["folder"].lower()), None)
             if dup:
                 problems.append("this folder already has a clean-up entry in this mailbox – edit that one instead")
+            if (f.get("no") or "").strip() and e["no"] is None:
+                problems.append("the number must be a whole number of 0 or more")
             if problems:
                 return _cleanup_form(e, existing is None, problems), 400
+            if e["no"] is None:                       # left empty: after the last folder of the mailbox
+                e["no"] = fc.next_number([x for x in data["entries"] if x["id"] != e["id"]], e["mailbox"],
+                                         *start_step(e["mailbox"]))
             if existing:
                 data["entries"] = [e if x["id"] == e["id"] else x for x in data["entries"]]
             else:
@@ -1445,6 +1499,27 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                  e["mailbox"], e["folder"], e["days"], e["mode"], ", with subfolders" if e["subfolders"] else "")
         flash(f"Clean-up for “{e['folder']}” saved. Use “Preview” to see how many mails it would delete.", "ok")
         return redirect(url_for("cleanup_page"))
+
+    @app.post("/cleanup/renumber")
+    @admin_required
+    def cleanup_renumber():
+        """Number the clean-up folders of one mailbox start, start + step, … in their current order."""
+        mbx = (request.form.get("mailbox") or "").strip().lower()
+        if mbx not in mailbox_numbers():                                   # configured mailboxes only
+            abort(404)
+        start, step = start_step(mbx)
+        with cleanup_lock:
+            data = fc.load(cleanup_file())
+            n = sum(1 for e in data["entries"] if e["mailbox"] == mbx)
+            changed = fc.renumber(data["entries"], lambda _m: (start, step), [mbx])
+            if changed:
+                fc.save(cleanup_file(), data)
+        log.info("[%s] Web UI: %d clean-up folder(s) renumbered from %d in steps of %d, %d changed (by %s)", mbx, n,
+                 start, step, changed, current_user()["username"])
+        flash(f"Clean-up folders of {mbx} renumbered: {start}, {start + step}, {start + 2 * step} … – {changed} of {n} "
+              "changed, the order is the same." if changed else f"The clean-up folders of {mbx} are already numbered "
+              f"from {start} in steps of {step}.", "ok")
+        return redirect(url_for("cleanup_page") + f"#group-{mbx}")
 
     @app.post("/cleanup/<entry_id>/<op>")
     @admin_required
@@ -2341,6 +2416,13 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
             log.error("Switching reminders to templates failed: %s", exc)
 
     migrate_to_templates()
+
+    try:                                                   # 3.3: clean-up folders get a running number
+        _n = fc.migrate_numbering(cleanup_file(), start_step)
+        if _n:
+            log.info("Clean-up folders now have a running number: %d folder(s) numbered (order unchanged)", _n)
+    except Exception as exc:                               # never block the start of the web UI
+        log.error("Numbering the clean-up folders failed: %s", exc)
 
     try:                                                   # 3.2: rule numbers count per mailbox
         _n = migrate_numbering(rules_path())

@@ -62,9 +62,12 @@
     <h2>Mailboxes</h2>
     <p class="muted small">All mailboxes are checked one after the other in every run – in the order of their
       <strong>number</strong>. The number is the group number: rules, reminders and clean-up folders are listed and run
-      mailbox by mailbox in this order, and rule numbers count per mailbox. Empty folder fields = default folders (below).
+      mailbox by mailbox in this order, and rule numbers count per mailbox. <strong>Start</strong> and
+      <strong>Step</strong> set how rules and clean-up folders of the mailbox are numbered – new entries get the
+      highest number + step (the start number if there is none yet), <em>Renumber</em> on the rule and clean-up pages
+      numbers them start, start + step, … Empty folder fields = default folders (below).
       The app registration needs access to every mailbox (see README).</p>
-    <div class="mbx-head muted small"><span>No.</span><span>Address</span><span>Source folder</span><span>Error folder</span><span>No rule</span><span>Active</span><span></span></div>
+    <div class="mbx-head muted small"><span>No.</span><span>Address</span><span>Source folder</span><span>Error folder</span><span>No rule</span><span title="First number for rules and clean-up folders">Start</span><span title="Step between the numbers">Step</span><span>Active</span><span></span></div>
     <div class="kvrows" id="mbx-rows">
       {% for m in c.mailboxes %}
       <div class="kvrow mbx"><input name="mbx_no" type="number" min="1" max="9999" step="1" value="{{ m.no }}" title="Group number – order of the mailboxes" aria-label="Number">
@@ -72,6 +75,8 @@
         <input name="mbx_source" value="{{ m.source or '' }}" placeholder="default">
         <input name="mbx_error" value="{{ m.error or '' }}" placeholder="default">
         <input name="mbx_unmatched" value="{{ m.unmatched or '' }}" placeholder="default">
+        <input name="mbx_start" type="number" min="0" max="99999" step="1" value="{{ m.num_start }}" title="Numbering: first number" aria-label="Start number">
+        <input name="mbx_step" type="number" min="1" max="1000" step="1" value="{{ m.num_step }}" title="Numbering: step" aria-label="Step">
         <input type="checkbox" name="mbx_active" value="{{ loop.index0 }}" {{ 'checked' if m.active }} title="active">
         <button type="button" class="btn small danger" data-remove>✕</button></div>
       {% endfor %}

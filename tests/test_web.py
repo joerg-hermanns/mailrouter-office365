@@ -587,3 +587,35 @@ def test_rule_numbers_count_per_mailbox(tmp_path, monkeypatch):
     form = c.get("/rules/new?mailbox=b@x.de").get_data(as_text=True)
     assert 'name="priority" type="number" value="30"' in form
     assert "data-next=" in form and "&#34;a@x.de&#34;: 40" in form
+
+
+# ------------------------------------------------------------------ 3.3: start + step per mailbox, renumber
+def test_start_and_step_per_mailbox_and_renumber_rules(tmp_path, monkeypatch):
+    from mailrouter.rules import new_entry, save_entries
+    save_entries(tmp_path / "rules.json", [
+        {**new_entry(), "name": n, "mailbox": m, "priority": p, "actions": ["move"], "target_folder": "Z"}
+        for n, m, p in (("A1", "a@x.de", 7), ("A2", "a@x.de", 8), ("B1", "b@x.de", 3))])
+    c = _two_box_app(tmp_path, monkeypatch,
+                     "mailboxes:\n  - {address: a@x.de, number_start: 100, number_step: 5}\n  - b@x.de\n")
+    cfg = Config.load(tmp_path / "config.yaml")
+    assert [(m.num_start, m.num_step) for m in cfg.mailboxes] == [(100, 5), (10, 10)]
+    # a new rule: highest number + step of its mailbox
+    form = c.get("/rules/new?mailbox=a@x.de").get_data(as_text=True)
+    assert 'name="priority" type="number" value="13"' in form
+    html = c.get("/rules").get_data(as_text=True)
+    assert html.count("⇅ Renumber") == 2 and "as 100, 105, 110 …" in html
+    r = c.post("/rules/renumber", data={"_csrf": c.csrf, "mailbox": "a@x.de"}, follow_redirects=True)
+    assert "renumbered: 100, 105, 110" in r.get_data(as_text=True)
+    got = {e["name"]: e["priority"] for e in read_entries(tmp_path / "rules.json")}
+    assert got == {"A1": 100, "A2": 105, "B1": 3}               # only this mailbox
+    assert c.post("/rules/renumber", data={"_csrf": c.csrf, "mailbox": "gone@x.de"}).status_code == 404
+    # settings: start + step are saved per mailbox, invalid values are refused
+    data = {"_csrf": c.csrf, "source": "Inbox", "error": "Errors", "poll_interval_seconds": "60",
+            "max_messages_per_run": "50", "mbx_no": ["1", "2"], "mbx_address": ["a@x.de", "b@x.de"],
+            "mbx_source": ["", ""], "mbx_error": ["", ""], "mbx_unmatched": ["", ""], "mbx_active": ["0", "1"],
+            "mbx_start": ["1", ""], "mbx_step": ["1", "100"]}
+    assert c.post("/settings", data=data).status_code == 302
+    cfg = Config.load(tmp_path / "config.yaml")
+    assert [(m.num_start, m.num_step) for m in cfg.mailboxes] == [(1, 1), (10, 100)]
+    bad = c.post("/settings", data={**data, "mbx_step": ["0", "10"]}, follow_redirects=True)
+    assert "the step must be between 1 and 1000" in bad.get_data(as_text=True)
