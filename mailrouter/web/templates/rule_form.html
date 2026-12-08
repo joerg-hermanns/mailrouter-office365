@@ -34,8 +34,9 @@
     {% set known = choices|map('lower')|list %}
     <div class="grid cols3">
       <label class="span2">Rule name <input name="name" value="{{ e.name }}" required placeholder="e.g. Invoices from supplier X"></label>
-      <label>Priority <input name="priority" type="number" value="{{ e.priority }}" min="0" step="1">
-        <small>lower = evaluated first</small></label>
+      <label>No. <input name="priority" type="number" value="{{ e.priority }}" min="0" step="1"
+                        {% if next_numbers %}data-next="{{ next_numbers|tojson|forceescape }}"{% endif %}>
+        <small>within the mailbox – lower = evaluated first</small></label>
     </div>
     <label class="mt"><span>Mailbox <span class="muted">– the rule is only applied to mails in this mailbox</span></span>
       <select name="mailbox" id="mailbox-select" required>

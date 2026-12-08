@@ -50,6 +50,18 @@ const MR = (() => {
 
   /* Folder pickers: a select with the folders of the selected mailbox, plus "New folder …".
      The real form value lives in a hidden input. Falls back to a text field if the list cannot be loaded. */
+  /* New rule: the number follows the chosen mailbox (rule numbers count per mailbox) – until it is typed in by hand. */
+  function ruleNumber() {
+    const inp = document.querySelector('input[name=priority][data-next]');
+    const sel = document.getElementById('mailbox-select');
+    if (!inp || !sel) return;
+    let next = {};
+    try { next = JSON.parse(inp.dataset.next); } catch (e) { return; }
+    let typed = false;
+    inp.addEventListener('input', () => { typed = true; });
+    sel.addEventListener('change', () => { if (!typed && next[sel.value]) inp.value = next[sel.value]; });
+  }
+
   function folderPickers() {
     const mailboxSel = document.getElementById('mailbox-select');
     const pickers = [...document.querySelectorAll('.folder-picker')];
@@ -183,7 +195,9 @@ const MR = (() => {
   }
 
   function settingsPage() {
-    const tpl = (kind) => kind === 'mbx' ? `<div class="kvrow mbx"><input name="mbx_address" placeholder="mailbox@company.com" required>
+    const nextNo = () => Math.max(0, ...[...document.querySelectorAll('#mbx-rows [name=mbx_no]')].map((i) => parseInt(i.value, 10) || 0)) + 1;
+    const tpl = (kind) => kind === 'mbx' ? `<div class="kvrow mbx"><input name="mbx_no" type="number" min="1" max="9999" step="1" value="${nextNo()}" title="Group number – order of the mailboxes" aria-label="Number">
+        <input name="mbx_address" placeholder="mailbox@company.com" required>
         <input name="mbx_source" placeholder="default"><input name="mbx_error" placeholder="default">
         <input name="mbx_unmatched" placeholder="default"><input type="checkbox" name="mbx_active" checked title="active">
         <button type="button" class="btn small danger" data-remove>✕</button></div>`
@@ -974,6 +988,7 @@ const MR = (() => {
   }
   navMenus();
   wordingForm();
+  ruleNumber();
 
   return { senderDetails, pollStatus, ruleForm, folderPickers, loadFolders, ruleTest, logViewer, settingsPage,
            ruleFilter, reminderForm, templateForm, visibilityUsers, conditionEditor };

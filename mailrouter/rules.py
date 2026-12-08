@@ -822,11 +822,60 @@ def save_entries(path: Path, entries: list[dict], keep_backups: int = 20) -> Non
         for f in old[:-keep_backups]:
             f.unlink(missing_ok=True)
     entries = expand_entries([dict(e) for e in entries])   # never store several mailboxes in one rule
-    payload = json.dumps({"version": 2, "rules": entries}, ensure_ascii=False, indent=2)
+    payload = json.dumps({"version": RULES_VERSION, "rules": entries}, ensure_ascii=False, indent=2)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".rules-", suffix=".tmp")
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(payload)
     os.replace(tmp, path)
+
+
+RULES_VERSION = 3          # 3 (3.2): rule numbers count per mailbox
+NUMBER_STEP = 10
+
+
+def next_number(entries: list[dict], mailbox: str) -> int:
+    """Number for a new rule in this mailbox: after its last rule, in steps of 10."""
+    nums = [e["priority"] for e in entries
+            if isinstance(e.get("priority"), int) and (e.get("mailbox") or "").lower() == (mailbox or "").lower()]
+    return (max(nums, default=0) // NUMBER_STEP + 1) * NUMBER_STEP
+
+
+def renumber_per_mailbox(entries: list[dict], mailboxes: list[str] | None = None) -> list[dict]:
+    """Number the rules of every mailbox 10, 20, 30 … – in the order they are evaluated now (number, position).
+    With `mailboxes` only those mailboxes are renumbered."""
+    wanted = {m.lower() for m in mailboxes} if mailboxes is not None else None
+    groups: dict[str, list[tuple[int, dict]]] = {}
+    for pos, e in enumerate(entries):
+        mbx = (e.get("mailbox") or "").lower()
+        if wanted is None or mbx in wanted:
+            groups.setdefault(mbx, []).append((pos, e))
+    for items in groups.values():
+        items.sort(key=lambda t: (t[1]["priority"] if isinstance(t[1].get("priority"), int) else 10**9, t[0]))
+        for n, (_, e) in enumerate(items, 1):
+            e["priority"] = n * NUMBER_STEP
+    return entries
+
+
+def migrate_numbering(path: Path) -> int:
+    """3.2: rule numbers count per mailbox. Once (rules.json < version 3): the rules of every mailbox are numbered
+    10, 20, 30 … in their current order, which does not change. Returns the number of renumbered rules."""
+    if path.suffix.lower() != ".json" or not path.exists():
+        return 0
+    data = json.loads(path.read_text(encoding="utf-8") or "[]")
+    if isinstance(data, dict) and data.get("version", 1) >= RULES_VERSION:
+        return 0
+    before = read_entries(path)
+    after = renumber_per_mailbox(json.loads(json.dumps(before)))
+    save_entries(path, after)
+    changed = sum(1 for a, b in zip(before, after) if a.get("priority") != b.get("priority"))
+    if changed:
+        try:
+            from . import rule_history as rh
+            rh.record_diff(rh.history_path(path), before, after, "system", source="upgrade 3.2",
+                           note="numbered per mailbox")
+        except Exception:            # the history must never block the upgrade
+            pass
+    return changed
 
 
 def migrate_file(path: Path) -> bool:
@@ -836,7 +885,7 @@ def migrate_file(path: Path) -> bool:
     data = json.loads(path.read_text(encoding="utf-8") or "[]")
     if isinstance(data, dict) and data.get("version", 1) >= 2:
         return False
-    save_entries(path, read_entries(path))
+    save_entries(path, renumber_per_mailbox(read_entries(path)))      # written as the current version
     return True
 
 

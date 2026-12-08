@@ -2,6 +2,20 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 3.2.0 – 2026-12-08
+**Groups = mailboxes with a number; rule numbers count per mailbox**
+- Every mailbox has a **number** – the group number (*Settings → General → Mailboxes*, new column *No.*; in
+  `config.yaml` the key `number`, without it the order of the list). The mailboxes are processed in the order of their
+  number, and rules, reminders and clean-up folders are listed **and run** mailbox by mailbox in this order (also the
+  mailbox filters). The number is shown in front of each group.
+- **Rule numbers count per mailbox** (“Priority” is now called **No.**): a new rule gets the next number of its
+  mailbox in steps of 10; the form follows when another mailbox is chosen. So every user sees a complete numbering
+  for the mailboxes they may see.
+- **Upgrade (automatic, once):** the rules of every mailbox are numbered 10, 20, 30 … in their previous order – the
+  order of evaluation does not change. The rule history records it (“numbered per mailbox”); `rules.json` is written
+  as version 3.
+- Inside a mailbox, reminders are still sorted by due date and clean-up folders by name.
+
 ## 3.1.1 – 2026-12-06
 - Settings → *Reminder defaults*: *Default template* and *Default instructions* are aligned in the same columns, the
   label of the instructions sits at the top of its field, and there is space between the two.

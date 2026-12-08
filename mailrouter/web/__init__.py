@@ -31,8 +31,8 @@ from ..config import (_EMAIL, CATCH_UP_DAYS_MAX, parse_addresses, CATCH_UP_DAYS_
                       FOLDER_DEPTH_MIN, RETENTION_MAX, RETENTION_MIN, Config, ConfigError)
 from ..rules import (ATTACHMENT, COND_MAX_DEPTH, COND_MAX_LEAVES, DELETE_MODES, FLAGS, IMPORTANCE, INBOX_TABS,
                      KEYWORD_LOGIC, RULE_MODES, SEARCH_IN_LABELS, WEEKDAYS, MailView, build_ruleset,
-                     condition_leaves, describe_condition, describe_time, new_entry, normalize_entry, read_entries,
-                     read_table_entries, save_entries)
+                     condition_leaves, describe_condition, describe_time, migrate_numbering, new_entry, next_number,
+                     normalize_entry, read_entries, read_table_entries, save_entries)
 from .. import rule_history as rh
 from ..templating import PLACEHOLDERS
 from .. import access as acc
@@ -189,8 +189,13 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         return g.store
 
     def mailbox_addresses() -> list[str]:
+        """Configured mailboxes in group order (number in Settings → General)."""
         c = cfg()
         return [m.address for m in c.mailboxes] if c else []
+
+    def mailbox_numbers() -> dict[str, int]:
+        c = cfg()
+        return {m.address.lower(): m.no for m in c.mailboxes} if c else {}
 
     def ruleset(entries=None):
         entries = load_entries() if entries is None else entries
@@ -359,7 +364,8 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                 # only the mailboxes this user may see – every mailbox dropdown is built from this
                 "all_mailboxes": visible_mailboxes() if cu else [], "TAB_LABELS": TAB_LABELS,
                 "theme": cu["theme"] if cu else "auto", "THEMES": THEMES, "app_name": app_name(),
-                "logo_v": branding.version_tag("logo"), "favicon_v": branding.version_tag("favicon")}
+                "logo_v": branding.version_tag("logo"), "favicon_v": branding.version_tag("favicon"),
+                "mailbox_no": mailbox_numbers() if cu else {}}
 
     @app.route("/branding/<kind>")
     def branding_file(kind: str):
@@ -676,9 +682,11 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
             "importance": form.get("importance", ""),
         })
 
-    def _render_form(entry: dict, is_new: bool, problems: list[str] | None = None, readonly: bool = False):
+    def _render_form(entry: dict, is_new: bool, problems: list[str] | None = None, readonly: bool = False,
+                     next_numbers: dict[str, int] | None = None):
         c = cfg()
         return render_template("rule_form.html", e=entry, is_new=is_new, problems=problems or [], readonly=readonly,
+                               next_numbers=next_numbers,
                                edit_mailboxes=editable_mailboxes(),
                                actions=get_actions(), search_in=SEARCH_IN_LABELS, keyword_logic=KEYWORD_LOGIC,
                                inbox_tabs=INBOX_TABS, delete_modes=DELETE_MODES, placeholders=PLACEHOLDERS,
@@ -705,12 +713,13 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                                         readonly=not can_edit(existing["mailbox"]))
                 if not can_write():
                     abort(403)
-                prio = max([e["priority"] for e in entries if isinstance(e["priority"], int)], default=0) + 10
                 boxes = editable_mailboxes()
                 wanted = (request.args.get("mailbox") or "").lower()     # "+ New rule" of a mailbox group
                 preselect = wanted if wanted in {b.lower() for b in boxes} \
                     else (boxes[0].lower() if len(boxes) == 1 else "")   # only one mailbox -> obvious choice
-                return _render_form(new_entry(priority=prio, mailbox=preselect), True)
+                # rule numbers count per mailbox: the next free one of the chosen mailbox (the form follows a change)
+                return _render_form(new_entry(priority=next_number(entries, preselect), mailbox=preselect), True,
+                                    next_numbers={b.lower(): next_number(entries, b) for b in boxes})
 
             if (existing and not can_edit(existing["mailbox"])) or not can_write():
                 abort(403)
@@ -1176,6 +1185,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                 errors.append("Default source and error folder must not be empty.")
             boxes, seen = [], set()
             addrs, srcs, errs, unms = (f.getlist(k) for k in ("mbx_address", "mbx_source", "mbx_error", "mbx_unmatched"))
+            nos = f.getlist("mbx_no")
             active_set = set(f.getlist("mbx_active"))
             for i, addr in enumerate(addrs):
                 addr = addr.strip()
@@ -1188,10 +1198,16 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                     errors.append(f"Mailbox listed twice: {addr}")
                     continue
                 seen.add(addr.lower())
-                boxes.append({"address": addr, "source": srcs[i].strip() or None, "error": errs[i].strip() or None,
+                raw_no = (nos[i] if i < len(nos) else "").strip()
+                no = int(raw_no) if raw_no.isdigit() and 1 <= int(raw_no) <= 9999 else None
+                if raw_no and no is None:
+                    errors.append(f"Mailbox {addr}: the number must be between 1 and 9999.")
+                boxes.append({"number": no or (max([b["number"] for b in boxes], default=0) + 1), "address": addr,
+                              "source": srcs[i].strip() or None, "error": errs[i].strip() or None,
                               "unmatched": unms[i].strip() or None, "active": str(i) in active_set})
             if not boxes:
                 errors.append("Enter at least one mailbox.")
+            boxes.sort(key=lambda b: b["number"])          # group order; equal numbers keep the order of the rows
             notes = {"sender": f.get("notify_sender", "").strip() or None,
                      "login_enabled": f.get("login_notify_enabled") == "on",
                      "login_to": parse_addresses(f.get("login_notify_to", "")),
@@ -2325,6 +2341,13 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
             log.error("Switching reminders to templates failed: %s", exc)
 
     migrate_to_templates()
+
+    try:                                                   # 3.2: rule numbers count per mailbox
+        _n = migrate_numbering(rules_path())
+        if _n:
+            log.info("Rule numbers now count per mailbox: %d rule(s) renumbered 10, 20, 30 … (order unchanged)", _n)
+    except Exception as exc:                               # never block the start of the web UI
+        log.error("Renumbering the rules per mailbox failed: %s", exc)
 
     from . import extras
     extras.register(app, SimpleNamespace(

@@ -43,9 +43,10 @@ class MailboxConfig:
     error: str | None = None
     unmatched: str | None = None
     active: bool = True
+    no: int = 0             # group number: mailboxes – and so their rules, reminders and clean-up – go in this order
 
     def to_dict(self) -> dict:
-        return {"address": self.address, "source": self.source, "error": self.error,
+        return {"number": self.no, "address": self.address, "source": self.source, "error": self.error,
                 "unmatched": self.unmatched, "active": self.active}
 
 
@@ -300,7 +301,7 @@ def _parse_mailboxes(raw: dict) -> list[MailboxConfig]:
         items = [raw["mailbox"]]
     result: list[MailboxConfig] = []
     seen = set()
-    for item in items or []:
+    for pos, item in enumerate(items or [], 1):
         if isinstance(item, str):
             item = {"address": item}
         if not isinstance(item, dict) or not str(item.get("address") or "").strip():
@@ -317,5 +318,16 @@ def _parse_mailboxes(raw: dict) -> list[MailboxConfig]:
             error=(item.get("error") or None),
             unmatched=(item.get("unmatched") or None),
             active=bool(item.get("active", True)),
+            no=_mailbox_no(item.get("number"), pos),        # key "number" – YAML reads "no" as false
         ))
-    return result
+    # group order: by number, equal numbers keep the order of the list
+    return sorted(result, key=lambda m: m.no)
+
+
+def _mailbox_no(value, default: int) -> int:
+    """Group number of a mailbox (1 … 9999); missing or invalid = its position in the list."""
+    try:
+        n = int(float(value))
+    except (TypeError, ValueError):
+        return default
+    return n if 1 <= n <= 9999 else default

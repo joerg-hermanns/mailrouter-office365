@@ -59,7 +59,7 @@
 {% for grp in groups %}
 <section class="card flush rule-group" data-mailbox="{{ grp.mailbox }}">
   <div class="group-head">
-    <h2>{{ grp.mailbox }} <span class="muted group-count">{{ grp.rows|length }} reminder{{ '' if grp.rows|length == 1 else 's' }}</span>
+    <h2>{% if mailbox_no.get(grp.mailbox) %}<span class="group-no" title="Mailbox number – order of the groups">{{ mailbox_no[grp.mailbox] }}</span>{% endif %}{{ grp.mailbox }} <span class="muted group-count">{{ grp.rows|length }} reminder{{ '' if grp.rows|length == 1 else 's' }}</span>
       {% if not grp.configured %}<span class="pill err">not configured – nothing is sent</span>{% endif %}</h2>
     {% if grp.configured and can_edit(grp.mailbox) %}
       <a class="btn small ghost" href="{{ url_for('reminder_edit', mailbox=grp.mailbox) }}">+ Reminder for this mailbox</a>{% endif %}

@@ -234,7 +234,8 @@ def test_old_rules_json_is_migrated(tmp_path):
     e = read_entries(p)[0]
     assert e["actions"] == ["forward", "delete"] and e["search_in"] == "subject+body"
     assert e["keyword_logic"] == "ANY" and e["delete_mode"] == "trash" and e["extra"] == {"reply_all": True}
-    assert '"version": 2' in p.read_text() and list((tmp_path / "backups").glob("*.json"))
+    assert e["priority"] == 10                                     # numbered per mailbox
+    assert '"version": 3' in p.read_text() and list((tmp_path / "backups").glob("*.json"))
     assert migrate_file(p) is False  # already migrated
 
 

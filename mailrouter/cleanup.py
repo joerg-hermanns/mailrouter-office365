@@ -254,7 +254,8 @@ class FolderCleaner:
                 entries = [e for e in entries if e["id"] == entry_id]
             else:
                 entries = [e for e in entries if e["active"]]
-            for e in sorted(entries, key=sort_key):
+            rank = {m.lower(): i for i, m in enumerate(self.mailboxes)}     # group order = mailbox order
+            for e in sorted(entries, key=lambda e: (rank.get(e.get("mailbox", ""), len(rank)), sort_key(e))):
                 run.results.append(self._run_entry(e, dry_run))
         except Exception as exc:              # e.g. broken JSON file
             log.exception("Folder clean-up failed: %s", exc)

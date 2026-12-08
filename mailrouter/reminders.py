@@ -838,7 +838,10 @@ class ReminderService:
         except Exception as exc:
             log.error("Reminders could not be read (%s): %s", self.path.name, exc)
             return []
-        results = [self.send_one(e, today) for e in sorted(entries, key=sort_key)
+        rank = {m.lower(): i for i, m in enumerate(self.mailboxes)}         # group order = mailbox order
+        results = [self.send_one(e, today)
+                   for e in sorted(entries, key=lambda e: (rank.get((e.get("mailbox") or "").lower(), len(rank)),
+                                                           sort_key(e)))
                    if is_due(e, today, now.time().replace(tzinfo=None))]
         if results:
             log.info("Reminders: %d sent, %d failed", sum(r.ok for r in results), sum(not r.ok for r in results))

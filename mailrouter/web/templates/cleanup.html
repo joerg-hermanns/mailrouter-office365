@@ -74,7 +74,7 @@
 {% for grp in groups %}
 <section class="card flush rule-group" data-mailbox="{{ grp.mailbox }}">
   <div class="group-head">
-    <h2>{{ grp.mailbox }} <span class="muted group-count">{{ grp.entries|length }} folder{{ '' if grp.entries|length == 1 else 's' }}</span>
+    <h2>{% if mailbox_no.get(grp.mailbox) %}<span class="group-no" title="Mailbox number – order of the groups">{{ mailbox_no[grp.mailbox] }}</span>{% endif %}{{ grp.mailbox }} <span class="muted group-count">{{ grp.entries|length }} folder{{ '' if grp.entries|length == 1 else 's' }}</span>
       {% if not grp.configured %}<span class="pill err">not configured – skipped</span>{% endif %}</h2>
     {% if grp.configured %}<a class="btn small ghost" href="{{ url_for('cleanup_edit', mailbox=grp.mailbox) }}">+ Folder for this mailbox</a>{% endif %}
   </div>

@@ -22,7 +22,8 @@
     {% endif %}
   </div>
 </div>
-<p class="muted">Rules are evaluated by priority (ascending) – the <strong>first matching</strong> rule is executed. Changes apply from the next run.</p>
+<p class="muted">The mailboxes are processed in the order of their number, the rules of a mailbox by their number
+  (ascending) – the <strong>first matching</strong> rule is executed. Rule numbers count per mailbox. Changes apply from the next run.</p>
 {% if is_admin %}{{ reprocess.banner() }}{% endif %}
 {% if not is_admin %}
 <p class="muted small">You see the rules of {{ 'your mailbox' if all_mailboxes|length == 1 else 'your mailboxes' }}:
@@ -62,7 +63,7 @@
 {% for g in groups %}
 <section class="card flush rule-group" data-mailbox="{{ g.mailbox }}">
   <div class="group-head">
-    <h2>{{ g.label }}
+    <h2>{% if mailbox_no.get(g.mailbox) %}<span class="group-no" title="Mailbox number – order of the groups">{{ mailbox_no[g.mailbox] }}</span>{% endif %}{{ g.label }}
       {% if not g.configured %}<span class="pill err small">{{ 'not configured – rules are skipped' if g.mailbox else 'rules are skipped until a mailbox is set' }}</span>{% endif %}
       <span class="muted small group-count">{{ g.entries|length }} {{ 'rule' if g.entries|length == 1 else 'rules' }}</span></h2>
     {% if g.configured and can_edit(g.mailbox) %}
@@ -71,7 +72,7 @@
   </div>
   <table class="table rules">
     <thead><tr>
-      <th class="fit">Prio</th><th>Rule</th><th>Condition</th><th>Actions</th><th>Target</th>
+      <th class="fit" title="Rule number – counts per mailbox">No.</th><th>Rule</th><th>Condition</th><th>Actions</th><th>Target</th>
       <th class="fit" title="Mails this rule handled in the last {{ stats_days }} days">Hits</th><th class="right fit"></th>
     </tr></thead>
     <tbody>

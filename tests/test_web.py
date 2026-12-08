@@ -529,3 +529,61 @@ def test_catch_up_setting_in_ui(tmp_path, monkeypatch):
     c.post("/settings", data={**form, "catch_up": "all", "catch_up_days": "7"})
     assert Config.load(tmp_path / "config.yaml").catch_up == "all"
     assert not w.store.get_meta("restart_floor")                 # 'catch up everything' applies right away
+
+
+# ------------------------------------------------------------------ 3.2: groups = mailboxes with a number
+def _two_box_app(tmp_path, monkeypatch, mailboxes_yaml):
+    monkeypatch.setenv("MAILROUTER_WEB_PASSWORD", "secret")
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    (tmp_path / "config.yaml").write_text("graph: {tenant_id: t, client_id: c, client_secret: s}\n"
+                                          + mailboxes_yaml, encoding="utf-8")
+    c = create_app(tmp_path / "config.yaml").test_client()
+    c.post("/login", data={"username": "admin", "password": "secret", "_csrf": csrf_of(c)})
+    with c.session_transaction() as s:
+        c.csrf = s["csrf"]
+    return c
+
+
+def test_mailbox_number_orders_the_groups(tmp_path, monkeypatch):
+    c = _two_box_app(tmp_path, monkeypatch, "mailboxes:\n  - {address: a@x.de, number: 2}\n  - {address: b@x.de, number: 1}\n")
+    cfg = Config.load(tmp_path / "config.yaml")
+    assert [(m.address, m.no) for m in cfg.mailboxes] == [("b@x.de", 1), ("a@x.de", 2)]
+    html = c.get("/rules").get_data(as_text=True)
+    assert html.index('data-mailbox="b@x.de"') < html.index('data-mailbox="a@x.de"')
+    assert 'class="group-no"' in html
+    # settings: the rows are saved in the order of their number; an empty number goes last
+    r = c.post("/settings", data={"_csrf": c.csrf, "source": "Inbox", "error": "Errors",
+                                  "poll_interval_seconds": "60", "max_messages_per_run": "50",
+                                  "mbx_no": ["5", "3", ""], "mbx_address": ["a@x.de", "b@x.de", "c@x.de"],
+                                  "mbx_source": ["", "", ""], "mbx_error": ["", "", ""],
+                                  "mbx_unmatched": ["", "", ""], "mbx_active": ["0", "1", "2"]})
+    assert r.status_code == 302
+    cfg = Config.load(tmp_path / "config.yaml")
+    assert [(m.address, m.no) for m in cfg.mailboxes] == [("b@x.de", 3), ("a@x.de", 5), ("c@x.de", 6)]
+
+
+def test_mailboxes_without_number_keep_their_order(tmp_path, monkeypatch):
+    _two_box_app(tmp_path, monkeypatch, "mailboxes: [z@x.de, a@x.de]\n")
+    cfg = Config.load(tmp_path / "config.yaml")
+    assert [(m.address, m.no) for m in cfg.mailboxes] == [("z@x.de", 1), ("a@x.de", 2)]
+
+
+def test_rule_numbers_count_per_mailbox(tmp_path, monkeypatch):
+    from mailrouter.rules import new_entry
+    # a rules file of 3.1 (version 2): numbers across all mailboxes
+    rules = [{**new_entry(), "name": n, "mailbox": m, "priority": p, "actions": ["move"], "target_folder": "Z"}
+             for n, m, p in (("A2", "a@x.de", 50), ("B1", "b@x.de", 10), ("A1", "a@x.de", 20),
+                             ("B2", "b@x.de", 60), ("A3", "a@x.de", 50))]
+    (tmp_path / "rules.json").write_text(json.dumps({"version": 2, "rules": rules}), encoding="utf-8")
+    c = _two_box_app(tmp_path, monkeypatch, "mailboxes: [a@x.de, b@x.de]\n")
+    got = {e["name"]: e["priority"] for e in read_entries(tmp_path / "rules.json")}
+    # order inside each mailbox unchanged (equal numbers: position), numbered 10, 20, 30 per mailbox
+    assert got == {"A1": 10, "A2": 20, "A3": 30, "B1": 10, "B2": 20}
+    assert '"version": 3' in (tmp_path / "rules.json").read_text(encoding="utf-8")
+    from mailrouter import rule_history as rh
+    hist = rh.load(rh.history_path(tmp_path / "rules.json"), None, limit=50)
+    assert any("numbered per mailbox" in json.dumps(h) for h in hist)
+    # a new rule gets the next number of its mailbox; the form knows the numbers of all mailboxes
+    form = c.get("/rules/new?mailbox=b@x.de").get_data(as_text=True)
+    assert 'name="priority" type="number" value="30"' in form
+    assert "data-next=" in form and "&#34;a@x.de&#34;: 40" in form

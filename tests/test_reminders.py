@@ -257,7 +257,7 @@ def test_service_sends_due_reminders_from_the_mailbox_and_records_state(tmp_path
     graph = FakeGraph(fail_for={"b@x.de"})
     svc = rm.ReminderService(graph, FakeStore(), path, ["a@x.de", "b@x.de"], base_url="")
     res = svc.run(datetime(2026, 11, 28, 9, 0))
-    assert [(r.name, r.ok) for r in res] == [("Broken", False), ("Due", True)]
+    assert [(r.name, r.ok) for r in res] == [("Due", True), ("Broken", False)]        # in mailbox order
     assert [s[:3] for s in graph.sent] == [("a@x.de", ("it@x.de",), "Due [Noch 10 Tage]"),           # one mail
                                            ("a@x.de", ("boss@x.de",), "Due [Noch 10 Tage]")]          # per recipient
     saved = {e["name"]: e for e in rm.load(path)["entries"]}

@@ -194,7 +194,9 @@ dialog input[type=file] { margin: 8px 0; }
 .chip { flex-direction: row; align-items: center; gap: 6px; font-weight: 400; padding: 5px 12px; border: 1px solid var(--line); border-radius: 99px; cursor: pointer; }
 .chip:has(input:checked) { border-color: var(--primary); background: color-mix(in srgb, var(--primary) 8%, transparent); }
 .tag.tag-del { background: var(--err-bg); color: var(--err); }
-.kvrow.mbx, .mbx-head { grid-template-columns: 1.4fr 1fr 1fr 1fr 40px auto; }
+.kvrow.mbx, .mbx-head { grid-template-columns: 64px 1.4fr 1fr 1fr 1fr 40px auto; }
+.group-no { display: inline-block; min-width: 1.8em; padding: 1px 7px; margin-right: 6px; border-radius: 6px;
+  background: var(--line); color: var(--muted); font-size: .8em; font-weight: 600; text-align: center; vertical-align: 2px; }
 .mbx-head { display: grid; gap: 8px; margin-bottom: 4px; padding: 0 2px; }
 @media (max-width: 900px) { .kvrow.mbx, .mbx-head { grid-template-columns: 1fr; } .mbx-head { display: none; } }
 .actions select { width: auto; }

@@ -8,12 +8,15 @@ graph:
   client_id: ${MAILROUTER_CLIENT_ID}
   client_secret: ${MAILROUTER_CLIENT_SECRET}
 
-# Mailboxes to read (shared mailboxes work too). They are processed one after the other.
+# Mailboxes to read (shared mailboxes work too). They are processed one after the other – in the order of
+# "number" (the group number; without it, the order of this list). Rules, reminders and clean-up folders are
+# listed and run mailbox by mailbox in this order; rule numbers count per mailbox.
 # Each mailbox can have its own folders, otherwise the default folders below apply.
 # Can also be maintained in the web UI under Settings → Mailboxes.
 mailboxes:
   - inbox@your-company.com
   # - address: support@your-company.com
+  #   number: 2
   #   source: Inbox
   #   error: Inbox/MailRouter-Errors
   #   unmatched: Inbox/No rule
