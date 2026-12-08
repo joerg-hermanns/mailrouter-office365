@@ -2,6 +2,11 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 3.4.1 – 2026-12-08
+**Hobby project note**
+- README: clear note at the top – a hobby project, use at your own risk, no support; security vulnerabilities please
+  report privately. New `SECURITY.md` with how to report them.
+
 ## 3.4.0 – 2026-12-08
 **Search regex: values from the mail text as placeholders {searchregex1} … {searchregex9}**
 - Rules have an optional **Search regex** (shown with the message field of *send_mail*, *forward*, *reply*, *teams*

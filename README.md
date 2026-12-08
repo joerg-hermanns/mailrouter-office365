@@ -1,5 +1,15 @@
 # MailRouter
 
+> [!WARNING]
+> **Hobby project – use at your own risk, no support.**
+> MailRouter is a private hobby project. Anyone who installs, runs or forks it does so **entirely at their own risk**
+> – it gets access to mailboxes and can move, forward, answer and delete mails. There is **no warranty and no
+> support**: I cannot and will not answer questions, help with installations or fix problems on request.
+> Test it with a mailbox you can afford to lose mails from before you let it touch anything important.
+>
+> **Found a real security vulnerability?** I would be very grateful for a hint – please report it privately via
+> *Security → Report a vulnerability* on GitHub (see [SECURITY.md](SECURITY.md)), not as a public issue.
+
 MailRouter reads one or more Office 365 mailboxes at regular intervals via Microsoft Graph and checks every new mail against your rules. For the matching rule it runs the actions. If all actions succeed, the mail is moved to the target folder (or deleted), otherwise to the error folder. Everything is operated through a **web UI** running in a Docker container.
 
 ```
