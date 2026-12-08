@@ -619,3 +619,21 @@ def test_start_and_step_per_mailbox_and_renumber_rules(tmp_path, monkeypatch):
     assert [(m.num_start, m.num_step) for m in cfg.mailboxes] == [(1, 1), (10, 100)]
     bad = c.post("/settings", data={**data, "mbx_step": ["0", "10"]}, follow_redirects=True)
     assert "the step must be between 1 and 1000" in bad.get_data(as_text=True)
+
+
+def test_search_regex_in_rule_form_and_test(client, tmp_path):
+    form = {"_csrf": client.csrf, "name": "Tickets", "priority": "10", "active": "on", "senders": "*",
+            "actions": ["teams"], "teams_webhook": "Sales", "message": "Ticket {searchregex1}",
+            "search_regex": r"Ticket #(\d+)", "target_folder": "Done", "mailbox": "box@x.de"}
+    assert client.post("/rules/new", data=form).status_code == 302
+    e = read_entries(tmp_path / "rules.json")[0]
+    assert e["search_regex"] == r"Ticket #(\d+)"
+    page = client.get(f"/rules/{e['id']}").get_data(as_text=True)
+    assert 'name="search_regex"' in page and "{searchregex9}" in page
+    r = client.post("/rules/new", data={**form, "search_regex": "(broken"})
+    assert r.status_code == 200 and "invalid search regex" in r.get_data(as_text=True)
+    t = client.post("/rules/regex-test", data={"_csrf": client.csrf, "pattern": r"#(\d+)",
+                                               "text": "Ticket #12 and #34"}).get_json()
+    assert t == {"error": None, "values": ["12", "34"]}
+    t = client.post("/rules/regex-test", data={"_csrf": client.csrf, "pattern": "(", "text": "x"}).get_json()
+    assert t["error"].startswith("Invalid regular expression")

@@ -391,3 +391,40 @@ def test_stale_folder_id_is_looked_up_again(tmp_path):
     graph.clear_folder_cache = lambda: calls.__setitem__("cleared", calls["cleared"] + 1)
     assert proc.run_once().success == 1
     assert calls == {"move": 2, "cleared": 1} and graph.folder["m1"] == "Target"
+
+
+# ------------------------------------------------------------ search regex placeholders
+def test_search_values():
+    from mailrouter.templating import search_context, search_values
+    text = "Ticket #4711 opened\nticket #4712 closed"
+    assert search_values(r"ticket #\d+", text) == ["Ticket #4711", "ticket #4712"]          # no group: whole match
+    assert search_values(r"Ticket #(\d+)", text) == ["4711", "4712"]                       # one group, every match
+    assert search_values(r"#(\d+) (\w+)", text) == ["4711", "opened", "4712", "closed"]     # groups of each match
+    assert search_values(r"(a)|(b)", "b") == ["", "b"]                                     # unused group -> empty
+    assert search_values(r"\d", "1 2 3 4 5 6 7 8 9 10 11") == [str(i) for i in range(1, 10)]   # at most 9
+    assert search_values(r"nothing", text) == [] and search_values("(", text) == [] and search_values("", text) == []
+    ctx = search_context(r"#(\d+)", text)
+    assert ctx["searchregex1"] == "4711" and ctx["searchregex2"] == "4712" and ctx["searchregex9"] == ""
+    assert render("{searchregex1}/{searchregex3}.", ctx) == "4711/."                       # empty ones disappear
+
+
+def test_search_regex_fills_teams_mail_and_reply(tmp_path):
+    header = CSV_HEADER + ";Search regex"
+    body = "Order 4711 from ACME\nDelivery: 2026-12-24"
+    proc, graph, http, _ = run(tmp_path, [
+        'yes;1;Orders;*;;;;"send_mail; teams; reply";boss@x.de;Order {searchregex1};'
+        'Customer {searchregex2}, delivery {searchregex3} {searchregex4};IT;;Done;;;'
+        r'Order (\d+) from (\S+)|Delivery: (\S+)',
+    ], [mail(body=body)], header=header)
+    assert proc.run_once().success == 1
+    to, subject, text = graph.sent[0]
+    assert subject == "Order 4711" and text == "Customer ACME, delivery  "  # 3rd group only in the 2nd match (pos 6)
+    assert graph.replied == [("m1", text)]
+    card = str(http.calls[0][1])
+    assert "Order 4711" in card and "Customer ACME" in card
+
+
+def test_invalid_search_regex_is_reported(tmp_path):
+    rs = load_rules(write_csv(tmp_path, "yes;1;R;*;;;;move;;;;;;Done;;;(unclosed",
+                              header=CSV_HEADER + ";Search regex"), get_actions())
+    assert rs.errors and "invalid search regex" in str(rs.errors)

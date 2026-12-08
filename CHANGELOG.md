@@ -2,6 +2,17 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 3.4.0 – 2026-12-08
+**Search regex: values from the mail text as placeholders {searchregex1} … {searchregex9}**
+- Rules have an optional **Search regex** (shown with the message field of *send_mail*, *forward*, *reply*, *teams*
+  and *webhook*). It is searched in the mail text (not case-sensitive); what it finds fills the placeholders
+  `{searchregex1}` … `{searchregex9}`, usable in recipients, subject/title and message of these actions.
+  Without groups every match is one value; with groups `( … )` the groups are the values – those of the first match,
+  then those of the next one … (at most 9). Placeholders without a value are left empty.
+- *Try it on a sample text* below the field shows what each placeholder would contain.
+- An invalid search regex is reported when the rule is saved (like an invalid keyword regex). In the JSON export
+  and the rule history the field is `search_regex`.
+
 ## 3.3.0 – 2026-12-08
 **Clean-up folders with a running number; renumber per mailbox; start and step per mailbox**
 - **Clean-up folders have a running number** (*No.*, in the list and the form): the folders of a mailbox are cleaned

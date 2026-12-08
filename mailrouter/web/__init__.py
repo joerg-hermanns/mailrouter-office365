@@ -35,7 +35,7 @@ from ..rules import (ATTACHMENT, COND_MAX_DEPTH, COND_MAX_LEAVES, DELETE_MODES, 
                      normalize_entry, read_entries, read_table_entries, save_entries)
 from .. import numbering
 from .. import rule_history as rh
-from ..templating import PLACEHOLDERS
+from ..templating import PLACEHOLDERS, SEARCH_FLAGS, SEARCH_MAX, search_values
 from .. import access as acc
 from .. import notify as nt
 from ..sso import SsoClient, SsoError, SsoSettings
@@ -672,6 +672,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
             "recipients": form.get("recipients", ""),
             "subject": form.get("subject", ""),
             "message": form.get("message", ""),
+            "search_regex": form.get("search_regex", ""),
             "teams_webhook": form.get("teams_webhook", ""),
             "webhook_url": form.get("webhook_url", ""),
             "target_folder": form.get("target_folder", ""),
@@ -698,6 +699,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                                edit_mailboxes=editable_mailboxes(),
                                actions=get_actions(), search_in=SEARCH_IN_LABELS, keyword_logic=KEYWORD_LOGIC,
                                inbox_tabs=INBOX_TABS, delete_modes=DELETE_MODES, placeholders=PLACEHOLDERS,
+                               search_max=SEARCH_MAX,
                                rule_modes=RULE_MODES, cond_max_depth=COND_MAX_DEPTH, cond_max_leaves=COND_MAX_LEAVES,
                                attachment_modes=ATTACHMENT, weekdays=WEEKDAYS, importance=IMPORTANCE, flags=FLAGS,
                                history=rh.load(rh.history_path(rules_path()), entry.get("id"), limit=50)
@@ -827,6 +829,20 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                    if first else None),
             others=[r.name for r in matches[1:]],
         )
+
+    @app.post("/rules/regex-test")
+    @login_required
+    def rules_regex_test():
+        """Rule form: what the search regex finds in a sample text ({searchregex1} … 9)."""
+        pattern = (request.form.get("pattern") or "").strip()[:1000]
+        text = (request.form.get("text") or "")[:100_000]
+        if not pattern:
+            return jsonify(error="The search regex is empty.", values=[])
+        try:
+            re.compile(pattern, SEARCH_FLAGS)
+        except re.error as exc:
+            return jsonify(error=f"Invalid regular expression: {exc}", values=[])
+        return jsonify(error=None, values=search_values(pattern, text))
 
     @app.route("/rules/export.json")
     @login_required

@@ -148,8 +148,23 @@
         <small>“delete” replaces moving to the target folder and only happens after all other actions have succeeded.</small></label>
       <label data-field="subject" class="span2">Subject / title <input name="subject" value="{{ e.subject }}" placeholder="New mail: {subject}"></label>
       <label data-field="message" class="span2">Message <textarea name="message" rows="4" placeholder="From {sender_name} at {received}: {preview}">{{ e.message }}</textarea></label>
+      <div data-field="message" class="span2 search-regex">
+        <label>Search regex <small class="muted">(optional)</small>
+          <input name="search_regex" value="{{ e.search_regex }}" class="mono" maxlength="1000" autocomplete="off"
+                 spellcheck="false" placeholder="e.g. Ticket[ #]+(\d+)  or  Order (\d+) from (\S+)"></label>
+        <small class="muted">Searched in the mail text (not case-sensitive). What it finds fills
+          <code>{searchregex1}</code> … <code>{searchregex{{ search_max }}}</code>: without groups each match, with
+          groups (…) the groups – of the first match, then of the next one. Placeholders without a value stay empty.</small>
+        <details class="regex-test">
+          <summary>Try it on a sample text</summary>
+          <textarea id="regex-sample" rows="4" placeholder="paste the text of a mail here"></textarea>
+          <div class="btns"><button type="button" class="btn small" id="regex-test-btn" data-url="{{ url_for('rules_regex_test') }}">Test</button></div>
+          <div id="regex-test-out" class="small" aria-live="polite"></div>
+        </details>
+      </div>
     </div>
-    <p class="small muted">Placeholders: {% for p in placeholders %}<code>{{ '{' ~ p ~ '}' }}</code> {% endfor %}</p>
+    <p class="small muted">Placeholders: {% for p in placeholders %}<code>{{ '{' ~ p ~ '}' }}</code> {% endfor %}
+      <code>{searchregex1}</code> … <code>{searchregex{{ search_max }}}</code></p>
   </section>
 
   <section class="card" id="folders-card" data-nav="Folders">

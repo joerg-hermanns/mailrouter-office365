@@ -46,6 +46,26 @@ const MR = (() => {
     };
     boxes.forEach((b) => b.addEventListener('change', update));
     update();
+    regexTest();
+  }
+
+  /* Rule form: try the search regex on a sample text – shows what {searchregex1} … would contain */
+  function regexTest() {
+    const btn = document.getElementById('regex-test-btn');
+    if (!btn) return;
+    const out = document.getElementById('regex-test-out');
+    btn.addEventListener('click', async () => {
+      const pattern = document.querySelector('input[name=search_regex]').value;
+      const text = document.getElementById('regex-sample').value;
+      out.textContent = '…';
+      try {
+        const r = await post(btn.dataset.url, { pattern, text });
+        if (r.error) { out.innerHTML = `<span class="pill err">error</span> ${esc(r.error)}`; return; }
+        if (!r.values.length) { out.innerHTML = '<span class="pill warn">no match</span> all placeholders stay empty'; return; }
+        out.innerHTML = '<table class="regex-result">' + r.values.map((v, i) =>
+          `<tr><td><code>{searchregex${i + 1}}</code></td><td>${v === '' ? '<em class="muted">empty</em>' : esc(v)}</td></tr>`).join('') + '</table>';
+      } catch (e) { out.textContent = 'Test failed: ' + e; }
+    });
   }
 
   /* Folder pickers: a select with the folders of the selected mailbox, plus "New folder …".

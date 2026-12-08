@@ -51,6 +51,7 @@ COLUMNS = {
     "time from": "time_from", "time to": "time_to", "categories": "categories", "flag": "flag",
     "flag days": "flag_days", "importance": "importance",
     "extra json": "extra", "extra_json": "extra",
+    "search regex": "search_regex", "search_regex": "search_regex",
 }
 # Excel export: field -> column header
 HEADERS = {
@@ -59,7 +60,7 @@ HEADERS = {
     "inbox_tab": "Inbox tab", "actions": "Actions", "recipients": "Recipients", "subject": "Subject",
     "message": "Message", "teams_webhook": "Teams webhook", "webhook_url": "Webhook URL",
     "target_folder": "Target folder", "error_folder": "Error folder", "mailbox": "Mailbox",
-    "delete_mode": "Delete mode", "extra": "Extra JSON",
+    "delete_mode": "Delete mode", "extra": "Extra JSON", "search_regex": "Search regex",
 }
 
 TRUE_VALUES = {"yes", "y", "x", "1", "true", "on", "active", "ja", "j", "wahr", "aktiv"}
@@ -572,7 +573,7 @@ def new_entry(**overrides: Any) -> dict:
         "mailbox": "", "delete_mode": "trash", "newsletter_only": False, "mark_read": False,
         "mode": "simple", "condition": None,
         "attachment": "any", "attachment_names": [], "days": [], "time_from": "", "time_to": "",
-        "categories": [], "flag": "", "flag_days": 0, "importance": "",
+        "categories": [], "flag": "", "flag_days": 0, "importance": "", "search_regex": "",
     }
     entry.update(overrides)
     return entry
@@ -599,7 +600,8 @@ def normalize_entry(raw: dict) -> dict:
         e["priority"] = int(float(raw.get("priority") if raw.get("priority") not in (None, "") else 100))
     except (TypeError, ValueError):
         e["priority"] = raw.get("priority")  # reported during validation
-    for key in ("name", "subject", "message", "teams_webhook", "webhook_url", "target_folder", "error_folder"):
+    for key in ("name", "subject", "message", "teams_webhook", "webhook_url", "target_folder", "error_folder",
+                "search_regex"):
         e[key] = str(raw.get(key) or "").strip()
 
     search = str(raw.get("search_in") or "").strip().lower().replace(" ", "")
@@ -701,7 +703,13 @@ def entry_to_rule(e: dict, index: int, known_actions: dict[str, Any],
     elif not e["target_folder"]:
         problems.append("target folder missing")
 
-    params: dict[str, Any] = {k: e[k] for k in ("recipients", "subject", "message", "teams_webhook", "webhook_url")}
+    if e.get("search_regex"):
+        try:
+            re.compile(e["search_regex"])
+        except re.error as exc:
+            problems.append(f"invalid search regex '{e['search_regex']}': {exc}")
+    params: dict[str, Any] = {k: e.get(k, "") for k in ("recipients", "subject", "message", "teams_webhook",
+                                                        "webhook_url", "search_regex")}
     if isinstance(e["extra"], dict):
         params.update(e["extra"])
     else:

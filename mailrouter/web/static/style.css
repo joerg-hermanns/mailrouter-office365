@@ -196,7 +196,12 @@ dialog input[type=file] { margin: 8px 0; }
 .tag.tag-del { background: var(--err-bg); color: var(--err); }
 .kvrow.mbx, .mbx-head { grid-template-columns: 56px minmax(200px, 2fr) 1fr 1fr 1fr 70px 60px 36px auto; }
 .group-head .renumber { margin: 0; display: inline; }
-.rule-group { scroll-margin-top: 90px; }      /* #group-… after "Renumber": not hidden under the sticky header */
+.rule-group { scroll-margin-top: 90px; }
+.search-regex > label { display: block; }
+.search-regex .regex-test { margin-top: 6px; }
+.search-regex .regex-test textarea { width: 100%; margin-top: 6px; }
+.search-regex .btns { margin: 6px 0; }
+.regex-result td { padding: 2px 10px 2px 0; vertical-align: top; word-break: break-word; }      /* #group-… after "Renumber": not hidden under the sticky header */
 .group-no { display: inline-block; min-width: 1.8em; padding: 1px 7px; margin-right: 6px; border-radius: 6px;
   background: var(--line); color: var(--muted); font-size: .8em; font-weight: 600; text-align: center; vertical-align: 2px; }
 .mbx-head { display: grid; gap: 8px; margin-bottom: 4px; padding: 0 2px; }

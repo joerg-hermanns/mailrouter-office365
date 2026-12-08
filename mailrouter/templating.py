@@ -87,7 +87,7 @@ def mail_link(mail: MailView, mailbox: str = "") -> str:
         return build_open_link(DEFAULT_OPEN_MODE, mailbox, item_id=mail.id)
     return mail.raw.get("webLink") or ""
 
-_PLACEHOLDER = re.compile(r"\{([a-z_]+)\}")
+_PLACEHOLDER = re.compile(r"\{([a-z_0-9]+)\}")
 
 # German placeholder names from earlier versions keep working
 _ALIASES = {"betreff": "subject", "absender": "sender", "absender_name": "sender_name", "empfangen": "received",
@@ -95,6 +95,37 @@ _ALIASES = {"betreff": "subject", "absender": "sender", "absender_name": "sender
 
 PLACEHOLDERS = ["subject", "sender", "sender_name", "received", "preview", "body", "rule", "mailbox", "inbox_tab", "link",
                 "appinstance"]
+
+# values found by the rule's "search regex" in the mail text: {searchregex1} … {searchregex9}
+SEARCH_MAX = 9
+SEARCH_PLACEHOLDERS = [f"searchregex{i}" for i in range(1, SEARCH_MAX + 1)]
+SEARCH_FLAGS = re.IGNORECASE | re.MULTILINE
+
+
+def search_values(pattern: str, text: str) -> list[str]:
+    """The values the search regex finds in `text` – at most SEARCH_MAX.
+
+    Every match counts, in the order they appear. A pattern without groups gives the whole match, one with groups gives
+    its groups (several groups: those of the first match, then those of the next one …). Groups that did not take part
+    in a match give an empty value. An invalid pattern or no match gives []."""
+    if not pattern:
+        return []
+    try:
+        rx = re.compile(pattern, SEARCH_FLAGS)
+    except re.error:
+        return []
+    values: list[str] = []
+    for m in rx.finditer(text or ""):
+        values.extend([m.group(0)] if rx.groups == 0 else [g or "" for g in m.groups()])
+        if len(values) >= SEARCH_MAX:
+            break
+    return [v.strip() for v in values[:SEARCH_MAX]]
+
+
+def search_context(pattern: str, text: str) -> dict[str, str]:
+    """{searchregex1 … 9}: the values found, the rest empty (an unused placeholder disappears from the text)."""
+    found = search_values(pattern, text)
+    return {name: (found[i] if i < len(found) else "") for i, name in enumerate(SEARCH_PLACEHOLDERS)}
 
 
 def context_for(mail: MailView, rule: Rule, mailbox: str = "") -> dict[str, str]:
@@ -110,6 +141,7 @@ def context_for(mail: MailView, rule: Rule, mailbox: str = "") -> dict[str, str]
         "inbox_tab": mail.inbox_tab,
         "link": mail_link(mail, mailbox),
         "appinstance": app_name(),
+        **search_context(str(rule.params.get("search_regex") or ""), mail.body),
     }
 
 
