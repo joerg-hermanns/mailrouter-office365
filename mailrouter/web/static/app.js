@@ -940,6 +940,7 @@ const MR = (() => {
         if (['forward', 'send_mail'].includes(a) && val('recipients')) return `${b(a)} to ${esc(val('recipients'))}`;
         if (a === 'teams' && val('teams_webhook')) return `${b('teams')} → ${esc(val('teams_webhook'))}`;
         if (a === 'webhook' && val('webhook_url')) return `${b('webhook')} → ${esc(val('webhook_url'))}`;
+        if (a === 'executor' && val('executor')) return `${b('executor')} → ${esc(val('executor'))}: ${esc(val('executor_command'))}`;
         return b(a);
       });
       if (shown.length) out.push(`<div class="sum-line"><span class="sum-key">Then</span> ${shown.join(', ')}</div>`);

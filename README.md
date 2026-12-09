@@ -233,6 +233,7 @@ The old "Incoming Webhook" connectors (Office 365 connectors) were switched off 
 | `reply` | reply to the sender | Message |
 | `teams` | post a card to a Teams channel | Teams channel |
 | `webhook` | send the mail data as JSON to a URL (ticket system, n8n, …) | Webhook |
+| `executor` | run a command on a Windows machine via MailRouter Executor, the mail is sent along as `.eml` – see [Run commands on Windows](#run-commands-on-windows-mailrouter-executor) | Executor, Executor command |
 | `move` | just file the mail | Target folder |
 | `delete` | delete the mail instead of moving it | Delete mode |
 
@@ -243,6 +244,45 @@ The old "Incoming Webhook" connectors (Office 365 connectors) were switched off 
 *Advanced* takes additional parameters as JSON, e.g. `{"cc": ["boss@company.com"], "html": true}`, `{"reply_all": true}`, `{"from": "noreply@company.com"}` or `{"method": "PUT", "headers": {"X-Api-Key": "…"}}`.
 
 **Adding your own action:** create a file in `mailrouter/actions/` with a class that has `name`, `label`, `fields`, `validate()` and `run(ctx)`, decorate it with `@register` and import it in `actions/__init__.py` – it then shows up in the form automatically.
+
+## Run commands on Windows (MailRouter Executor)
+
+**MailRouter Executor** is a separate small Windows service (project `mailrouter-executor`, for Windows Server and
+Windows 10/11) that runs commands configured *on that machine* when a rule calls it – e.g. import the mail into a
+ticket system, save attachments to a share, start a script. The complete mail (`.eml` with attachments, fetched via
+Graph) and its data are sent along. Several executors can be configured, each rule chooses one:
+
+```yaml
+# config.yaml
+executors:
+  fileserver:
+    url: https://fileserver.example.com          # HTTPS, port 443 (other port: https://host:8443)
+    client_id: mailrouter-prod
+    secret: ${EXECUTOR_FILESERVER_SECRET}        # value in .env
+    fingerprint: "12:73:78:54:…:0E:78"           # SHA-256 of the executor's TLS certificate
+    timeout: 120                                 # seconds to wait for the command (default 120)
+  workstation-7:
+    url: https://ws7.example.com
+    client_id: mailrouter-prod
+    secret: ${EXECUTOR_WS7_SECRET}
+    fingerprint: "…"
+```
+
+`python -m executor add-client mailrouter-prod` on the executor prints exactly this block (and the address of the
+MailRouter server must be in the executor's `access.txt`). Restart MailRouter after changing `config.yaml`.
+
+In the rule choose the action **executor**, the *Executor* (name from `executors:`) and the *Executor command* (a
+command name defined in the executor's `config.yaml` – MailRouter cannot send arbitrary command lines). Extra JSON:
+`{"params": {"queue": "{searchregex1}"}}` passes values to `{param:queue}` on the executor (MailRouter placeholders
+are filled in); `{"send_eml": false}` sends only the mail data without the `.eml`.
+If the command ends with an exit code other than 0, times out or the executor is not reachable, the action fails
+and the mail goes to the error folder. Commands configured with `wait: false` count as successful once started.
+
+Security: HTTPS with the executor's certificate pinned by its fingerprint (checked in the TLS handshake, before
+anything is sent), every request signed with HMAC-SHA256 per MailRouter instance (timestamp + one-time nonce
+against replays, keep the clocks in sync), the answer signed too; on the executor additionally its own
+`access.txt` (same format as here), a command allow list per client and no shell for the commands.
+Details: README of `mailrouter-executor`.
 
 ## Focused Inbox ("Focused" / "Other")
 

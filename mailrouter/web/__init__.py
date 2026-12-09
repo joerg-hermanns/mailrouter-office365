@@ -675,6 +675,8 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
             "search_regex": form.get("search_regex", ""),
             "teams_webhook": form.get("teams_webhook", ""),
             "webhook_url": form.get("webhook_url", ""),
+            "executor": form.get("executor", ""),
+            "executor_command": form.get("executor_command", ""),
             "target_folder": form.get("target_folder", ""),
             "error_folder": form.get("error_folder", ""),
             "extra": form.get("extra", "").strip(),
@@ -705,7 +707,8 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                                history=rh.load(rh.history_path(rules_path()), entry.get("id"), limit=50)
                                if not is_new else [], field_labels=rh.LABELS, tz=str(_tz()),
                                teams_names=sorted((c.teams_webhooks if c else {}).keys()),
-                               webhook_names=sorted((c.webhooks if c else {}).keys()))
+                               webhook_names=sorted((c.webhooks if c else {}).keys()),
+                               executor_names=sorted((c.executors if c else {}).keys()))
 
     @app.route("/rules/new", methods=["GET", "POST"])
     @app.route("/rules/<rule_id>", methods=["GET", "POST"])

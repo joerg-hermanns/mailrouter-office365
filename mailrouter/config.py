@@ -54,6 +54,51 @@ class MailboxConfig:
 
 
 @dataclass
+class ExecutorTarget:
+    """A MailRouter Executor instance (Windows service that runs commands), see actions/executor.py."""
+    name: str
+    url: str                 # https://host[:port]
+    client_id: str
+    secret: str
+    fingerprint: str         # SHA-256 of its TLS certificate, hex without colons, lower case ("" = CA check)
+    timeout: int = 120
+
+
+def _parse_executors(raw: Any) -> dict[str, ExecutorTarget]:
+    """executors:
+         server1: {url: https://server1.example.com, client_id: mr-prod, secret: ${EXEC1_SECRET},
+                   fingerprint: "AB:CD:…", timeout: 120}
+    """
+    out: dict[str, ExecutorTarget] = {}
+    if not raw:
+        return out
+    if not isinstance(raw, dict):
+        raise ConfigError("executors: must be a mapping name -> settings")
+    for name, e in raw.items():
+        name = str(name).strip()
+        if not isinstance(e, dict):
+            raise ConfigError(f"executors.{name}: must be a mapping (url, client_id, secret, fingerprint)")
+        url = str(e.get("url") or "").strip().rstrip("/")
+        if not url.lower().startswith("https://"):
+            raise ConfigError(f"executors.{name}: url must start with https://")
+        client_id = str(e.get("client_id") or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", client_id):
+            raise ConfigError(f"executors.{name}: client_id missing or invalid")
+        secret = str(e.get("secret") or "")
+        if len(secret) < 32:
+            raise ConfigError(f"executors.{name}: secret missing or shorter than 32 characters")
+        fp = re.sub(r"[\s:]", "", str(e.get("fingerprint") or "")).lower()
+        if fp and not re.fullmatch(r"[0-9a-f]{64}", fp):
+            raise ConfigError(f"executors.{name}: fingerprint must be the SHA-256 of the certificate (64 hex digits)")
+        try:
+            timeout = int(e.get("timeout", 120))
+        except (TypeError, ValueError) as exc:
+            raise ConfigError(f"executors.{name}: timeout must be a number of seconds") from exc
+        out[name] = ExecutorTarget(name, url, client_id, secret, fp, max(5, min(timeout, 3600)))
+    return out
+
+
+@dataclass
 class Config:
     tenant_id: str
     client_id: str
@@ -78,6 +123,7 @@ class Config:
     send_as: str | None = None
     teams_webhooks: dict[str, str] = field(default_factory=dict)
     webhooks: dict[str, str] = field(default_factory=dict)
+    executors: dict[str, ExecutorTarget] = field(default_factory=dict)
     error_notification_webhook: str | None = None
     http_timeout_seconds: int = 30
     # e-mail notifications (settings page): sender mailbox, login mails, error mails
@@ -212,6 +258,7 @@ class Config:
             send_as=raw.get("send_as"),
             teams_webhooks=dict(raw.get("teams_webhooks") or {}),
             webhooks=dict(raw.get("webhooks") or {}),
+            executors=_parse_executors(raw.get("executors")),
             error_notification_webhook=raw.get("error_notification_webhook"),
             http_timeout_seconds=int(raw.get("http_timeout_seconds", 30)),
             settings_file=cls.settings_path(path),

@@ -44,4 +44,4 @@ def get_actions() -> dict[str, Any]:
 
 
 # import modules so the actions register themselves
-from . import mail, teams, webhook  # noqa: E402,F401
+from . import executor, mail, teams, webhook  # noqa: E402,F401

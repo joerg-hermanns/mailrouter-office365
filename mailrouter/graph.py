@@ -234,6 +234,26 @@ class GraphClient:
     def get_message(self, message_id: str) -> dict:
         return self.request("GET", f"{self._user}/messages/{message_id}", params={"$select": MESSAGE_FIELDS})
 
+    def get_mime(self, message_id: str, max_retries: int = 3) -> bytes:
+        """The complete mail as MIME (.eml, with attachments)."""
+        url = f"{GRAPH}{self._user}/messages/{message_id}/$value"
+        for attempt in range(max_retries + 1):
+            try:
+                resp = self.session.get(url, headers={"Authorization": f"Bearer {self._token()}"},
+                                        timeout=self.timeout)
+            except requests.RequestException as exc:
+                if attempt == max_retries:
+                    raise GraphError(f"GET {url}: {exc}") from exc
+                time.sleep(min(2 ** attempt, 30))
+                continue
+            if resp.status_code in (429, 500, 502, 503, 504) and attempt < max_retries:
+                time.sleep(int(resp.headers.get("Retry-After", min(2 ** attempt, 30))))
+                continue
+            if resp.status_code >= 400:
+                raise GraphError(f"GET {url} -> {resp.status_code} {resp.text[:300]}", resp.status_code)
+            return resp.content
+        raise GraphError(f"GET {url}: too many attempts")
+
     def move_message(self, message_id: str, destination_folder_id: str) -> dict:
         return self.request("POST", f"{self._user}/messages/{message_id}/move",
                             json={"destinationId": destination_folder_id})

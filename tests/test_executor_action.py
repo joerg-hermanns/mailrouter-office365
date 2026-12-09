@@ -1,0 +1,152 @@
+"""Executor action: several executor instances in config.yaml, rule fields, signed call, results."""
+import base64
+import hashlib
+import hmac
+import json
+import sys
+import types
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from mailrouter.actions import ActionContext, ActionError, executor as ex, get_actions  # noqa: E402
+from mailrouter.config import Config, ConfigError, ExecutorTarget  # noqa: E402
+from mailrouter.rules import MailView, load_rules, new_entry  # noqa: E402
+
+SECRET = "k" * 43
+FP = "12:73:78:54:CA:9F:F4:35:3E:7F:F9:94:6D:01:43:93:83:92:7A:C3:3B:A7:83:D8:60:EC:A7:15:3C:C2:0E:78"
+
+
+def write_config(tmp_path, executors: str) -> Path:
+    p = tmp_path / "config.yaml"
+    p.write_text("graph: {tenant_id: t, client_id: c, client_secret: s}\nmailbox: box@x.de\n" + executors,
+                 encoding="utf-8")
+    return p
+
+
+def test_several_executors_in_config(tmp_path, monkeypatch):
+    monkeypatch.setenv("EXEC_B_SECRET", SECRET)
+    cfg = Config.load(write_config(tmp_path, f"""
+executors:
+  fileserver: {{url: "https://fs.example.com/", client_id: mr-prod, secret: "{SECRET}", fingerprint: "{FP}"}}
+  workstation-7:
+    url: https://ws7.example.com:8443
+    client_id: mr-prod
+    secret: ${{EXEC_B_SECRET}}
+    fingerprint: "{FP.replace(':', '').lower()}"
+    timeout: 30
+"""))
+    assert set(cfg.executors) == {"fileserver", "workstation-7"}
+    fs = cfg.executors["fileserver"]
+    assert fs.url == "https://fs.example.com" and fs.fingerprint == FP.replace(":", "").lower() and fs.timeout == 120
+    assert cfg.executors["workstation-7"].timeout == 30 and cfg.executors["workstation-7"].secret == SECRET
+
+
+@pytest.mark.parametrize("entry,msg", [
+    ('{url: "http://x", client_id: a, secret: "%s"}' % SECRET, "https://"),
+    ('{url: "https://x", client_id: "a b", secret: "%s"}' % SECRET, "client_id"),
+    ('{url: "https://x", client_id: a, secret: short}', "secret"),
+    ('{url: "https://x", client_id: a, secret: "%s", fingerprint: "AB:CD"}' % SECRET, "fingerprint"),
+])
+def test_invalid_executor_config(tmp_path, entry, msg):
+    with pytest.raises(ConfigError, match=msg):
+        Config.load(write_config(tmp_path, f"executors:\n  x: {entry}\n"))
+
+
+def rules(tmp_path, **kw):
+    p = tmp_path / "rules.json"
+    p.write_text(json.dumps([new_entry(name="Run", senders=["*"], mailbox="box@x.de", target_folder="Done",
+                                       actions=["executor"], **kw)]), encoding="utf-8")
+    return load_rules(p, get_actions())
+
+
+def test_rule_fields_and_validation(tmp_path):
+    rs = rules(tmp_path, executor="fileserver", executor_command="ticket-import",
+               extra={"params": {"queue": "{searchregex1}"}})
+    assert not rs.errors, rs.errors
+    assert rs.rules[0].params["executor"] == "fileserver" and rs.rules[0].params["executor_command"] == "ticket-import"
+    rs = rules(tmp_path, executor="", executor_command="")
+    assert rs.errors and "Executor" in rs.errors[0]
+
+
+class FakeGraph:
+    def __init__(self):
+        self.mime_calls = []
+
+    def get_mime(self, message_id):
+        self.mime_calls.append(message_id)
+        return b"Subject: Order 4711\r\n\r\nHello"
+
+
+def context(params: dict, graph=None):
+    target = ExecutorTarget("fileserver", "https://fs.example.com", "mr-prod", SECRET, "ab" * 32, 60)
+    cfg = types.SimpleNamespace(executors={"fileserver": target})
+    rule = types.SimpleNamespace(name="Run", params={"executor": "fileserver", "executor_command": "import",
+                                                     "message": "", **params})
+    mail = MailView(id="M1", sender="a@b.de", sender_name="A", subject="Order 4711", body="text",
+                    received="2026-12-09T10:00:00Z", raw={"internetMessageId": "<x@y>"})
+    return ActionContext(mail=mail, rule=rule, graph=graph or FakeGraph(), config=cfg,
+                         template_vars={"mailbox": "box@x.de", "subject": "Order 4711", "link": "L"}, http=None)
+
+
+def test_run_sends_mail_and_params(monkeypatch):
+    sent = {}
+
+    def fake_call(target, path, payload):
+        sent.update(target=target, path=path, payload=payload)
+        return 200, {"status": "finished", "exit_code": 0, "job_id": "J1"}
+
+    monkeypatch.setattr(ex, "call", fake_call)
+    g = FakeGraph()
+    result = ex.Executor().run(context({"params": {"queue": "Q-{subject}"}}, g))
+    assert "exit 0" in result and sent["path"] == "/v1/execute" and g.mime_calls == ["M1"]
+    p = sent["payload"]
+    assert p["command"] == "import" and p["params"] == {"queue": "Q-Order 4711"}
+    assert base64.b64decode(p["eml"]).startswith(b"Subject: Order 4711")
+    assert p["mail"]["subject"] == "Order 4711" and p["mail"]["internet_message_id"] == "<x@y>"
+
+
+def test_run_without_eml_and_results(monkeypatch):
+    answers = iter([(202, {"status": "started", "job_id": "J2"}),
+                    (200, {"status": "finished", "exit_code": 2, "stderr": "boom", "job_id": "J3"}),
+                    (200, {"status": "timeout", "exit_code": 1, "job_id": "J4"}),
+                    (403, {"error": "client may not run 'import'"})])
+    monkeypatch.setattr(ex, "call", lambda t, p, payload: next(answers))
+    g = FakeGraph()
+    assert "started" in ex.Executor().run(context({"send_eml": False}, g)) and not g.mime_calls
+    with pytest.raises(ActionError, match="exit code 2.*boom"):
+        ex.Executor().run(context({}))
+    with pytest.raises(ActionError, match="timeout"):
+        ex.Executor().run(context({}))
+    with pytest.raises(ActionError, match="403"):
+        ex.Executor().run(context({}))
+    with pytest.raises(ActionError, match="not configured"):
+        ex.Executor().run(context({"executor": "nope"}))
+
+
+def test_signature_matches_protocol():
+    h = ex.sign_request(SECRET, "mr-prod", "POST", "/v1/execute", b"{}", ts=1700000000, nonce="ab" * 16)
+    msg = "MRX1\nmr-prod\n1700000000\n" + "ab" * 16 + "\nPOST\n/v1/execute\n" + hashlib.sha256(b"{}").hexdigest()
+    assert h["X-MRX-Signature"] == "v1=" + hmac.new(SECRET.encode(), msg.encode(), hashlib.sha256).hexdigest()
+
+
+def test_rule_form_offers_configured_executors(tmp_path, monkeypatch):
+    import re
+    from mailrouter.web import create_app
+    monkeypatch.setenv("MAILROUTER_WEB_PASSWORD", "secret")
+    path = write_config(tmp_path, f"""executors:
+  fileserver: {{url: "https://fs.example.com", client_id: mr, secret: "{SECRET}", fingerprint: "{FP}"}}
+  ws7: {{url: "https://ws7.example.com", client_id: mr, secret: "{SECRET}"}}
+""")
+    app = create_app(path)
+    app.config["TESTING"] = True
+    c = app.test_client()
+    token = re.search(r'name="_csrf" value="([^"]+)"', c.get("/login").get_data(as_text=True)).group(1)
+    assert c.post("/login", data={"username": "admin", "password": "secret", "_csrf": token}).status_code == 302
+    html = c.get("/rules/new").get_data(as_text=True)
+    assert 'value="executor"' in html and 'name="executor_command"' in html
+    assert '<option value="fileserver">' in html and '<option value="ws7">' in html
+    assert "fs.example.com" not in html and SECRET not in html              # nothing secret in the page

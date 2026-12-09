@@ -40,6 +40,7 @@ COLUMNS = {
     "message": "message", "nachricht": "message",
     "teams webhook": "teams_webhook", "teams_webhook": "teams_webhook",
     "webhook url": "webhook_url", "webhook_url": "webhook_url",
+    "executor": "executor", "executor command": "executor_command", "executor_command": "executor_command",
     "target folder": "target_folder", "zielordner": "target_folder",
     "error folder": "error_folder", "fehlerordner": "error_folder",
     "mailbox": "mailbox", "mailboxes": "mailbox", "postfächer": "mailbox", "postfaecher": "mailbox", "postfach": "mailbox",
@@ -59,6 +60,7 @@ HEADERS = {
     "keywords": "Keywords", "search_in": "Search in", "keyword_logic": "Keyword logic",
     "inbox_tab": "Inbox tab", "actions": "Actions", "recipients": "Recipients", "subject": "Subject",
     "message": "Message", "teams_webhook": "Teams webhook", "webhook_url": "Webhook URL",
+    "executor": "Executor", "executor_command": "Executor command",
     "target_folder": "Target folder", "error_folder": "Error folder", "mailbox": "Mailbox",
     "delete_mode": "Delete mode", "extra": "Extra JSON", "search_regex": "Search regex",
 }
@@ -569,7 +571,7 @@ def new_entry(**overrides: Any) -> dict:
         "id": uuid.uuid4().hex[:12], "active": True, "priority": 100, "name": "",
         "senders": [], "keywords": [], "search_in": "subject+body", "keyword_logic": "ANY",
         "inbox_tab": "any", "actions": [], "recipients": [], "subject": "", "message": "",
-        "teams_webhook": "", "webhook_url": "", "target_folder": "", "error_folder": "", "extra": {},
+        "teams_webhook": "", "webhook_url": "", "executor": "", "executor_command": "", "target_folder": "", "error_folder": "", "extra": {},
         "mailbox": "", "delete_mode": "trash", "newsletter_only": False, "mark_read": False,
         "mode": "simple", "condition": None,
         "attachment": "any", "attachment_names": [], "days": [], "time_from": "", "time_to": "",
@@ -600,8 +602,8 @@ def normalize_entry(raw: dict) -> dict:
         e["priority"] = int(float(raw.get("priority") if raw.get("priority") not in (None, "") else 100))
     except (TypeError, ValueError):
         e["priority"] = raw.get("priority")  # reported during validation
-    for key in ("name", "subject", "message", "teams_webhook", "webhook_url", "target_folder", "error_folder",
-                "search_regex"):
+    for key in ("name", "subject", "message", "teams_webhook", "webhook_url", "executor", "executor_command",
+                "target_folder", "error_folder",                "search_regex"):
         e[key] = str(raw.get(key) or "").strip()
 
     search = str(raw.get("search_in") or "").strip().lower().replace(" ", "")
@@ -709,7 +711,8 @@ def entry_to_rule(e: dict, index: int, known_actions: dict[str, Any],
         except re.error as exc:
             problems.append(f"invalid search regex '{e['search_regex']}': {exc}")
     params: dict[str, Any] = {k: e.get(k, "") for k in ("recipients", "subject", "message", "teams_webhook",
-                                                        "webhook_url", "search_regex")}
+                                                        "webhook_url", "executor", "executor_command",
+                                                        "search_regex")}
     if isinstance(e["extra"], dict):
         params.update(e["extra"])
     else:

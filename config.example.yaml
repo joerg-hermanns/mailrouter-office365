@@ -63,6 +63,20 @@ logging:
 # Teams channels by name (can be maintained in the web UI under Settings)
 teams_webhooks: {}
 webhooks: {}
+# MailRouter Executor instances (Windows service that runs commands, see "Run commands on Windows" in the README).
+# Create the values on the executor with:  python -m executor add-client <name>
+# executors:
+#   fileserver:
+#     url: https://fileserver.example.com        # port 443; other port: https://host:8443
+#     client_id: mailrouter-prod
+#     secret: ${EXECUTOR_FILESERVER_SECRET}      # put the value into .env
+#     fingerprint: "12:73:78:54:…:0E:78"         # SHA-256 of the executor's TLS certificate
+#     timeout: 120                               # seconds to wait for the command
+#   workstation-7:
+#     url: https://ws7.example.com
+#     client_id: mailrouter-prod
+#     secret: ${EXECUTOR_WS7_SECRET}
+#     fingerprint: "…"
 # error_notification_webhook: IT alerts
 
 http_timeout_seconds: 30

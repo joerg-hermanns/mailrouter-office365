@@ -2,6 +2,19 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 3.6.0 – 2026-12-09
+**New action “executor”: run commands on Windows machines (MailRouter Executor)**
+- New companion project **MailRouter Executor**: a Windows service (Windows Server, Windows 10/11) that runs
+  commands configured on that machine when MailRouter calls it over HTTPS (port 443 by default).
+- **Several executors** can be configured in `config.yaml` under `executors:` (url, client_id, secret,
+  fingerprint, timeout); each rule chooses one in the new fields *Executor* and *Executor command*.
+- The complete mail is sent along as `.eml` (MIME with attachments, fetched via Graph) plus its data as JSON;
+  Extra JSON `params` fill `{param:NAME}` on the executor, `send_eml: false` sends the data only.
+- Exit code ≠ 0, timeout or an unreachable executor make the action fail (mail → error folder).
+- Security: the executor's TLS certificate is pinned by its SHA-256 fingerprint (checked before anything is sent),
+  requests are signed with HMAC-SHA256 per MailRouter instance with timestamp and one-time nonce, answers are
+  signed too. The executor additionally has its own `access.txt` (same module as MailRouter's access list).
+
 ## 3.5.0 – 2026-12-09
 **Placeholders with a maximum length: {body:512}**
 - Every placeholder can be given a maximum length after a colon: `{body:512}` inserts at most 512 characters of the

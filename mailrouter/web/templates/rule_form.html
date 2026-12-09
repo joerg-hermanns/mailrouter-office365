@@ -143,6 +143,13 @@
       <label data-field="webhook_url">Webhook
         <input name="webhook_url" value="{{ e.webhook_url }}" list="hook-names" placeholder="name from settings or https://…">
         <datalist id="hook-names">{% for n in webhook_names %}<option value="{{ n }}">{% endfor %}</datalist></label>
+      <label data-field="executor">Executor
+        <input name="executor" value="{{ e.executor }}" list="executor-names" placeholder="name from config.yaml (executors:)">
+        <datalist id="executor-names">{% for n in executor_names %}<option value="{{ n }}">{% endfor %}</datalist>
+        {% if not executor_names and is_admin %}<small>No executor configured yet – see “executors:” in the README.</small>{% endif %}</label>
+      <label data-field="executor_command">Executor command
+        <input name="executor_command" value="{{ e.executor_command }}" placeholder="command name on the executor, e.g. ticket-import">
+        <small>Parameters for <code>{param:NAME}</code>: Extra JSON <code>{"params": {"queue": "{searchregex1}"}}</code></small></label>
       <label data-field="delete_mode" class="span2">Delete mode
         <select name="delete_mode">{% for k, v in delete_modes.items() %}<option value="{{ k }}" {{ 'selected' if e.delete_mode == k }}>{{ v }}</option>{% endfor %}</select>
         <small>“delete” replaces moving to the target folder and only happens after all other actions have succeeded.</small></label>
