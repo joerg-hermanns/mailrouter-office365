@@ -67,6 +67,33 @@
     <div class="small mt" id="exec-test-result" aria-live="polite"></div>
   </section>
 
+  <section class="card">
+    <h2>Test command</h2>
+    <p class="small muted">Runs a command on the executor right now with a <strong>dummy mail</strong> (subject, sender,
+      text and a small attachment as <code>.eml</code>) – to try it out without waiting for a real mail. The command
+      really runs on that machine. Uses the values above, also before saving and while the executor is inactive.</p>
+    <div class="grid">
+      <label>Command <input name="test_command" list="exec-test-commands" placeholder="e.g. import" autocomplete="off">
+        <datalist id="exec-test-commands"></datalist>
+        <small>As configured on the executor – <em>Test connection</em> lists the allowed ones.</small></label>
+      <label>Parameters <span class="muted small">(optional)</span>
+        <textarea name="test_params" rows="3" placeholder="queue=Q-{subject}&#10;priority=high"></textarea>
+        <small>One <code>NAME=value</code> per line, like Extra JSON <code>params</code> in a rule; placeholders
+          like <code>{subject}</code> use the dummy mail.</small></label>
+      <label>Subject <span class="muted small">(optional)</span>
+        <input name="test_subject" placeholder="MailRouter test – {{ app_name }}"></label>
+      <label>Sender <span class="muted small">(optional)</span>
+        <input name="test_sender" placeholder="test@example.invalid"></label>
+      <label class="span2">Mail text <span class="muted small">(optional)</span>
+        <textarea name="test_body" rows="3" placeholder="This is a test mail sent by {{ app_name }} from the executor settings. …"></textarea>
+        <small>Put in what your command looks for, e.g. an order number.</small></label>
+      <label class="check span2"><input type="checkbox" name="test_send_eml" checked> <span class="nowrap">Send the mail as .eml</span>
+        <span class="muted small">– like a rule; off: only the mail data (subject, sender, text …)</span></label>
+    </div>
+    <div class="btns mt"><button type="button" class="btn small" id="exec-run-btn" data-url="{{ url_for('executor_run_test') }}">Run test command</button></div>
+    <div class="small mt" id="exec-run-result" aria-live="polite"></div>
+  </section>
+
   <div class="form-actions">
     <a class="btn ghost" href="{{ url_for('executors_list') }}">Cancel</a>
     <button class="btn primary">Save</button>

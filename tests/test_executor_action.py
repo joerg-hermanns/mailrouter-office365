@@ -357,3 +357,58 @@ def test_active_flag_in_config_and_web(tmp_path, monkeypatch):
     c.post("/executors/fs/toggle", data={"_csrf": c.csrf})
     assert Config.load(tmp_path / "config.yaml").executors["fs"].active is False
     assert c.post("/executors/nope/toggle", data={"_csrf": c.csrf}).status_code == 404
+
+
+# ------------------------------------------------------------------ test run with a dummy mail
+def test_test_mail_is_a_real_eml():
+    import email
+    mail, eml = ex.test_mail(subject="Order 4711", sender="x@y.de", body="Ticket 12", app="Demo")
+    assert mail["subject"] == "Order 4711" and mail["sender"] == "x@y.de" and mail["test"] is True
+    m = email.message_from_bytes(eml)
+    assert m["Subject"] == "Order 4711" and m["From"] == "x@y.de"
+    parts = [p.get_filename() for p in m.walk() if p.get_filename()]
+    assert parts == ["test-attachment.txt"]
+    d, _ = ex.test_mail(app="Demo")                        # defaults
+    assert d["subject"] == "MailRouter test – Demo" and "test mail" in d["body"]
+
+
+def test_run_test_endpoint(tmp_path, monkeypatch):
+    c = admin_client(tmp_path, monkeypatch)
+    assert c.post("/executors/new", data={"_csrf": c.csrf, "name": "fs", "url": "https://fs.example.com",
+                                          "client_id": "mr", "secret": SECRET, "fingerprint": FP,
+                                          "timeout": "60"}).status_code == 302          # saved inactive
+    sent = {}
+
+    def fake_call(target, path, payload):
+        sent.update(target=target, path=path, payload=payload)
+        return 200, {"status": "finished", "exit_code": 0, "stdout": "imported 1", "seconds": 0.4, "job_id": "J9"}
+
+    monkeypatch.setattr(ex, "call", fake_call)
+    base = {"_csrf": c.csrf, "orig": "fs", "name": "fs", "url": "https://fs.example.com", "client_id": "mr",
+            "secret": "", "fingerprint": FP, "timeout": "60"}
+    r = c.post("/executors/run-test", data={**base, "command": "import", "params": "queue=Q-{subject:5}\n\nprio = high",
+                                             "subject": "Order 4711", "send_eml": "on"}).get_json()
+    assert r.get("ok"), r
+    assert r["exit_code"] == 0 and r["stdout"] == "imported 1"
+    assert sent["target"].secret == SECRET                 # empty secret field → the saved one, inactive is fine
+    p = sent["payload"]
+    assert sent["path"] == "/v1/execute" and p["command"] == "import"
+    assert p["params"] == {"queue": "Q-Orde…", "prio": "high"} and p["mail"]["subject"] == "Order 4711"
+    assert base64.b64decode(p["eml"]).startswith(b"Subject: Order 4711")
+    c.post("/executors/run-test", data={**base, "command": "import"})
+    assert "eml" not in sent["payload"]                    # checkbox off
+    # validation, failures, refusals
+    assert c.post("/executors/run-test", data={**base, "command": ""}).status_code == 400
+    assert "line 1" in c.post("/executors/run-test", data={**base, "command": "x", "params": "nope"}).get_json()["message"]
+    monkeypatch.setattr(ex, "call", lambda *a: (200, {"status": "finished", "exit_code": 2, "stderr": "boom"}))
+    r = c.post("/executors/run-test", data={**base, "command": "import"}).get_json()
+    assert r["done"] and not r["ok"] and r["exit_code"] == 2 and r["stderr"] == "boom"
+    monkeypatch.setattr(ex, "call", lambda *a: (404, {"error": "unknown command 'x'"}))
+    r = c.post("/executors/run-test", data={**base, "command": "x"}).get_json()
+    assert not r.get("done") and "unknown command" in r["message"]
+
+    def down(*a):
+        raise ActionError("not reachable")
+    monkeypatch.setattr(ex, "call", down)
+    assert c.post("/executors/run-test", data={**base, "command": "x"}).status_code == 502
+    assert "Run test command" in c.get("/executors/fs/edit").get_data(as_text=True)

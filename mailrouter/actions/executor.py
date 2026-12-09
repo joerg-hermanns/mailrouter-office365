@@ -162,6 +162,48 @@ def ping(target) -> dict:
     return data
 
 
+TEST_SUBJECT = "MailRouter test – {app}"
+TEST_BODY = ("This is a test mail sent by {app} from the executor settings.\n"
+             "It was not received by any mailbox – the command is only run to test the executor.\n")
+
+
+def test_mail(subject: str = "", sender: str = "", body: str = "", app: str = "MailRouter") -> tuple[dict, bytes]:
+    """A dummy mail for a test run: the "mail" part of the payload and a matching .eml (MIME, with a small text
+    attachment), so a command gets the same kind of input as from a real rule."""
+    from email.message import EmailMessage
+    from email.utils import format_datetime, make_msgid
+    from datetime import datetime, timezone
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    subject = subject.strip() or TEST_SUBJECT.format(app=app)
+    sender = sender.strip() or "test@example.invalid"
+    body = body if body.strip() else TEST_BODY.format(app=app)
+    msg_id = make_msgid(domain="mailrouter.test")
+    msg = EmailMessage()
+    msg["Subject"], msg["From"], msg["To"] = subject, sender, "executor-test@example.invalid"
+    msg["Date"], msg["Message-ID"] = format_datetime(now), msg_id
+    msg.set_content(body)
+    msg.add_attachment(b"MailRouter executor test attachment\r\n", maintype="text", subtype="plain",
+                       filename="test-attachment.txt")
+    mail = {"rule": "(executor test)", "mailbox": "", "id": "test-" + secrets.token_hex(6),
+            "internet_message_id": msg_id, "sender": sender, "sender_name": sender.split("@")[0],
+            "subject": subject, "received": now.isoformat().replace("+00:00", "Z"), "body": body,
+            "has_attachments": True, "link": "", "message": "", "test": True}
+    return mail, bytes(msg)
+
+
+def test_run(target, command: str, params: dict[str, str] | None = None, subject: str = "", sender: str = "",
+             body: str = "", send_eml: bool = True, app: str = "MailRouter") -> tuple[int, dict]:
+    """Runs `command` on the executor with a dummy mail – also if the executor is switched off (manual test).
+    Returns (HTTP status, answer: status / exit_code / stdout / stderr / job_id …); ActionError on transport
+    problems."""
+    mail, eml = test_mail(subject, sender, body, app)
+    payload: dict = {"command": command.strip(), "params": {str(k): str(v) for k, v in (params or {}).items()},
+                     "mail": mail}
+    if send_eml:
+        payload["eml"] = base64.b64encode(eml).decode("ascii")
+    return call(target, PATH, payload)
+
+
 def fetch_fingerprint(url: str, timeout: float = 10) -> str:
     """SHA-256 fingerprint (AA:BB:…) of the certificate the server at `url` presents – to fill in the field.
     Not a check: compare it with what "python -m executor fingerprint" shows on that machine."""

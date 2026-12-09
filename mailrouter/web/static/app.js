@@ -1084,9 +1084,44 @@ const MR = (() => {
       tBtn.disabled = true;
       const data = {};
       ['orig', 'name', 'url', 'client_id', 'secret', 'fingerprint', 'timeout'].forEach((k) => { data[k] = f(k).value; });
-      try { out.innerHTML = execResult(await post(tBtn.dataset.url, data)); }
-      catch (e) { out.textContent = 'Test failed: ' + e; } finally { tBtn.disabled = false; }
+      try {
+        const r = await post(tBtn.dataset.url, data);
+        out.innerHTML = execResult(r);
+        const dl = document.getElementById('exec-test-commands');
+        if (dl && r.ok) dl.innerHTML = (r.commands || []).map((c) => `<option value="${esc(c)}">`).join('');
+      } catch (e) { out.textContent = 'Test failed: ' + e; } finally { tBtn.disabled = false; }
     });
+    const rBtn = document.getElementById('exec-run-btn');
+    if (rBtn) rBtn.addEventListener('click', async () => {
+      const out = document.getElementById('exec-run-result');
+      const cmd = f('test_command').value.trim();
+      if (!cmd) { out.innerHTML = '<span class="pill err">missing</span> Enter a command.'; f('test_command').focus(); return; }
+      if (!window.confirm(`Really run the command “${cmd}” on the executor now (with a dummy mail)?`)) return;
+      const data = {};
+      ['orig', 'name', 'url', 'client_id', 'secret', 'fingerprint', 'timeout'].forEach((k) => { data[k] = f(k).value; });
+      ['command', 'params', 'subject', 'sender', 'body'].forEach((k) => { data[k] = f('test_' + k).value; });
+      if (f('test_send_eml').checked) data.send_eml = 'on';
+      out.textContent = `running “${cmd}” … (waits up to the timeout)`;
+      rBtn.disabled = true;
+      try { out.innerHTML = runResult(await post(rBtn.dataset.url, data)); }
+      catch (e) { out.textContent = 'Test failed: ' + e; } finally { rBtn.disabled = false; }
+    });
+  }
+
+  function runResult(r) {
+    if (!r.done) return `<span class="pill err">failed</span> ${esc(r.message || 'unknown error')}`;
+    const secs = r.seconds != null ? ` · ${Number(r.seconds).toFixed(1)} s` : '';
+    let head;
+    if (r.status === 'started') head = '<span class="pill ok">started</span> runs in the background (wait: false)';
+    else if (r.ok) head = '<span class="pill ok">OK</span> finished, exit code 0';
+    else if (r.status === 'timeout') head = '<span class="pill err">timeout</span> the command did not finish in time';
+    else head = `<span class="pill err">failed</span> ${esc(r.status || '?')}, exit code ${esc(String(r.exit_code ?? '?'))}`;
+    const params = Object.entries(r.params || {}).map(([k, v]) => `<code>${esc(k)}=${esc(v)}</code>`).join(' ');
+    const block = (title, text) => text ? `<div class="mt"><strong>${title}</strong><pre class="exec-out">${esc(text)}</pre></div>` : '';
+    return head + secs + (r.job_id ? ` · job <code>${esc(r.job_id)}</code>` : '')
+      + (params ? `<div class="mt">Parameters: ${params}</div>` : '')
+      + block('Output (stdout)', r.stdout) + block('Errors (stderr)', r.stderr)
+      + (!r.stdout && !r.stderr && r.status !== 'started' ? '<div class="mt muted">No output.</div>' : '');
   }
 
   navMenus();

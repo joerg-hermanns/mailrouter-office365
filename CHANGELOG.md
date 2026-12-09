@@ -2,6 +2,18 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 3.10.0 – 2026-12-09
+**Executor: test command with a dummy mail**
+- New section **Test command** in the executor form: runs a command on the executor right away with a dummy mail,
+  without waiting for a real mail. Subject, sender and mail text can be entered (empty: test values), parameters
+  as `NAME=value` per line (placeholders like `{subject}` use the dummy mail). The mail goes along as `.eml` with a
+  small text attachment (can be switched off), the payload is marked `"test": true`.
+- The result shows status (OK / failed / timeout / started), exit code, duration, job id and the end of stdout and
+  stderr; refusals of the executor (unknown command, client may not run it, inline not allowed) are shown as such.
+- Uses the values of the form (also unsaved, empty secret = saved one) and also works for inactive executors.
+  Asks before running; every test run is logged with executor, command and user.
+- *Test connection* fills the command field's suggestions with the commands this MailRouter may run.
+
 ## 3.9.0 – 2026-12-09
 **Executor active / inactive**
 - New checkbox **Executor active** in the executor form, plus *Deactivate* / *Activate* in the list (and

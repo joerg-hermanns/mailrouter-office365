@@ -1807,28 +1807,86 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
               + (f" Configuration invalid: {err}" if err else ""), "err" if err else "ok")
         return redirect(url_for("executors_list"))
 
+    def _executor_target_from_form(f):
+        """(target, None) – a saved executor by name (list) or the values of the form (unsaved, an empty secret
+        means the saved one); (None, json error response) if that is not possible."""
+        c = cfg()
+        orig = f.get("orig", "").strip()
+        if f.get("url") is None:                      # list: saved executor by name
+            target = (c.executors if c else {}).get(f.get("name", ""))
+            if target is None:
+                return None, (jsonify(ok=False, message="Executor not found – saved configuration invalid?"), 404)
+            return target, None
+        saved = web_executors().get(orig, {}) if orig else {}
+        try:
+            return parse_executor(f.get("name", "").strip() or "test", {
+                "url": f.get("url", ""), "client_id": f.get("client_id", ""),
+                "secret": f.get("secret", "").strip() or saved.get("secret", ""),
+                "fingerprint": f.get("fingerprint", ""), "timeout": f.get("timeout") or 120}), None
+        except ConfigError as exc:
+            return None, (jsonify(ok=False, message=str(exc).split(": ", 1)[-1]), 400)
+
+    @app.post("/executors/run-test")
+    @admin_required
+    def executor_run_test():
+        """Runs a command on the executor with a dummy mail – to test it without waiting for a real mail.
+        Also for an inactive executor (manual test). Placeholders in the parameters use the dummy mail."""
+        from ..actions import ActionError
+        from ..actions.executor import test_mail, test_run
+        from ..templating import render
+        f = request.form
+        target, problem = _executor_target_from_form(f)
+        if problem:
+            return problem
+        command = f.get("command", "").strip()
+        if not command:
+            return jsonify(ok=False, message="Enter the name of a command configured on the executor."), 400
+        params, bad = {}, []
+        for n, line in enumerate(f.get("params", "").splitlines(), 1):
+            if not line.strip():
+                continue
+            key, sep, val = line.partition("=")
+            if not sep or not key.strip():
+                bad.append(str(n))
+            else:
+                params[key.strip()] = val.strip()
+        if bad:
+            return jsonify(ok=False, message=f"Parameters: one NAME=value per line (line {', '.join(bad)})."), 400
+        subject, sender, body = f.get("subject", ""), f.get("sender", ""), f.get("body", "")
+        mail, _ = test_mail(subject, sender, body, app_name())
+        values = {"subject": mail["subject"], "sender": mail["sender"], "sender_name": mail["sender_name"],
+                  "received": mail["received"], "body": mail["body"], "preview": mail["body"][:200],
+                  "rule": mail["rule"], "mailbox": "", "link": "", "inbox_tab": "", "appinstance": app_name()}
+        params = {k: render(v, values) for k, v in params.items()}
+        user = current_user()["username"]
+        log.info("Executor %s: test run of '%s' by %s (params %s)", target.name, command, user, ", ".join(params) or "–")
+        try:
+            status, data = test_run(target, command, params, subject, sender, body,
+                                    send_eml=f.get("send_eml") == "on", app=app_name())
+        except ActionError as exc:
+            log.warning("Executor %s: test run of '%s' failed: %s", target.name, command, exc)
+            return jsonify(ok=False, message=str(exc)), 502
+        if status not in (200, 202):
+            msg = str(data.get("error") or f"HTTP {status}")
+            log.warning("Executor %s: test run of '%s' refused (%s): %s", target.name, command, status, msg)
+            return jsonify(ok=False, message=f"refused by the executor (HTTP {status}): {msg}"), 200
+        state, code = data.get("status"), data.get("exit_code")
+        ok = state == "started" or (state == "finished" and code == 0)
+        log.log(logging.INFO if ok else logging.WARNING, "Executor %s: test run of '%s' – %s, exit code %s",
+                target.name, command, state, code)
+        return jsonify(ok=ok, done=True, status=state, exit_code=code, job_id=data.get("job_id", ""),
+                       seconds=data.get("seconds"), stdout=data.get("stdout", ""), stderr=data.get("stderr", ""),
+                       params=params)
+
     @app.post("/executors/test")
     @admin_required
     def executor_test():
         """Connection test – for a saved executor (name) or the values of the form (unsaved, secret optional)."""
         from ..actions import ActionError
         from ..actions.executor import ping
-        f = request.form
-        c = cfg()
-        orig = f.get("orig", "").strip()
-        if f.get("url") is None:                      # list: saved executor by name
-            target = (c.executors if c else {}).get(f.get("name", ""))
-            if target is None:
-                return jsonify(ok=False, message="Executor not found – saved configuration invalid?"), 404
-        else:
-            saved = web_executors().get(orig, {}) if orig else {}
-            try:
-                target = parse_executor(f.get("name", "").strip() or "test", {
-                    "url": f.get("url", ""), "client_id": f.get("client_id", ""),
-                    "secret": f.get("secret", "").strip() or saved.get("secret", ""),
-                    "fingerprint": f.get("fingerprint", ""), "timeout": f.get("timeout") or 120})
-            except ConfigError as exc:
-                return jsonify(ok=False, message=str(exc).split(": ", 1)[-1]), 400
+        target, problem = _executor_target_from_form(request.form)
+        if problem:
+            return problem
         try:
             data = ping(target)
         except ActionError as exc:

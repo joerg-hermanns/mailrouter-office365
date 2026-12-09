@@ -265,6 +265,11 @@ in name, URL, client id, secret and fingerprint), **Test connection**, **Save**.
   switched off, rules that use the executor do not call it – the command is not run, nothing is sent, the action
   counts as done and the log notes (WARNING) that it was skipped because the executor is inactive. Handy for
   maintenance of the Windows machine. The connection test still works.
+- **Test command** (in the executor form): runs a command on the executor right now with a dummy mail – subject,
+  sender and text can be entered (e.g. an order number your command looks for), plus optional parameters
+  `NAME=value` (placeholders like `{subject}` use the dummy mail). The mail is sent as `.eml` with a small text
+  attachment, like a rule does. The result shows status, exit code, duration and the end of stdout/stderr. It
+  uses the values of the form (also unsaved) and works for inactive executors too. The command really runs.
 - The secret is stored in `settings.json` in the data folder and never shown again in the browser (empty field when
   editing = keep it).
 

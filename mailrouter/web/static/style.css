@@ -368,3 +368,4 @@ details.more[open] > summary { margin-bottom: 12px; }
 .fp-cell { white-space: nowrap; }
 .exec-result td { background: var(--bg); }
 .exec-cmds code { margin-right: 4px; }
+.exec-out { max-height: 320px; overflow: auto; white-space: pre-wrap; word-break: break-word; background: var(--code-bg, var(--bg)); border: 1px solid var(--line, #ddd); border-radius: 6px; padding: 8px 10px; margin: 4px 0 0; font-size: 12px; }
