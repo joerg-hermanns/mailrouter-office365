@@ -22,11 +22,12 @@
       <th class="fit">Rules</th><th class="right fit"></th></tr></thead>
     <tbody>
     {% for x in items %}
-      <tr>
+      <tr class="{{ 'inactive' if not x.active }}">
         <td class="main">
           {% if x.web %}<a href="{{ url_for('executor_edit', name=x.name) }}"><strong>{{ x.name }}</strong></a>
           {% else %}<strong>{{ x.name }}</strong>{% endif %}
           {% if x.broken %}<span class="pill err">invalid</span>{% endif %}
+          {% if not x.active %}<span class="pill muted" title="Rules using it skip the command – only a note in the log">inactive</span>{% endif %}
           {% if not x.web %}<span class="pill muted" title="Defined in config.yaml – change it there">config.yaml</span>
           {% elif x.yaml %}<span class="pill warn" title="Replaces the entry with the same name in config.yaml">overrides config.yaml</span>{% endif %}
         </td>
@@ -37,6 +38,9 @@
           <div class="actions row-actions">
             {% if not x.broken %}<button type="button" class="btn small ghost" data-exec-test="{{ x.name }}" data-url="{{ url_for('executor_test') }}">Test</button>{% endif %}
             {% if x.web %}
+            <form method="post" action="{{ url_for('executor_toggle', name=x.name) }}">
+              <input type="hidden" name="_csrf" value="{{ csrf }}">
+              <button class="btn small ghost" title="{{ 'Deactivate: rules skip the command' if x.active else 'Activate' }}">{{ 'Deactivate' if x.active else 'Activate' }}</button></form>
             <a class="btn small" href="{{ url_for('executor_edit', name=x.name) }}">Edit</a>
             <form method="post" action="{{ url_for('executor_delete', name=x.name) }}"
                   data-confirm="Delete executor “{{ x.name }}”?{{ ' The entry from config.yaml applies again.' if x.yaml }}">

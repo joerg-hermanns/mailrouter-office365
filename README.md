@@ -261,6 +261,10 @@ in name, URL, client id, secret and fingerprint), **Test connection**, **Save**.
   certificate fingerprint, client id and secret and the clocks of both machines, and lists the commands this
   MailRouter may run there.
 - Renaming an executor updates the rules that use it; an executor that rules still use cannot be deleted.
+- **Executor active** (checkbox in the form, *Deactivate* / *Activate* in the list; `active: false` in `config.yaml`):
+  switched off, rules that use the executor do not call it – the command is not run, nothing is sent, the action
+  counts as done and the log notes (WARNING) that it was skipped because the executor is inactive. Handy for
+  maintenance of the Windows machine. The connection test still works.
 - The secret is stored in `settings.json` in the data folder and never shown again in the browser (empty field when
   editing = keep it).
 

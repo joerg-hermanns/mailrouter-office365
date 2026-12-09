@@ -1695,11 +1695,13 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         items = []
         for name, t in sorted((c.executors if c else {}).items(), key=lambda kv: kv[0].lower()):
             items.append({"name": name, "url": t.url, "client_id": t.client_id, "timeout": t.timeout,
+                          "active": t.active,
                           "fingerprint": format_fingerprint(t.fingerprint) if t.fingerprint else "",
                           "web": name in web, "yaml": name in yaml_names, "rules": used.get(name, [])})
         for name in sorted(set(web) - {i["name"] for i in items}):       # invalid web entry (config not loaded)
             items.append({"name": name, "url": web[name].get("url", ""), "client_id": web[name].get("client_id", ""),
                           "timeout": web[name].get("timeout", ""), "fingerprint": "", "web": True, "yaml": False,
+                          "active": web[name].get("active", True) is not False,
                           "rules": used.get(name, []), "broken": True})
         missing = sorted(n for n in used if n not in {i["name"] for i in items})
         return render_template("executors.html", items=items, missing=missing, used=used)
@@ -1716,7 +1718,8 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
             abort(404)
         if request.method == "GET":
             x = dict(web[name], name=name) if name else {"name": "", "url": "https://", "client_id": "",
-                                                          "fingerprint": "", "timeout": 120}
+                                                          "fingerprint": "", "timeout": 120, "active": True}
+            x["active"] = x.get("active", True) is not False
             x.pop("secret", None)                      # never sent back to the browser
             if x.get("fingerprint"):
                 x["fingerprint"] = format_fingerprint(x["fingerprint"])
@@ -1724,7 +1727,8 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         f = request.form
         new_name = f.get("name", "").strip()
         x = {"name": new_name, "url": f.get("url", "").strip().rstrip("/"), "client_id": f.get("client_id", "").strip(),
-             "fingerprint": f.get("fingerprint", "").strip(), "timeout": f.get("timeout", "").strip() or "120"}
+             "fingerprint": f.get("fingerprint", "").strip(), "timeout": f.get("timeout", "").strip() or "120",
+             "active": f.get("active") == "on"}
         secret = f.get("secret", "").strip() or (web.get(name, {}).get("secret", "") if name else "")
         problems = []
         if not EXECUTOR_NAME.fullmatch(new_name):
@@ -1746,7 +1750,8 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         if problems:
             return _executor_form(x, name, problems)
         entry = {"url": t.url, "client_id": t.client_id, "secret": secret,
-                 "fingerprint": format_fingerprint(t.fingerprint) if t.fingerprint else "", "timeout": t.timeout}
+                 "fingerprint": format_fingerprint(t.fingerprint) if t.fingerprint else "", "timeout": t.timeout,
+                 "active": t.active}
         items = {k: v for k, v in web.items() if k != name}
         items[new_name] = entry
         err = save_web_executors(items)
@@ -1765,6 +1770,22 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         else:
             flash(f"Executor “{new_name}” saved" + (f" – {renamed} rule(s) now use the new name." if renamed else ".")
                   + (" Tip: test the connection." if not name else ""), "ok")
+        return redirect(url_for("executors_list"))
+
+    @app.post("/executors/<name>/toggle")
+    @admin_required
+    def executor_toggle(name: str):
+        web = web_executors()
+        if name not in web:
+            abort(404)
+        active = web[name].get("active", True) is False          # the new state
+        web[name] = {**web[name], "active": active}
+        err = save_web_executors(web)
+        log.info("Executor %s %s by %s", name, "activated" if active else "deactivated", current_user()["username"])
+        n = len(executor_usage().get(name, []))
+        flash(f"Executor “{name}” " + ("activated." if active else
+              f"deactivated – {n} rule(s) using it skip the command (noted in the log)." if n else "deactivated.")
+              + (f" Configuration invalid: {err}" if err else ""), "err" if err else "ok")
         return redirect(url_for("executors_list"))
 
     @app.post("/executors/<name>/delete")

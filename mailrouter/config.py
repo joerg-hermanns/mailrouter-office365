@@ -62,6 +62,7 @@ class ExecutorTarget:
     secret: str
     fingerprint: str         # SHA-256 of its TLS certificate, hex without colons, lower case ("" = CA check)
     timeout: int = 120
+    active: bool = True       # off: rules do not call it (only a note in the log)
 
 
 EXECUTOR_NAME = re.compile(r"[A-Za-z0-9._-]{1,64}")
@@ -89,8 +90,11 @@ def parse_executor(name: str, e: Any) -> ExecutorTarget:
         timeout = int(e.get("timeout", 120))
     except (TypeError, ValueError) as exc:
         raise ConfigError(f"executors.{name}: timeout must be a number of seconds") from exc
+    active = e.get("active", True)
+    if not isinstance(active, bool):
+        active = str(active).strip().lower() not in ("0", "false", "no", "off", "nein", "")
     return ExecutorTarget(name, url, client_id, secret, fp,
-                          max(EXECUTOR_TIMEOUT_MIN, min(timeout, EXECUTOR_TIMEOUT_MAX)))
+                          max(EXECUTOR_TIMEOUT_MIN, min(timeout, EXECUTOR_TIMEOUT_MAX)), active)
 
 
 def normalize_fingerprint(value: Any) -> str:

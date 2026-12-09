@@ -2,6 +2,15 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 3.9.0 – 2026-12-09
+**Executor active / inactive**
+- New checkbox **Executor active** in the executor form, plus *Deactivate* / *Activate* in the list (and
+  `active: false` for executors in `config.yaml`); inactive executors are marked in the list.
+- An inactive executor is not called, even if a rule uses it: no command, nothing sent (no `.eml` fetched), the
+  action counts as done and the mail goes on as usual. The log notes it as WARNING with mailbox, executor, command,
+  rule, subject and sender: “executor '…' is inactive – command '…' not run”.
+- The connection test still works for inactive executors. Executors saved before stay active.
+
 ## 3.8.0 – 2026-12-09
 **Executor: ignore errors**
 - New checkbox **Ignore executor errors** in rules with the action *executor*: if the command fails (exit code ≠ 0,

@@ -50,6 +50,10 @@
           read from the server with <code>python -m executor fingerprint</code> on that machine. Empty = the certificate
           must be trusted by a CA instead (not for the self-signed certificate of the executor).</small>
         <span class="small" id="exec-fp-result"></span></label>
+      <label class="check span2"><input type="checkbox" name="active" {{ 'checked' if x.active }}> <span class="nowrap">Executor active</span>
+        <span class="muted small">– switched off, rules that use it do not call it: the command is not run, the action
+          counts as done and the log notes that it was skipped because the executor is inactive. The connection test
+          still works.</span></label>
       <label>Timeout <span class="input-row"><input type="number" name="timeout" value="{{ x.timeout }}" min="{{ timeout_min }}"
                                                      max="{{ timeout_max }}" style="max-width:110px"> seconds</span>
         <small>How long a rule waits for a command ({{ timeout_min }}–{{ timeout_max }}).</small></label>

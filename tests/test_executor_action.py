@@ -177,7 +177,7 @@ def test_executors_page_create_edit_rename_delete(tmp_path, monkeypatch):
     assert c.get("/executors/legacy/edit").status_code == 302                   # config.yaml entries are read-only
 
     form = {"_csrf": c.csrf, "name": "fileserver", "url": "https://fs.example.com:8443/", "client_id": "mr-prod",
-            "secret": SECRET, "fingerprint": FP.replace(":", " "), "timeout": "60"}
+            "secret": SECRET, "fingerprint": FP.replace(":", " "), "timeout": "60", "active": "on"}
     r = c.post("/executors/new", data={**form, "secret": "short"})
     assert r.status_code == 400 and "secret missing or shorter than 32 characters" in r.get_data(as_text=True).lower()
     r = c.post("/executors/new", data={**form, "name": "bad name"})
@@ -186,7 +186,7 @@ def test_executors_page_create_edit_rename_delete(tmp_path, monkeypatch):
     assert c.post("/executors/new", data=form).status_code == 302
     saved = json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))["executors"]["fileserver"]
     assert saved == {"url": "https://fs.example.com:8443", "client_id": "mr-prod", "secret": SECRET,
-                     "fingerprint": FP, "timeout": 60}
+                     "fingerprint": FP, "timeout": 60, "active": True}
     cfg = Config.load(tmp_path / "config.yaml")
     assert set(cfg.executors) == {"legacy", "fileserver"} and cfg.executors["fileserver"].timeout == 60
 
@@ -320,3 +320,40 @@ def test_ignore_errors_field_in_rules_and_form(tmp_path, monkeypatch):
     assert 'name="executor_ignore_errors"' in c.get(f"/rules/{e['id']}").get_data(as_text=True)
     c.post(f"/rules/{e['id']}", data={k: v for k, v in form.items() if k != "executor_ignore_errors"})
     assert read_entries(tmp_path / "rules.json")[0]["executor_ignore_errors"] is False
+
+
+# ------------------------------------------------------------------ "executor active"
+def test_inactive_executor_is_skipped_and_noted(monkeypatch, caplog):
+    import logging
+    called = []
+    monkeypatch.setattr(ex, "call", lambda *a: called.append(a) or (200, {"status": "finished", "exit_code": 0}))
+    ctx = context({})
+    ctx.config.executors["fileserver"].active = False
+    caplog.set_level(logging.INFO)
+    g = ctx.graph
+    result = ex.Executor().run(ctx)
+    assert "inactive" in result and not called and not g.mime_calls          # nothing sent, no .eml fetched
+    notes = [r for r in caplog.records if "inactive" in r.getMessage()]
+    assert len(notes) == 1 and notes[0].levelno == logging.WARNING
+    assert "[box@x.de]" in notes[0].getMessage() and "'import' not run" in notes[0].getMessage()
+
+
+def test_active_flag_in_config_and_web(tmp_path, monkeypatch):
+    cfg = Config.load(write_config(tmp_path, f"""executors:
+  a: {{url: "https://a.example.com", client_id: mr, secret: "{SECRET}"}}
+  b: {{url: "https://b.example.com", client_id: mr, secret: "{SECRET}", active: false}}
+"""))
+    assert cfg.executors["a"].active is True and cfg.executors["b"].active is False
+    c = admin_client(tmp_path, monkeypatch)
+    form = {"_csrf": c.csrf, "name": "fs", "url": "https://fs.example.com", "client_id": "mr", "secret": SECRET,
+            "fingerprint": FP, "timeout": "60"}                                  # checkbox not ticked
+    assert c.post("/executors/new", data=form).status_code == 302
+    assert Config.load(tmp_path / "config.yaml").executors["fs"].active is False
+    page = c.get("/executors").get_data(as_text=True)
+    assert ">inactive<" in page and ">Activate<" in page
+    c.post("/executors/fs/toggle", data={"_csrf": c.csrf})
+    assert Config.load(tmp_path / "config.yaml").executors["fs"].active is True
+    assert "checked" in c.get("/executors/fs/edit").get_data(as_text=True).split('name="active"')[1][:20]
+    c.post("/executors/fs/toggle", data={"_csrf": c.csrf})
+    assert Config.load(tmp_path / "config.yaml").executors["fs"].active is False
+    assert c.post("/executors/nope/toggle", data={"_csrf": c.csrf}).status_code == 404

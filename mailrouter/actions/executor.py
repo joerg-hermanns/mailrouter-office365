@@ -225,6 +225,12 @@ class Executor:
         target = ctx.config.executors.get(name)
         if target is None:
             raise ActionError(f"executor '{name}' is not configured (config.yaml → executors:)")
+        if not target.active:
+            command = str(p.get("executor_command") or "").strip() or "inline"
+            log.warning("[%s]   – executor '%s' is inactive – command '%s' not run (rule '%s', mail '%s' from %s)",
+                        ctx.template_vars.get("mailbox") or "", name, command, ctx.rule.name, ctx.mail.subject,
+                        ctx.mail.sender)
+            return f"executor {name} inactive – {command} not run"
         v = ctx.template_vars
         payload: dict = {
             "command": str(p.get("executor_command") or "").strip(),

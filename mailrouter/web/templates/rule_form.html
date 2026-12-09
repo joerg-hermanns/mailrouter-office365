@@ -151,7 +151,7 @@
         <input name="executor_command" value="{{ e.executor_command }}" placeholder="command name on the executor, e.g. ticket-import">
         <small>Parameters for <code>{param:NAME}</code>: Extra JSON <code>{"params": {"queue": "{searchregex1}"}}</code></small></label>
       <label data-field="executor_ignore_errors" class="check span2"><input type="checkbox" name="executor_ignore_errors"
-             {{ 'checked' if e.executor_ignore_errors }}> Ignore executor errors
+             {{ 'checked' if e.executor_ignore_errors }}> <span class="nowrap">Ignore executor errors</span>
         <span class="muted small">– if the command fails (exit code ≠ 0, timeout, executor not reachable), the action
           still counts as successful and the mail goes on as usual. The error is always written to the log.</span></label>
       <label data-field="delete_mode" class="span2">Delete mode
