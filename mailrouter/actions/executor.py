@@ -34,6 +34,8 @@ import requests
 import urllib3
 from requests.adapters import HTTPAdapter
 
+_Session = requests.Session      # own reference: the demo replaces requests.Session with a fake
+
 from ..templating import render
 from . import ActionContext, ActionError, register
 
@@ -76,7 +78,7 @@ def call(target, path: str, payload: dict) -> tuple[int, dict]:
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     headers = sign_request(target.secret, target.client_id, "POST", path, body)
     headers["Content-Type"] = "application/json"
-    s = requests.Session()
+    s = _Session()
     if target.fingerprint:
         s.mount("https://", PinnedAdapter(target.fingerprint))
     try:
@@ -103,6 +105,43 @@ def call(target, path: str, payload: dict) -> tuple[int, dict]:
     except ValueError:
         data = {"error": resp.text[:300]}
     return resp.status_code, data if isinstance(data, dict) else {"answer": data}
+
+
+PING_PATH = "/v1/ping"
+
+
+def ping(target) -> dict:
+    """Connection test: TLS (fingerprint), access list, client id / secret and clock of both machines.
+    Returns the executor's answer (version, commands this client may run); ActionError if anything fails."""
+    status, data = call(target, PING_PATH, {})
+    if status != 200 or data.get("status") != "ok":
+        raise ActionError(f"executor '{target.name}' answered {status}: {data.get('error', data)}")
+    return data
+
+
+def fetch_fingerprint(url: str, timeout: float = 10) -> str:
+    """SHA-256 fingerprint (AA:BB:…) of the certificate the server at `url` presents – to fill in the field.
+    Not a check: compare it with what "python -m executor fingerprint" shows on that machine."""
+    import socket
+    import ssl
+    from urllib.parse import urlsplit
+    p = urlsplit(url.strip())
+    if p.scheme.lower() != "https" or not p.hostname:
+        raise ActionError("enter the URL first (https://host[:port])")
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE                  # self-signed – only reading it here
+    try:
+        with socket.create_connection((p.hostname, p.port or 443), timeout=timeout) as sock:
+            with ctx.wrap_socket(sock, server_hostname=p.hostname) as tls:
+                der = tls.getpeercert(binary_form=True)
+    except (OSError, ssl.SSLError) as exc:
+        raise ActionError(f"{p.hostname}:{p.port or 443} not reachable ({exc}) – is the service running, the "
+                          "port open and this server's address in the executor's access.txt?") from exc
+    if not der:
+        raise ActionError("the server sent no certificate")
+    fp = hashlib.sha256(der).hexdigest().upper()
+    return ":".join(fp[i:i + 2] for i in range(0, len(fp), 2))
 
 
 @register

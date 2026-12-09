@@ -250,7 +250,21 @@ The old "Incoming Webhook" connectors (Office 365 connectors) were switched off 
 **MailRouter Executor** is a separate small Windows service (project `mailrouter-executor`, for Windows Server and
 Windows 10/11) that runs commands configured *on that machine* when a rule calls it – e.g. import the mail into a
 ticket system, save attachments to a share, start a script. The complete mail (`.eml` with attachments, fetched via
-Graph) and its data are sent along. Several executors can be configured, each rule chooses one:
+Graph) and its data are sent along. Several executors can be configured, each rule chooses one.
+
+**Set up in the web UI:** *App-Settings → Executors* (administrators) – **+ New executor**, paste the block that
+`python -m executor add-client mailrouter-prod` prints on the Windows machine into *Fill in from add-client* (fills
+in name, URL, client id, secret and fingerprint), **Test connection**, **Save**. Changes apply at once, no restart.
+- *Read from server* fetches the fingerprint of the certificate the executor presents – compare it with
+  `python -m executor fingerprint` on that machine before you save it.
+- **Test** (in the list and in the form, also before saving) checks port/firewall, the executor's `access.txt`, the
+  certificate fingerprint, client id and secret and the clocks of both machines, and lists the commands this
+  MailRouter may run there.
+- Renaming an executor updates the rules that use it; an executor that rules still use cannot be deleted.
+- The secret is stored in `settings.json` in the data folder and never shown again in the browser (empty field when
+  editing = keep it).
+
+Alternatively in `config.yaml` (shown read-only in the web UI; an entry with the same name in the web UI replaces it):
 
 ```yaml
 # config.yaml
@@ -269,7 +283,7 @@ executors:
 ```
 
 `python -m executor add-client mailrouter-prod` on the executor prints exactly this block (and the address of the
-MailRouter server must be in the executor's `access.txt`). Restart MailRouter after changing `config.yaml`.
+MailRouter server must be in the executor's `access.txt`). Changes to `config.yaml` apply at the next run (no restart); a new value in `.env` (the secret) needs `docker compose up -d`. Step-by-step guide and troubleshooting: README of [mailrouter-executor](https://github.com/joerg-hermanns/mailrouter-executor#adding-an-executor-to-mailrouter--step-by-step).
 
 In the rule choose the action **executor**, the *Executor* (name from `executors:`) and the *Executor command* (a
 command name defined in the executor's `config.yaml` – MailRouter cannot send arbitrary command lines). Extra JSON:

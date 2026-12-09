@@ -360,3 +360,11 @@ details.more[open] > summary { margin-bottom: 12px; }
   .form-rows .form-row > * { grid-column: 2; }
   .form-rows .form-row > span.field-label:first-child { grid-column: 1; }
 }
+
+/* executors */
+.btns { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.input-row { display: flex; gap: 8px; align-items: center; }
+.input-row input { flex: 1; }
+.fp-cell { white-space: nowrap; }
+.exec-result td { background: var(--bg); }
+.exec-cmds code { margin-right: 4px; }

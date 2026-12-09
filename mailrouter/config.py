@@ -64,38 +64,67 @@ class ExecutorTarget:
     timeout: int = 120
 
 
+EXECUTOR_NAME = re.compile(r"[A-Za-z0-9._-]{1,64}")
+EXECUTOR_TIMEOUT_MIN, EXECUTOR_TIMEOUT_MAX = 5, 3600
+
+
+def parse_executor(name: str, e: Any) -> ExecutorTarget:
+    """One entry of executors: (config.yaml or the web UI) -> ExecutorTarget; ConfigError if invalid."""
+    name = str(name).strip()
+    if not isinstance(e, dict):
+        raise ConfigError(f"executors.{name}: must be a mapping (url, client_id, secret, fingerprint)")
+    url = str(e.get("url") or "").strip().rstrip("/")
+    if not url.lower().startswith("https://") or len(url) <= len("https://"):
+        raise ConfigError(f"executors.{name}: url must start with https://")
+    client_id = str(e.get("client_id") or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", client_id):
+        raise ConfigError(f"executors.{name}: client_id missing or invalid")
+    secret = str(e.get("secret") or "")
+    if len(secret) < 32:
+        raise ConfigError(f"executors.{name}: secret missing or shorter than 32 characters")
+    fp = normalize_fingerprint(e.get("fingerprint"))
+    if fp and not re.fullmatch(r"[0-9a-f]{64}", fp):
+        raise ConfigError(f"executors.{name}: fingerprint must be the SHA-256 of the certificate (64 hex digits)")
+    try:
+        timeout = int(e.get("timeout", 120))
+    except (TypeError, ValueError) as exc:
+        raise ConfigError(f"executors.{name}: timeout must be a number of seconds") from exc
+    return ExecutorTarget(name, url, client_id, secret, fp,
+                          max(EXECUTOR_TIMEOUT_MIN, min(timeout, EXECUTOR_TIMEOUT_MAX)))
+
+
+def normalize_fingerprint(value: Any) -> str:
+    """'12:73:…' / '12 73 …' / '1273…' -> '1273…' (lower case, no separators)."""
+    return re.sub(r"[\s:]", "", str(value or "")).lower()
+
+
+def format_fingerprint(fp: str) -> str:
+    """'1273…' -> '12:73:…' (upper case, as the executor shows it)."""
+    fp = normalize_fingerprint(fp).upper()
+    return ":".join(fp[i:i + 2] for i in range(0, len(fp), 2))
+
+
 def _parse_executors(raw: Any) -> dict[str, ExecutorTarget]:
     """executors:
          server1: {url: https://server1.example.com, client_id: mr-prod, secret: ${EXEC1_SECRET},
                    fingerprint: "AB:CD:…", timeout: 120}
+    Entries from config.yaml and from the web UI (settings.json) are merged by name; the web UI wins.
     """
-    out: dict[str, ExecutorTarget] = {}
     if not raw:
-        return out
+        return {}
     if not isinstance(raw, dict):
         raise ConfigError("executors: must be a mapping name -> settings")
-    for name, e in raw.items():
-        name = str(name).strip()
-        if not isinstance(e, dict):
-            raise ConfigError(f"executors.{name}: must be a mapping (url, client_id, secret, fingerprint)")
-        url = str(e.get("url") or "").strip().rstrip("/")
-        if not url.lower().startswith("https://"):
-            raise ConfigError(f"executors.{name}: url must start with https://")
-        client_id = str(e.get("client_id") or "").strip()
-        if not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", client_id):
-            raise ConfigError(f"executors.{name}: client_id missing or invalid")
-        secret = str(e.get("secret") or "")
-        if len(secret) < 32:
-            raise ConfigError(f"executors.{name}: secret missing or shorter than 32 characters")
-        fp = re.sub(r"[\s:]", "", str(e.get("fingerprint") or "")).lower()
-        if fp and not re.fullmatch(r"[0-9a-f]{64}", fp):
-            raise ConfigError(f"executors.{name}: fingerprint must be the SHA-256 of the certificate (64 hex digits)")
-        try:
-            timeout = int(e.get("timeout", 120))
-        except (TypeError, ValueError) as exc:
-            raise ConfigError(f"executors.{name}: timeout must be a number of seconds") from exc
-        out[name] = ExecutorTarget(name, url, client_id, secret, fp, max(5, min(timeout, 3600)))
-    return out
+    return {str(name).strip(): parse_executor(name, e) for name, e in raw.items()}
+
+
+def yaml_executor_names(config_path: str | Path) -> set[str]:
+    """Names of the executors defined in config.yaml itself (read-only in the web UI)."""
+    try:
+        raw = yaml.safe_load(Path(config_path).read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        return set()
+    ex = raw.get("executors") if isinstance(raw, dict) else None
+    return {str(k).strip() for k in ex} if isinstance(ex, dict) else set()
 
 
 @dataclass
@@ -196,7 +225,8 @@ class Config:
         raw = _expand_env(raw)
         overrides = cls.read_overrides(path)
         for key, value in overrides.items():
-            if key in ("folders", "logging") and isinstance(value, dict) and isinstance(raw.get(key), dict):
+            if key in ("folders", "logging", "executors") and isinstance(value, dict) \
+                    and isinstance(raw.get(key), dict):
                 raw[key] = {**raw[key], **value}
             else:
                 raw[key] = value

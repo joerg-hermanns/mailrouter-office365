@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block title %}{{ 'New executor' if not orig else orig }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>{{ 'New executor' if not orig else 'Edit executor' }}</h1>
+  <a class="btn ghost" href="{{ url_for('executors_list') }}">← Back</a>
+</div>
+
+{% if problems %}
+<div class="flash err"><strong>Please check:</strong><ul>{% for p in problems %}<li>{{ p }}</li>{% endfor %}</ul></div>
+{% endif %}
+
+<form method="post" id="executorform" autocomplete="off">
+  <input type="hidden" name="_csrf" value="{{ csrf }}">
+  <input type="hidden" name="orig" value="{{ orig or '' }}">
+
+  {% if not orig %}
+  <section class="card">
+    <h2>Fill in from <code>add-client</code></h2>
+    <p class="small muted">On the Windows machine, <code>python -m executor add-client &lt;name&gt;</code> prints a block
+      starting with <code>executors:</code>. Paste it here to fill in the fields below.</p>
+    <textarea id="exec-paste" rows="6" class="mono" spellcheck="false"
+              placeholder="executors:&#10;  fileserver:&#10;    url: https://fileserver.example.com&#10;    client_id: mailrouter-prod&#10;    secret: &quot;…&quot;&#10;    fingerprint: &quot;12:73:…&quot;"></textarea>
+    <div class="btns mt"><button type="button" class="btn small" id="exec-paste-btn">Fill in</button>
+      <span class="small" id="exec-paste-result"></span></div>
+  </section>
+  {% endif %}
+
+  <section class="card">
+    <h2>Executor</h2>
+    <div class="grid cols2">
+      <label>Name <input name="name" value="{{ x.name }}" required maxlength="64" pattern="[A-Za-z0-9._\-]{1,64}"
+                         placeholder="e.g. fileserver">
+        <small>Chosen in the rules (field <em>Executor</em>). Letters, digits, <code>.</code> <code>-</code> <code>_</code>.
+          {% if used %}Used by {{ used|length }} rule(s) – they follow a new name.{% endif %}</small></label>
+      <label>URL <input name="url" value="{{ x.url }}" required placeholder="https://fileserver.example.com">
+        <small>Port 443 by default; another port as <code>https://host:8443</code>.</small></label>
+      <label>Client id <input name="client_id" value="{{ x.client_id }}" required maxlength="64" placeholder="mailrouter-prod">
+        <small>The name given to <code>add-client</code> on the executor.</small></label>
+      <label>Secret <input type="password" name="secret" value="" minlength="32" autocomplete="new-password"
+                           {{ '' if has_secret else 'required' }}
+                           placeholder="{{ 'unchanged – enter a new one to replace it' if has_secret else 'shown by add-client' }}">
+        <small>At least 32 characters. Not shown again after saving.</small></label>
+      <label class="span2">Fingerprint (SHA-256 of the TLS certificate)
+        <span class="input-row"><input name="fingerprint" value="{{ x.fingerprint }}" class="mono" spellcheck="false"
+                                       placeholder="12:73:78:54:…:0E:78">
+          <button type="button" class="btn small ghost" id="exec-fp-btn" data-url="{{ url_for('executor_fingerprint') }}"
+                  title="Read the fingerprint of the certificate the server presents now">Read from server</button></span>
+        <small>MailRouter only talks to the executor with exactly this certificate. <strong>Compare</strong> a fingerprint
+          read from the server with <code>python -m executor fingerprint</code> on that machine. Empty = the certificate
+          must be trusted by a CA instead (not for the self-signed certificate of the executor).</small>
+        <span class="small" id="exec-fp-result"></span></label>
+      <label>Timeout <span class="input-row"><input type="number" name="timeout" value="{{ x.timeout }}" min="{{ timeout_min }}"
+                                                     max="{{ timeout_max }}" style="max-width:110px"> seconds</span>
+        <small>How long a rule waits for a command ({{ timeout_min }}–{{ timeout_max }}).</small></label>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Connection test</h2>
+    <p class="small muted">Tests the values above – also before saving{{ ' (with the saved secret if the field is empty)' if has_secret }}.</p>
+    <div class="btns"><button type="button" class="btn small" id="exec-test-btn" data-url="{{ url_for('executor_test') }}">Test connection</button></div>
+    <div class="small mt" id="exec-test-result" aria-live="polite"></div>
+  </section>
+
+  <div class="form-actions">
+    <a class="btn ghost" href="{{ url_for('executors_list') }}">Cancel</a>
+    <button class="btn primary">Save</button>
+  </div>
+</form>
+{% endblock %}
+{% block scripts %}<script>MR.executorForm();</script>{% endblock %}

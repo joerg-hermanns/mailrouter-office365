@@ -150,3 +150,92 @@ def test_rule_form_offers_configured_executors(tmp_path, monkeypatch):
     assert 'value="executor"' in html and 'name="executor_command"' in html
     assert '<option value="fileserver">' in html and '<option value="ws7">' in html
     assert "fs.example.com" not in html and SECRET not in html              # nothing secret in the page
+
+
+# ------------------------------------------------------------------ web UI: manage executors
+def admin_client(tmp_path, monkeypatch, executors: str = ""):
+    import re
+    from mailrouter.web import create_app
+    monkeypatch.setenv("MAILROUTER_WEB_PASSWORD", "secret")
+    app = create_app(write_config(tmp_path, executors))
+    app.config["TESTING"] = True
+    c = app.test_client()
+    token = re.search(r'name="_csrf" value="([^"]+)"', c.get("/login").get_data(as_text=True)).group(1)
+    assert c.post("/login", data={"username": "admin", "password": "secret", "_csrf": token}).status_code == 302
+    with c.session_transaction() as s:
+        c.csrf = s["csrf"]
+    return c
+
+
+def test_executors_page_create_edit_rename_delete(tmp_path, monkeypatch):
+    from mailrouter.rules import read_entries, save_entries
+    c = admin_client(tmp_path, monkeypatch, f"""executors:
+  legacy: {{url: "https://legacy.example.com", client_id: mr, secret: "{SECRET}", fingerprint: "{FP}"}}
+""")
+    page = c.get("/executors").get_data(as_text=True)
+    assert "legacy" in page and "config.yaml" in page and SECRET not in page
+    assert c.get("/executors/legacy/edit").status_code == 302                   # config.yaml entries are read-only
+
+    form = {"_csrf": c.csrf, "name": "fileserver", "url": "https://fs.example.com:8443/", "client_id": "mr-prod",
+            "secret": SECRET, "fingerprint": FP.replace(":", " "), "timeout": "60"}
+    r = c.post("/executors/new", data={**form, "secret": "short"})
+    assert r.status_code == 400 and "secret missing or shorter than 32 characters" in r.get_data(as_text=True).lower()
+    r = c.post("/executors/new", data={**form, "name": "bad name"})
+    assert r.status_code == 400 and "letters, digits" in r.get_data(as_text=True)
+    assert c.post("/executors/new", data={**form, "name": "legacy"}).status_code == 400     # name taken
+    assert c.post("/executors/new", data=form).status_code == 302
+    saved = json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))["executors"]["fileserver"]
+    assert saved == {"url": "https://fs.example.com:8443", "client_id": "mr-prod", "secret": SECRET,
+                     "fingerprint": FP, "timeout": 60}
+    cfg = Config.load(tmp_path / "config.yaml")
+    assert set(cfg.executors) == {"legacy", "fileserver"} and cfg.executors["fileserver"].timeout == 60
+
+    edit = c.get("/executors/fileserver/edit").get_data(as_text=True)
+    assert "fs.example.com:8443" in edit and SECRET not in edit and "unchanged" in edit
+
+    # a rule uses it; renaming (secret left empty = kept) moves the rule along, deleting is refused while used
+    save_entries(tmp_path / "rules.json", [new_entry(name="Import", mailbox="box@x.de", senders=["*"],
+                                                     actions=["executor"], executor="fileserver",
+                                                     executor_command="ticket-import", target_folder="Done")])
+    assert c.post("/executors/fileserver/edit", data={**form, "name": "fs1", "secret": ""}).status_code == 302
+    assert Config.load(tmp_path / "config.yaml").executors["fs1"].secret == SECRET
+    assert read_entries(tmp_path / "rules.json")[0]["executor"] == "fs1"
+    c.post("/executors/fs1/delete", data={"_csrf": c.csrf})
+    assert "fs1" in Config.load(tmp_path / "config.yaml").executors                # still used -> kept
+    save_entries(tmp_path / "rules.json", [])
+    c.post("/executors/fs1/delete", data={"_csrf": c.csrf})
+    assert set(Config.load(tmp_path / "config.yaml").executors) == {"legacy"}
+    assert "executors" not in json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))
+
+
+def test_executor_connection_test_and_fingerprint(tmp_path, monkeypatch):
+    c = admin_client(tmp_path, monkeypatch, f"""executors:
+  fs: {{url: "https://fs.example.com", client_id: mr, secret: "{SECRET}", fingerprint: "{FP}"}}
+""")
+    seen = []
+
+    def fake_call(target, path, payload):
+        seen.append((target.name, target.secret, path))
+        return 200, {"status": "ok", "version": "1.0.0", "client": target.client_id, "commands": ["archive"]}
+
+    monkeypatch.setattr(ex, "call", fake_call)
+    r = c.post("/executors/test", data={"_csrf": c.csrf, "name": "fs"}).get_json()
+    assert r["ok"] and r["commands"] == ["archive"] and r["pinned"] and seen[-1] == ("fs", SECRET, "/v1/ping")
+    # unsaved form values
+    r = c.post("/executors/test", data={"_csrf": c.csrf, "name": "new", "url": "https://n.example.com",
+                                        "client_id": "mr", "secret": SECRET, "fingerprint": "", "timeout": "30"})
+    assert r.get_json()["ok"] and r.get_json()["pinned"] is False
+    r = c.post("/executors/test", data={"_csrf": c.csrf, "url": "http://x", "client_id": "mr", "secret": SECRET})
+    assert r.status_code == 400 and "https" in r.get_json()["message"]
+
+    def failing(target, path, payload):
+        raise ActionError("executor 'fs' not reachable: timed out")
+    monkeypatch.setattr(ex, "call", failing)
+    r = c.post("/executors/test", data={"_csrf": c.csrf, "name": "fs"})
+    assert r.status_code == 502 and "not reachable" in r.get_json()["message"]
+
+    with pytest.raises(ActionError, match="URL first"):
+        ex.fetch_fingerprint("fs.example.com")
+    monkeypatch.setattr(ex, "fetch_fingerprint", lambda url: FP)
+    assert c.post("/executors/fingerprint", data={"_csrf": c.csrf, "url": "https://fs.example.com"}).get_json() \
+        == {"ok": True, "fingerprint": FP}

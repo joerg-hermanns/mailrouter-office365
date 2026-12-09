@@ -603,7 +603,7 @@ def test_menu_structure_per_role(app):
     labels = re.findall(r'>([A-Z][A-Za-z -]+?)(?: <span class="caret">|</a>)', nav)
     assert labels == ["Dashboard", "Mail-Rules", "Rules", "Processed mails", "Inbox check", "Clean-up",
                       "Mail-Reminders", "Reminders", "Templates", "Customers", "Mail recipients", "App-Settings",
-                      "Settings", "Logs", "Users", "Access"]
+                      "Settings", "Logs", "Users", "Access", "Executors"]
     # the group of the current page is highlighted
     nav = re.search(r"<nav>(.*?)</nav>", admin.get("/messages").get_data(as_text=True), re.S).group(1)
     assert 'class="nav-parent active"' in nav and nav.count("nav-parent active") == 1

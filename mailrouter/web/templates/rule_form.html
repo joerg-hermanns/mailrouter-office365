@@ -144,9 +144,9 @@
         <input name="webhook_url" value="{{ e.webhook_url }}" list="hook-names" placeholder="name from settings or https://…">
         <datalist id="hook-names">{% for n in webhook_names %}<option value="{{ n }}">{% endfor %}</datalist></label>
       <label data-field="executor">Executor
-        <input name="executor" value="{{ e.executor }}" list="executor-names" placeholder="name from config.yaml (executors:)">
+        <input name="executor" value="{{ e.executor }}" list="executor-names" placeholder="name from App-Settings → Executors">
         <datalist id="executor-names">{% for n in executor_names %}<option value="{{ n }}">{% endfor %}</datalist>
-        {% if not executor_names and is_admin %}<small>No executor configured yet – see “executors:” in the README.</small>{% endif %}</label>
+        {% if not executor_names and is_admin %}<small>No executor configured yet – add one under <a href="{{ url_for('executors_list') }}">App-Settings → Executors</a>.</small>{% endif %}</label>
       <label data-field="executor_command">Executor command
         <input name="executor_command" value="{{ e.executor_command }}" placeholder="command name on the executor, e.g. ticket-import">
         <small>Parameters for <code>{param:NAME}</code>: Extra JSON <code>{"params": {"queue": "{searchregex1}"}}</code></small></label>

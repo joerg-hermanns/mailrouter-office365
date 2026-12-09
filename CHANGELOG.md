@@ -2,6 +2,23 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 3.7.0 – 2026-12-09
+**Executors in the web UI: create, change, delete, test**
+- New page **App-Settings → Executors** (administrators): list of all executors with URL, client id, fingerprint,
+  timeout and the number of rules using them; **+ New executor**, *Edit*, *Delete*.
+- **Fill in from add-client:** paste the block `python -m executor add-client` prints on the Windows machine – name,
+  URL, client id, secret and fingerprint are filled in.
+- **Test connection** (in the list and in the form, also with unsaved values): checks TLS and the pinned fingerprint,
+  the executor's access list, client id / secret and the clocks (signed `/v1/ping`) and shows the executor version and
+  the commands this MailRouter may run.
+- **Read from server** fetches the fingerprint of the certificate the executor presents (to compare with
+  `python -m executor fingerprint`); a different fingerprint than the one entered is pointed out.
+- Stored in `settings.json` and applied at once (no restart). The secret is never sent back to the browser – an empty
+  field when editing keeps it. Executors from `config.yaml` are shown read-only; a web entry with the same name
+  replaces one from `config.yaml`, deleting it brings the `config.yaml` one back.
+- Renaming an executor updates the rules that use it (rule history: “executor renamed”); an executor still used by
+  rules cannot be deleted. Rules naming an executor that does not exist are pointed out on the page.
+
 ## 3.6.0 – 2026-12-09
 **New action “executor”: run commands on Windows machines (MailRouter Executor)**
 - New companion project **MailRouter Executor**: a Windows service (Windows Server, Windows 10/11) that runs

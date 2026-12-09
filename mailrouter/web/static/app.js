@@ -1012,12 +1012,87 @@ const MR = (() => {
       if (ev.key === 'Escape') groups.forEach((g) => { if (g.classList.contains('open') || g.contains(document.activeElement)) { setOpen(g, false); g.querySelector('.nav-parent').blur(); } });
     });
   }
+  /* Executors: connection test – result as HTML (version, allowed commands) */
+  function execResult(r) {
+    if (!r.ok) return `<span class="pill err">failed</span> ${esc(r.message || 'unknown error')}`;
+    const cmds = (r.commands || []).map((c) => `<code>${esc(c)}</code>`).join(' ') || '<em>none – allow commands for this client on the executor</em>';
+    return `<span class="pill ok">reachable</span> executor ${esc(r.version || '?')}`
+      + (r.pinned ? ' · certificate fingerprint OK' : ' · <span class="pill warn">certificate not pinned</span>')
+      + ` · signature and clock OK<div class="exec-cmds mt">Commands this MailRouter may run: ${cmds}`
+      + (r.inline ? ' · own command lines (inline) allowed' : '') + '</div>';
+  }
+
+  function executorsPage() {
+    document.querySelectorAll('[data-exec-test]').forEach((btn) => btn.addEventListener('click', async () => {
+      const row = document.querySelector(`[data-exec-result="${CSS.escape(btn.dataset.execTest)}"]`);
+      row.classList.remove('hidden');
+      row.firstElementChild.textContent = 'testing …';
+      btn.disabled = true;
+      try { row.firstElementChild.innerHTML = execResult(await post(btn.dataset.url, { name: btn.dataset.execTest })); }
+      catch (e) { row.firstElementChild.textContent = 'Test failed: ' + e; }
+      finally { btn.disabled = false; }
+    }));
+  }
+
+  function executorForm() {
+    const form = document.getElementById('executorform');
+    if (!form) return;
+    const f = (n) => form.elements[n];
+    const pbtn = document.getElementById('exec-paste-btn');
+    if (pbtn) pbtn.addEventListener('click', () => {
+      /* the block printed by "python -m executor add-client": executors: / <name>: / url: … */
+      const out = document.getElementById('exec-paste-result');
+      const text = document.getElementById('exec-paste').value;
+      const val = (k) => { const m = text.match(new RegExp('^\\s*' + k + '\\s*:\\s*(.+?)\\s*$', 'mi')); return m ? m[1].replace(/^["']|["']$/g, '') : ''; };
+      const name = (text.match(/^\s*executors\s*:\s*\n\s+([A-Za-z0-9._-]+)\s*:/mi) || [])[1] || '';
+      const found = { name, url: val('url'), client_id: val('client_id'), secret: val('secret'), fingerprint: val('fingerprint') };
+      let n = 0;
+      for (const [k, v] of Object.entries(found)) {
+        if (v && !v.startsWith('${')) { f(k).value = v; n += 1; }
+      }
+      const envSecret = val('secret').startsWith('${');
+      out.innerHTML = n ? `<span class="pill ok">${n} field(s) filled in</span>` + (envSecret ? ' – the secret is a ${…} reference: enter the value itself' : '')
+        : '<span class="pill err">nothing found</span> – paste the block starting with “executors:”';
+    });
+    const fpBtn = document.getElementById('exec-fp-btn');
+    fpBtn.addEventListener('click', async () => {
+      const out = document.getElementById('exec-fp-result');
+      out.textContent = 'reading …';
+      fpBtn.disabled = true;
+      try {
+        const r = await post(fpBtn.dataset.url, { url: f('url').value });
+        if (!r.ok) { out.innerHTML = `<span class="pill err">failed</span> ${esc(r.message)}`; return; }
+        const old = f('fingerprint').value.replace(/[\s:]/g, '').toUpperCase();
+        const now = r.fingerprint.replace(/:/g, '');
+        if (old && old !== now) {
+          out.innerHTML = `<span class="pill err">different!</span> The server now presents <code>${esc(r.fingerprint)}</code> – `
+            + 'only take it over if the certificate was renewed on purpose (compare on the executor).';
+          if (!window.confirm('The server presents a DIFFERENT certificate than the one entered. Take over the new fingerprint?')) return;
+        } else {
+          out.innerHTML = old ? '<span class="pill ok">same as entered</span>'
+            : '<span class="pill warn">read</span> compare it with <code>python -m executor fingerprint</code> on that machine';
+        }
+        f('fingerprint').value = r.fingerprint;
+      } catch (e) { out.textContent = 'Failed: ' + e; } finally { fpBtn.disabled = false; }
+    });
+    const tBtn = document.getElementById('exec-test-btn');
+    tBtn.addEventListener('click', async () => {
+      const out = document.getElementById('exec-test-result');
+      out.textContent = 'testing …';
+      tBtn.disabled = true;
+      const data = {};
+      ['orig', 'name', 'url', 'client_id', 'secret', 'fingerprint', 'timeout'].forEach((k) => { data[k] = f(k).value; });
+      try { out.innerHTML = execResult(await post(tBtn.dataset.url, data)); }
+      catch (e) { out.textContent = 'Test failed: ' + e; } finally { tBtn.disabled = false; }
+    });
+  }
+
   navMenus();
   wordingForm();
   ruleNumber();
 
   return { senderDetails, pollStatus, ruleForm, folderPickers, loadFolders, ruleTest, logViewer, settingsPage,
-           ruleFilter, reminderForm, templateForm, visibilityUsers, conditionEditor };
+           ruleFilter, reminderForm, templateForm, visibilityUsers, conditionEditor, executorsPage, executorForm };
 })();
 
 /* clickable placeholders: insert "{name}" etc. at the cursor position of the field they belong to */

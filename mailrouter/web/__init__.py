@@ -27,7 +27,8 @@ from .. import __version__
 from .. import cleanup as fc
 from .. import state as st
 from ..actions import get_actions
-from ..config import (_EMAIL, CATCH_UP_DAYS_MAX, parse_addresses, CATCH_UP_DAYS_MIN, CATCH_UP_MODES, FOLDER_DEPTH_MAX,
+from ..config import (EXECUTOR_NAME, EXECUTOR_TIMEOUT_MAX, EXECUTOR_TIMEOUT_MIN, format_fingerprint, parse_executor,
+                      yaml_executor_names, _EMAIL, CATCH_UP_DAYS_MAX, parse_addresses, CATCH_UP_DAYS_MIN, CATCH_UP_MODES, FOLDER_DEPTH_MAX,
                       FOLDER_DEPTH_MIN, RETENTION_MAX, RETENTION_MIN, Config, ConfigError)
 from ..rules import (ATTACHMENT, COND_MAX_DEPTH, COND_MAX_LEAVES, DELETE_MODES, FLAGS, IMPORTANCE, INBOX_TABS,
                      KEYWORD_LOGIC, RULE_MODES, SEARCH_IN_LABELS, WEEKDAYS, MailView, build_ruleset,
@@ -1648,6 +1649,186 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                                file_problems=access.problems, path=str(access.path), my_ip=ip, my_ok=ok,
                                my_entry=hit.value if hit else None, active=access.active,
                                refresh=acc.DNS_REFRESH), (400 if problems else 200)
+
+    # ------------------------------------------------------- executors (MailRouter Executor on Windows machines)
+    def web_executors() -> dict[str, dict]:
+        """The executors entered in the web UI (settings.json) – name -> raw settings incl. secret."""
+        ex = (Config.read_overrides(config_path) if config_path.exists() else {}).get("executors")
+        return dict(ex) if isinstance(ex, dict) else {}
+
+    def save_web_executors(items: dict[str, dict]) -> str | None:
+        """Write them and apply them; returns an error text if the configuration cannot be loaded any more."""
+        overrides = Config.read_overrides(config_path) if config_path.exists() else {}
+        if items:
+            overrides["executors"] = items
+        else:
+            overrides.pop("executors", None)
+        Config.write_overrides(config_path, overrides)
+        try:
+            if worker:
+                worker.reload_config()
+            else:
+                Config.load(config_path)
+        except ConfigError as exc:
+            return str(exc)
+        return None
+
+    def executor_usage() -> dict[str, list[str]]:
+        used: dict[str, list[str]] = defaultdict(list)
+        for e in load_entries():
+            if "executor" in e["actions"] and e.get("executor"):
+                used[e["executor"]].append(e["name"] or e["id"])
+        return used
+
+    def _executor_form(x: dict, orig: str | None, problems: list[str] | None = None):
+        return render_template("executor_form.html", x=x, orig=orig, problems=problems or [],
+                               has_secret=bool(orig and web_executors().get(orig, {}).get("secret")),
+                               timeout_min=EXECUTOR_TIMEOUT_MIN, timeout_max=EXECUTOR_TIMEOUT_MAX,
+                               used=executor_usage().get(orig or "", [])), (400 if problems else 200)
+
+    @app.route("/executors")
+    @admin_required
+    def executors_list():
+        c = cfg()
+        web, yaml_names, used = web_executors(), yaml_executor_names(config_path), executor_usage()
+        items = []
+        for name, t in sorted((c.executors if c else {}).items(), key=lambda kv: kv[0].lower()):
+            items.append({"name": name, "url": t.url, "client_id": t.client_id, "timeout": t.timeout,
+                          "fingerprint": format_fingerprint(t.fingerprint) if t.fingerprint else "",
+                          "web": name in web, "yaml": name in yaml_names, "rules": used.get(name, [])})
+        for name in sorted(set(web) - {i["name"] for i in items}):       # invalid web entry (config not loaded)
+            items.append({"name": name, "url": web[name].get("url", ""), "client_id": web[name].get("client_id", ""),
+                          "timeout": web[name].get("timeout", ""), "fingerprint": "", "web": True, "yaml": False,
+                          "rules": used.get(name, []), "broken": True})
+        missing = sorted(n for n in used if n not in {i["name"] for i in items})
+        return render_template("executors.html", items=items, missing=missing, used=used)
+
+    @app.route("/executors/new", methods=["GET", "POST"])
+    @app.route("/executors/<name>/edit", methods=["GET", "POST"])
+    @admin_required
+    def executor_edit(name: str | None = None):
+        web = web_executors()
+        if name is not None and name not in web:
+            if name in yaml_executor_names(config_path):
+                flash(f"Executor “{name}” is defined in config.yaml – change it there.", "warn")
+                return redirect(url_for("executors_list"))
+            abort(404)
+        if request.method == "GET":
+            x = dict(web[name], name=name) if name else {"name": "", "url": "https://", "client_id": "",
+                                                          "fingerprint": "", "timeout": 120}
+            x.pop("secret", None)                      # never sent back to the browser
+            if x.get("fingerprint"):
+                x["fingerprint"] = format_fingerprint(x["fingerprint"])
+            return _executor_form(x, name)
+        f = request.form
+        new_name = f.get("name", "").strip()
+        x = {"name": new_name, "url": f.get("url", "").strip().rstrip("/"), "client_id": f.get("client_id", "").strip(),
+             "fingerprint": f.get("fingerprint", "").strip(), "timeout": f.get("timeout", "").strip() or "120"}
+        secret = f.get("secret", "").strip() or (web.get(name, {}).get("secret", "") if name else "")
+        problems = []
+        if not EXECUTOR_NAME.fullmatch(new_name):
+            problems.append("Name: 1–64 characters, letters, digits, dot, dash and underscore only.")
+        elif new_name != name and (new_name in web or new_name in yaml_executor_names(config_path)):
+            problems.append(f"An executor named “{new_name}” exists already.")
+        try:
+            timeout = int(x["timeout"])
+            if not EXECUTOR_TIMEOUT_MIN <= timeout <= EXECUTOR_TIMEOUT_MAX:
+                problems.append(f"Timeout: {EXECUTOR_TIMEOUT_MIN}–{EXECUTOR_TIMEOUT_MAX} seconds.")
+        except ValueError:
+            problems.append("Timeout must be a number of seconds.")
+            timeout = 120
+        if not problems:
+            try:
+                t = parse_executor(new_name, {**x, "secret": secret, "timeout": timeout})
+            except ConfigError as exc:
+                problems.append(str(exc).split(": ", 1)[-1].capitalize() + ".")
+        if problems:
+            return _executor_form(x, name, problems)
+        entry = {"url": t.url, "client_id": t.client_id, "secret": secret,
+                 "fingerprint": format_fingerprint(t.fingerprint) if t.fingerprint else "", "timeout": t.timeout}
+        items = {k: v for k, v in web.items() if k != name}
+        items[new_name] = entry
+        err = save_web_executors(items)
+        renamed = 0
+        if name and new_name != name:          # rules follow the new name
+            before = load_entries()
+            after = [dict(e, executor=new_name) if e.get("executor") == name else e for e in before]
+            renamed = sum(1 for a, b in zip(before, after) if a is not b)
+            if renamed:
+                save_rules(before, after, note=f"executor renamed {name} → {new_name}")
+        log.info("Executor %s %s by %s (%s, client %s)%s", new_name, "changed" if name else "added",
+                 current_user()["username"], t.url, t.client_id,
+                 f" – renamed from {name}, {renamed} rule(s) updated" if name and name != new_name else "")
+        if err:
+            flash(f"Saved, but the configuration is invalid: {err}", "err")
+        else:
+            flash(f"Executor “{new_name}” saved" + (f" – {renamed} rule(s) now use the new name." if renamed else ".")
+                  + (" Tip: test the connection." if not name else ""), "ok")
+        return redirect(url_for("executors_list"))
+
+    @app.post("/executors/<name>/delete")
+    @admin_required
+    def executor_delete(name: str):
+        web = web_executors()
+        if name not in web:
+            abort(404)
+        used = executor_usage().get(name, [])
+        in_yaml = name in yaml_executor_names(config_path)
+        if used and not in_yaml:
+            flash(f"Executor “{name}” is used by {len(used)} rule(s) ({', '.join(used[:5])}"
+                  f"{' …' if len(used) > 5 else ''}) – change them first.", "err")
+            return redirect(url_for("executors_list"))
+        web.pop(name)
+        err = save_web_executors(web)
+        log.info("Executor %s deleted by %s", name, current_user()["username"])
+        flash(f"Executor “{name}” deleted" + (" – the entry from config.yaml applies again." if in_yaml else ".")
+              + (f" Configuration invalid: {err}" if err else ""), "err" if err else "ok")
+        return redirect(url_for("executors_list"))
+
+    @app.post("/executors/test")
+    @admin_required
+    def executor_test():
+        """Connection test – for a saved executor (name) or the values of the form (unsaved, secret optional)."""
+        from ..actions import ActionError
+        from ..actions.executor import ping
+        f = request.form
+        c = cfg()
+        orig = f.get("orig", "").strip()
+        if f.get("url") is None:                      # list: saved executor by name
+            target = (c.executors if c else {}).get(f.get("name", ""))
+            if target is None:
+                return jsonify(ok=False, message="Executor not found – saved configuration invalid?"), 404
+        else:
+            saved = web_executors().get(orig, {}) if orig else {}
+            try:
+                target = parse_executor(f.get("name", "").strip() or "test", {
+                    "url": f.get("url", ""), "client_id": f.get("client_id", ""),
+                    "secret": f.get("secret", "").strip() or saved.get("secret", ""),
+                    "fingerprint": f.get("fingerprint", ""), "timeout": f.get("timeout") or 120})
+            except ConfigError as exc:
+                return jsonify(ok=False, message=str(exc).split(": ", 1)[-1]), 400
+        try:
+            data = ping(target)
+        except ActionError as exc:
+            log.info("Executor test %s failed: %s", target.name, exc)
+            return jsonify(ok=False, message=str(exc)), 502
+        cmds = data.get("commands") or []
+        log.info("Executor test %s OK (version %s) by %s", target.name, data.get("version"), current_user()["username"])
+        return jsonify(ok=True, version=data.get("version"), commands=cmds, inline=bool(data.get("inline")),
+                       pinned=bool(target.fingerprint),
+                       message=f"✓ reachable – executor {data.get('version') or '?'}, client "
+                               f"“{data.get('client', target.client_id)}”, commands: "
+                               + (", ".join(cmds) if cmds else "none allowed"))
+
+    @app.post("/executors/fingerprint")
+    @admin_required
+    def executor_fingerprint():
+        from ..actions import ActionError
+        from ..actions.executor import fetch_fingerprint
+        try:
+            return jsonify(ok=True, fingerprint=fetch_fingerprint(request.form.get("url", "")))
+        except ActionError as exc:
+            return jsonify(ok=False, message=str(exc)), 502
 
     @app.route("/access", methods=["GET", "POST"])
     @admin_required

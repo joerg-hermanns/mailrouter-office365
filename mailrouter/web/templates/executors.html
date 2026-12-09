@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}Executors{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Executors</h1>
+  <div class="actions"><a class="btn primary" href="{{ url_for('executor_edit') }}">+ New executor</a></div>
+</div>
+<p class="muted">A <strong>MailRouter Executor</strong> is a small Windows service (server or workstation) that runs
+  commands configured on that machine when a rule with the action <code>executor</code> calls it – the mail is sent
+  along as <code>.eml</code>. Enter here how MailRouter reaches it: URL, the client id and secret created with
+  <code>python -m executor add-client</code> on that machine, and the fingerprint of its TLS certificate.</p>
+
+{% if missing %}
+<div class="flash err">Rules use executor(s) that are not configured: <strong>{{ missing|join(', ') }}</strong> –
+  their action fails until an executor with this name exists.</div>
+{% endif %}
+
+<section class="card flush">
+  {% if items %}
+  <table class="table">
+    <thead><tr><th>Name</th><th>URL · client id · timeout</th><th class="fit">Fingerprint</th>
+      <th class="fit">Rules</th><th class="right fit"></th></tr></thead>
+    <tbody>
+    {% for x in items %}
+      <tr>
+        <td class="main">
+          {% if x.web %}<a href="{{ url_for('executor_edit', name=x.name) }}"><strong>{{ x.name }}</strong></a>
+          {% else %}<strong>{{ x.name }}</strong>{% endif %}
+          {% if x.broken %}<span class="pill err">invalid</span>{% endif %}
+          {% if not x.web %}<span class="pill muted" title="Defined in config.yaml – change it there">config.yaml</span>
+          {% elif x.yaml %}<span class="pill warn" title="Replaces the entry with the same name in config.yaml">overrides config.yaml</span>{% endif %}
+        </td>
+        <td class="small"><span class="mono">{{ x.url }}</span><div class="muted">client {{ x.client_id }} · {{ x.timeout }} s</div></td>
+        <td class="fit small mono fp-cell" title="{{ x.fingerprint }}">{% if x.fingerprint %}{{ x.fingerprint[:11] }}…{% else %}<span class="pill warn" title="The certificate is checked against the trusted CAs instead">not pinned</span>{% endif %}</td>
+        <td class="fit small">{% if x.rules %}<span title="{{ x.rules|join(', ') }}">{{ x.rules|length }}</span>{% else %}–{% endif %}</td>
+        <td class="right fit">
+          <div class="actions row-actions">
+            {% if not x.broken %}<button type="button" class="btn small ghost" data-exec-test="{{ x.name }}" data-url="{{ url_for('executor_test') }}">Test</button>{% endif %}
+            {% if x.web %}
+            <a class="btn small" href="{{ url_for('executor_edit', name=x.name) }}">Edit</a>
+            <form method="post" action="{{ url_for('executor_delete', name=x.name) }}"
+                  data-confirm="Delete executor “{{ x.name }}”?{{ ' The entry from config.yaml applies again.' if x.yaml }}">
+              <input type="hidden" name="_csrf" value="{{ csrf }}">
+              <button class="btn small danger" title="{{ 'Used by rules – change them first' if x.rules and not x.yaml else 'Delete' }}"
+                      {{ 'disabled' if x.rules and not x.yaml }}>✕</button></form>
+            {% endif %}
+          </div>
+        </td>
+      </tr>
+      <tr class="exec-result hidden" data-exec-result="{{ x.name }}"><td colspan="5" class="small"></td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="empty">No executor yet. Install the MailRouter Executor on a Windows machine, create a client there with
+    <code>python -m executor add-client &lt;name&gt;</code> and add it here with <strong>+ New executor</strong>.</p>
+  {% endif %}
+</section>
+
+<p class="small muted">The test checks everything a rule needs: the connection (port, firewall, the executor's
+  <code>access.txt</code>), the certificate fingerprint, client id and secret, and that the clocks of both machines
+  agree (±5 minutes). It shows which commands this MailRouter may run there. Secrets entered here are stored in
+  <code>settings.json</code> in the data folder.</p>
+
+{% endblock %}
+{% block scripts %}<script>MR.executorsPage();</script>{% endblock %}

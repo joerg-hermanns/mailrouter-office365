@@ -19,6 +19,7 @@
     {% set on_rules, on_msgs, on_inbox = ep.startswith('rule'), ep.startswith('message'), ep == 'inbox' %}
     {% set on_settings, on_logs = ep.startswith('settings'), ep.startswith('log') and ep != 'logout' %}
     {% set on_users, on_access = ep.startswith('user'), ep.startswith('access') %}
+    {% set on_exec = ep.startswith('executor') %}
     {% if is_admin %}<a href="{{ url_for('dashboard') }}" class="{{ 'active' if ep == 'dashboard' }}">Dashboard</a>{% endif %}
     <div class="nav-group">
       <button type="button" class="nav-parent {{ 'active' if on_rules or on_msgs or on_inbox }}" aria-haspopup="true" aria-expanded="false">Mail-Rules <span class="caret">▾</span></button>
@@ -41,12 +42,13 @@
       </div>
     </div>
     <div class="nav-group">
-      <button type="button" class="nav-parent {{ 'active' if on_settings or on_logs or on_users or on_access }}" aria-haspopup="true" aria-expanded="false">App-Settings <span class="caret">▾</span></button>
+      <button type="button" class="nav-parent {{ 'active' if on_settings or on_logs or on_users or on_access or on_exec }}" aria-haspopup="true" aria-expanded="false">App-Settings <span class="caret">▾</span></button>
       <div class="nav-menu">
         {% if is_admin %}<a href="{{ url_for('settings') }}" class="{{ 'active' if on_settings }}">Settings</a>{% endif %}
         <a href="{{ url_for('logs') }}" class="{{ 'active' if on_logs }}">Logs</a>
         {% if is_admin %}<a href="{{ url_for('users_list') }}" class="{{ 'active' if on_users }}">Users</a>
-        <a href="{{ url_for('access_page') }}" class="{{ 'active' if on_access }}">Access</a>{% endif %}
+        <a href="{{ url_for('access_page') }}" class="{{ 'active' if on_access }}">Access</a>
+        <a href="{{ url_for('executors_list') }}" class="{{ 'active' if on_exec }}">Executors</a>{% endif %}
       </div>
     </div>
   </nav>
