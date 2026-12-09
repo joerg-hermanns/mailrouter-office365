@@ -29,7 +29,8 @@ LABELS = {
     "mark_read": "mark as read", "mode": "simple/detailed", "condition": "sub-rules", "attachment": "attachments",
     "attachment_names": "attachment names", "days": "weekdays", "time_from": "time from", "time_to": "time to",
     "categories": "categories", "flag": "flag", "flag_days": "flag due", "importance": "importance",
-    "search_regex": "search regex",
+    "search_regex": "search regex", "executor": "executor", "executor_command": "executor command",
+    "executor_ignore_errors": "ignore executor errors",
 }
 
 

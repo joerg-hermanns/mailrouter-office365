@@ -678,6 +678,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
             "webhook_url": form.get("webhook_url", ""),
             "executor": form.get("executor", ""),
             "executor_command": form.get("executor_command", ""),
+            "executor_ignore_errors": form.get("executor_ignore_errors") == "on",
             "target_folder": form.get("target_folder", ""),
             "error_folder": form.get("error_folder", ""),
             "extra": form.get("extra", "").strip(),

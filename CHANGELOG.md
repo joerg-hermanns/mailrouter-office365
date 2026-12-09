@@ -2,6 +2,15 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 3.8.0 – 2026-12-09
+**Executor: ignore errors**
+- New checkbox **Ignore executor errors** in rules with the action *executor*: if the command fails (exit code ≠ 0,
+  timeout, executor not reachable or not configured, the mail cannot be fetched), the action still counts as
+  successful – the other actions run and the mail goes to the target folder as usual.
+- The error is always logged as ERROR with mailbox, rule, subject and sender (so it also appears under *Recent
+  errors* and in the error notification, if switched on).
+- The rule summary shows “(errors ignored)”; rule history and import know the field `executor_ignore_errors`.
+
 ## 3.7.0 – 2026-12-09
 **Executors in the web UI: create, change, delete, test**
 - New page **App-Settings → Executors** (administrators): list of all executors with URL, client id, fingerprint,

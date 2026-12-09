@@ -239,3 +239,84 @@ def test_executor_connection_test_and_fingerprint(tmp_path, monkeypatch):
     monkeypatch.setattr(ex, "fetch_fingerprint", lambda url: FP)
     assert c.post("/executors/fingerprint", data={"_csrf": c.csrf, "url": "https://fs.example.com"}).get_json() \
         == {"ok": True, "fingerprint": FP}
+
+
+def _wrapped(inner: BaseException) -> Exception:
+    """Like requests: ConnectionError(ProtocolError(msg, inner))."""
+    import urllib3
+    import requests
+    return requests.exceptions.ConnectionError(urllib3.exceptions.ProtocolError("Connection aborted.", inner))
+
+
+@pytest.mark.parametrize("exc,hint", [
+    (_wrapped(BrokenPipeError(32, "Broken pipe")), ex.HINT_CLOSED),                     # Linux / Docker
+    (_wrapped(ConnectionAbortedError(10053, "aborted")), ex.HINT_CLOSED),               # Windows
+    (_wrapped(ConnectionResetError(104, "Connection reset by peer")), ex.HINT_CLOSED),
+    (__import__("requests").exceptions.SSLError("[SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation "
+                                                "of protocol"), ex.HINT_CLOSED),
+    (_wrapped(ConnectionRefusedError(111, "Connection refused")), ex.HINT_REFUSED),
+    (__import__("requests").exceptions.ConnectTimeout("timed out"), ex.HINT_TIMEOUT),
+    (__import__("requests").exceptions.ConnectionError("NameResolutionError: Failed to resolve 'x'"), ex.HINT_DNS),
+    (__import__("requests").exceptions.SSLError('Fingerprints did not match. Expected "ab", got "cd"'), None),
+    (__import__("requests").exceptions.ConnectionError("something else"), None),
+])
+def test_connection_hints(exc, hint):
+    assert ex.connection_hint(exc) == hint
+
+
+def test_closed_connection_message_points_to_access_list(monkeypatch):
+    import requests
+
+    class Boom:
+        def mount(self, *a): pass
+        def close(self): pass
+        def post(self, *a, **k):
+            raise _wrapped(BrokenPipeError(32, "Broken pipe"))
+
+    monkeypatch.setattr(ex, "_Session", Boom)
+    target = ExecutorTarget("pc-joerg", "https://pc-joerg:44443", "mr", SECRET, "ab" * 32, 30)
+    with pytest.raises(ActionError, match="executor 'pc-joerg' not reachable: .*access.txt"):
+        ex.call(target, "/v1/execute", {})
+
+
+# ------------------------------------------------------------------ "ignore executor errors"
+def test_ignore_errors_logs_but_succeeds(monkeypatch, caplog):
+    import logging
+    answers = iter([(200, {"status": "finished", "exit_code": 3, "stderr": "disk full", "job_id": "J5"}),
+                    (200, {"status": "finished", "exit_code": 3, "stderr": "disk full", "job_id": "J6"})])
+    monkeypatch.setattr(ex, "call", lambda t, p, payload: next(answers))
+    with pytest.raises(ActionError, match="exit code 3"):              # off: the action fails as before
+        ex.Executor().run(context({}))
+    caplog.set_level(logging.INFO)
+    result = ex.Executor().run(context({"executor_ignore_errors": True}))
+    assert "error ignored" in result and "disk full" in result
+    errors = [r for r in caplog.records if r.levelno == logging.ERROR]
+    assert len(errors) == 1 and "[box@x.de]" in errors[0].getMessage() and "exit code 3" in errors[0].getMessage()
+    assert "Order 4711" in errors[0].getMessage()
+
+    def unreachable(t, p, payload):
+        raise ActionError("executor 'fileserver' not reachable: timed out")
+    monkeypatch.setattr(ex, "call", unreachable)
+    assert "not reachable" in ex.Executor().run(context({"executor_ignore_errors": "yes"}))
+    # an unknown executor (configuration error) is ignored too, but logged
+    assert "not configured" in ex.Executor().run(context({"executor": "nope", "executor_ignore_errors": True}))
+
+
+def test_ignore_errors_field_in_rules_and_form(tmp_path, monkeypatch):
+    from mailrouter.rules import normalize_entry, read_entries
+    assert normalize_entry({"executor_ignore_errors": "ja"})["executor_ignore_errors"] is True
+    assert normalize_entry({})["executor_ignore_errors"] is False
+    c = admin_client(tmp_path, monkeypatch, f"""executors:
+  fs: {{url: "https://fs.example.com", client_id: mr, secret: "{SECRET}", fingerprint: "{FP}"}}
+""")
+    form = {"_csrf": c.csrf, "name": "Import", "priority": "10", "active": "on", "senders": "*", "mailbox": "box@x.de",
+            "actions": ["executor"], "executor": "fs", "executor_command": "import", "target_folder": "Done",
+            "executor_ignore_errors": "on"}
+    assert c.post("/rules/new", data=form).status_code == 302
+    e = read_entries(tmp_path / "rules.json")[0]
+    assert e["executor_ignore_errors"] is True
+    rs = load_rules(tmp_path / "rules.json", get_actions(), ["box@x.de"])
+    assert rs.rules[0].params["executor_ignore_errors"] is True
+    assert 'name="executor_ignore_errors"' in c.get(f"/rules/{e['id']}").get_data(as_text=True)
+    c.post(f"/rules/{e['id']}", data={k: v for k, v in form.items() if k != "executor_ignore_errors"})
+    assert read_entries(tmp_path / "rules.json")[0]["executor_ignore_errors"] is False

@@ -40,7 +40,8 @@ const MR = (() => {
       document.getElementById('delete-note').classList.toggle('hidden', !deletes);
       document.querySelectorAll('.action-fields [data-field]').forEach((el) => {
         const inp = el.querySelector('input,textarea');
-        const show = needed.has(el.dataset.field) || (inp && inp.value.trim() !== '');
+        const filled = inp && (inp.type === 'checkbox' ? inp.checked : inp.value.trim() !== '');
+        const show = needed.has(el.dataset.field) || filled;
         el.classList.toggle('hidden', !show);
       });
     };
@@ -940,7 +941,8 @@ const MR = (() => {
         if (['forward', 'send_mail'].includes(a) && val('recipients')) return `${b(a)} to ${esc(val('recipients'))}`;
         if (a === 'teams' && val('teams_webhook')) return `${b('teams')} → ${esc(val('teams_webhook'))}`;
         if (a === 'webhook' && val('webhook_url')) return `${b('webhook')} → ${esc(val('webhook_url'))}`;
-        if (a === 'executor' && val('executor')) return `${b('executor')} → ${esc(val('executor'))}: ${esc(val('executor_command'))}`;
+        if (a === 'executor' && val('executor')) return `${b('executor')} → ${esc(val('executor'))}: ${esc(val('executor_command'))}`
+          + (form.querySelector('input[name=executor_ignore_errors]').checked ? ' <span class="muted">(errors ignored)</span>' : '');
         return b(a);
       });
       if (shown.length) out.push(`<div class="sum-line"><span class="sum-key">Then</span> ${shown.join(', ')}</div>`);

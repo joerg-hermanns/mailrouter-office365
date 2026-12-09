@@ -26,6 +26,7 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import secrets
 import time
 import warnings
@@ -40,6 +41,7 @@ from ..templating import render
 from . import ActionContext, ActionError, register
 
 PATH = "/v1/execute"
+log = logging.getLogger(__name__)
 
 
 def sign_request(secret: str, client: str, method: str, path: str, body: bytes,
@@ -73,6 +75,42 @@ class PinnedAdapter(HTTPAdapter):
         conn.assert_hostname = False
 
 
+HINT_CLOSED = ("the executor closed the connection at once – most likely this MailRouter's address is not in the "
+               "executor's access.txt (its executor.log shows 'refused (not in access.txt)' with the address it "
+               "sees); also possible: blocked for 15 minutes after 10 failed logins (restarting the service lifts it)")
+HINT_REFUSED = "connection refused – the executor service is not running or the port in the URL is wrong"
+HINT_TIMEOUT = "no answer – host, port, firewall or routing between MailRouter and the executor"
+HINT_DNS = "the host name in the URL cannot be resolved"
+
+
+def connection_hint(exc: BaseException) -> str | None:
+    """Plain-language cause of a failed connection to an executor (the raw errors – "Broken pipe",
+    "Connection aborted" – differ between Linux and Windows and say little). None if nothing typical is found."""
+    seen: list[BaseException] = []
+    todo: list = [exc]
+    while todo and len(seen) < 20:                 # walk causes, contexts and wrapped errors (args)
+        e = todo.pop()
+        if not isinstance(e, BaseException) or any(e is s for s in seen):
+            continue
+        seen.append(e)
+        todo += [e.__cause__, e.__context__, getattr(e, "reason", None), *getattr(e, "args", ())]
+    text = " ".join(f"{type(e).__name__} {e}" for e in seen)
+    if any(isinstance(e, (requests.exceptions.ConnectTimeout, requests.exceptions.ReadTimeout, TimeoutError))
+           for e in seen) or "timed out" in text:
+        return HINT_TIMEOUT
+    if "NameResolutionError" in text or "getaddrinfo failed" in text or "Name or service not known" in text:
+        return HINT_DNS
+    if any(isinstance(e, ConnectionRefusedError) for e in seen) or "Connection refused" in text:
+        return HINT_REFUSED
+    if "Fingerprints did not match" in text:
+        return None                                # a real certificate mismatch
+    if any(isinstance(e, (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)) for e in seen) or any(
+            s in text for s in ("RemoteDisconnected", "UNEXPECTED_EOF", "EOF occurred in violation of protocol",
+                                "Connection aborted", "Broken pipe", "Connection reset")):
+        return HINT_CLOSED
+    return None
+
+
 def call(target, path: str, payload: dict) -> tuple[int, dict]:
     """Signed request to one executor; returns (HTTP status, answer). Raises ActionError on transport problems."""
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -87,10 +125,15 @@ def call(target, path: str, payload: dict) -> tuple[int, dict]:
             resp = s.post(target.url + path, data=body, headers=headers, timeout=(10, target.timeout + 15),
                           verify=not target.fingerprint)
     except requests.exceptions.SSLError as exc:
+        hint = connection_hint(exc)
+        if hint:                       # the executor hung up during the handshake – not a certificate problem
+            raise ActionError(f"executor '{target.name}' not reachable: {hint} ({exc})") from exc
         raise ActionError(f"executor '{target.name}': TLS check failed (fingerprint wrong or certificate "
                           f"renewed?): {exc}") from exc
     except requests.RequestException as exc:
-        raise ActionError(f"executor '{target.name}' not reachable: {exc}") from exc
+        hint = connection_hint(exc)
+        raise ActionError(f"executor '{target.name}' not reachable: "
+                          + (f"{hint} ({exc})" if hint else str(exc))) from exc
     finally:
         s.close()
     if resp.status_code == 401:
@@ -144,11 +187,15 @@ def fetch_fingerprint(url: str, timeout: float = 10) -> str:
     return ":".join(fp[i:i + 2] for i in range(0, len(fp), 2))
 
 
+def _truthy(value) -> bool:
+    return value is True or str(value or "").strip().lower() in ("1", "true", "yes", "on")
+
+
 @register
 class Executor:
     name = "executor"
     label = "Run a command on a MailRouter Executor (Windows)"
-    fields = ["executor", "executor_command", "message"]
+    fields = ["executor", "executor_command", "executor_ignore_errors", "message"]
 
     def validate(self, params: dict) -> list[str]:
         problems = []
@@ -161,6 +208,18 @@ class Executor:
         return problems
 
     def run(self, ctx: ActionContext) -> str:
+        """Runs the command. With "ignore errors" a failure is logged as an error, but the action counts as done."""
+        try:
+            return self._run(ctx)
+        except Exception as exc:  # noqa: BLE001 – any failure, also Graph (fetching the .eml) or a bug
+            if not _truthy(ctx.rule.params.get("executor_ignore_errors")):
+                raise
+            box = ctx.template_vars.get("mailbox") or ""
+            log.error("[%s]   ✗ executor '%s' failed – error ignored (rule '%s', mail '%s' from %s): %s",
+                      box, ctx.rule.params.get("executor"), ctx.rule.name, ctx.mail.subject, ctx.mail.sender, exc)
+            return f"executor failed – error ignored: {exc}"
+
+    def _run(self, ctx: ActionContext) -> str:
         p = ctx.rule.params
         name = str(p.get("executor") or "").strip()
         target = ctx.config.executors.get(name)

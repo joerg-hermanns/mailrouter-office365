@@ -291,6 +291,9 @@ command name defined in the executor's `config.yaml` – MailRouter cannot send 
 are filled in); `{"send_eml": false}` sends only the mail data without the `.eml`.
 If the command ends with an exit code other than 0, times out or the executor is not reachable, the action fails
 and the mail goes to the error folder. Commands configured with `wait: false` count as successful once started.
+With **Ignore executor errors** (checkbox in the rule) a failing command does not stop the rule: the action counts as
+successful, the other actions run and the mail is moved as usual – the error is always written to the log (level
+ERROR, so it also shows under *Recent errors* and in the error notification, if switched on).
 
 Security: HTTPS with the executor's certificate pinned by its fingerprint (checked in the TLS handshake, before
 anything is sent), every request signed with HMAC-SHA256 per MailRouter instance (timestamp + one-time nonce
