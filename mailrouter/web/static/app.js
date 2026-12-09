@@ -454,7 +454,8 @@ const MR = (() => {
         const [yy, mm, dd] = target.value.split('-');
         const shown = String(words.date_format || '%d.%m.%Y').replace('%Y', yy).replace('%m', mm).replace('%d', dd);
         const values = { name: name.value || 'Name', customer: cust ? cust.value : '', days: String(n), target: shown, status };
-        preview.textContent = own ? own.replace(/\{(\w+)\}/g, (m, k) => (k in values ? values[k] : m))
+        const cut = (v, n) => (n === undefined || v.length <= +n ? v : (+n <= 1 ? v.slice(0, +n) : v.slice(0, +n - 1).trimEnd() + '…'));
+        preview.textContent = own ? own.replace(/\{(\w+)(?::(\d{1,6}))?\}/g, (m, k, n) => (k in values ? cut(values[k], n) : m))
           : `${name.value || 'Name'} [${tag(n)}]`;
       }
     };

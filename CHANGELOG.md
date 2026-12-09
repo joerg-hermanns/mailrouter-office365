@@ -2,6 +2,16 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 3.5.0 – 2026-12-09
+**Placeholders with a maximum length: {body:512}**
+- Every placeholder can be given a maximum length after a colon: `{body:512}` inserts at most 512 characters of the
+  mail text. A longer value is cut and ends with “…” (counted in the length, no blank before it).
+- Works everywhere placeholders are filled in: rules (recipients, subject/title and message of *send_mail*,
+  *forward*, *reply*, *teams*, *webhook* – including `{searchregex1}` … and the German names from v1) and reminders
+  (template subject and text, instructions, default instructions; the live subject preview in the reminder form
+  follows). In Markdown reminders the text is cut first and escaped afterwards, so no `&amp;` is torn apart.
+- Unknown placeholders stay as they are, with or without a length.
+
 ## 3.4.1 – 2026-12-08
 **Hobby project note**
 - README: clear note at the top – a hobby project, use at your own risk, no support; security vulnerabilities please

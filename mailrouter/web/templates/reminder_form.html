@@ -103,7 +103,8 @@
                 placeholder="What is specific to this reminder – e.g. where to renew it, whom to contact. It appears in the mail where the template has {instructions}.">{{ e.instructions }}</textarea>
     </label>
     {% with ph_field="instructions", ph_items=placeholders %}{% include "_placeholder_chips.html" %}{% endwith %}
-    <small class="muted ph-help">Saved with this reminder only. Placeholders work here too; in a Markdown template the
+    <small class="muted ph-help">Saved with this reminder only. Placeholders work here too (also with a maximum length,
+      e.g. <code>{customer:30}</code>); in a Markdown template the
       instructions are Markdown as well.
       {% if default_instr %}Left empty, the mail uses the default instructions from the settings:
       <code>{{ default_instr|truncate(80) }}</code>{% else %}Left empty, <code>{instructions}</code> stays empty in the mail.{% endif %}</small>

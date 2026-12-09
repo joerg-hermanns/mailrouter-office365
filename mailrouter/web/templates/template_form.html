@@ -49,6 +49,7 @@
     </label>
     {% with ph_field="body", ph_items=placeholders %}{% include "_placeholder_chips.html" %}{% endwith %}
     <small class="muted ph-help">Click a placeholder to insert it at the cursor; point at it to see what it stands for.
+      With a maximum length, e.g. <code>{customer:30}</code>, at most 30 characters are inserted (cut with “…”).
       <code>{instructions}</code> is the text entered in each reminder – put it where reminder-specific details belong.</small>
     {% if not is_new and linked %}<p class="small warn-text">Changes apply right away to the next mail of all
       {{ linked|length }} reminder{{ '' if linked|length == 1 else 's' }} based on this template.</p>{% endif %}

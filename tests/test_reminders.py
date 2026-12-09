@@ -737,3 +737,13 @@ def test_default_instructions_only_when_the_reminder_has_none(app, tmp_path):
     admin.post("/settings/reminder-template", data={"_csrf": admin.csrf, "template_id": std, "instructions": " "})
     assert "reminder_default_instructions" not in json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))
     assert rm.default_instructions() == ""
+
+
+def test_placeholder_max_length_in_reminders():
+    e = entry(name="Zertifikat erneuern", customer="ACME <Holding> & Co", subject="{customer:6}: {name:10}",
+              body="{name:10} – {customer:12}", instructions="Bei {customer:4} anrufen")
+    assert rm.subject(e, TODAY) == "ACME…: Zertifika…"
+    assert rm.render_body(e, TODAY) == "Zertifika… – ACME <Holdi…\n"
+    html = rm.render_html({**e, "format": "markdown", "body": "{customer:12} / {instructions:8} / {instructions}"},
+                          TODAY)
+    assert "ACME &lt;Holdi… / Bei ACM… / Bei ACM… anrufen" in html            # cut as text, then escaped

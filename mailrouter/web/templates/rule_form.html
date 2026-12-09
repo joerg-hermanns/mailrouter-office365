@@ -164,7 +164,8 @@
       </div>
     </div>
     <p class="small muted">Placeholders: {% for p in placeholders %}<code>{{ '{' ~ p ~ '}' }}</code> {% endfor %}
-      <code>{searchregex1}</code> … <code>{searchregex{{ search_max }}}</code></p>
+      <code>{searchregex1}</code> … <code>{searchregex{{ search_max }}}</code><br>
+      Maximum length: <code>{body:512}</code> inserts at most 512 characters (a longer text is cut and ends with “…”).</p>
   </section>
 
   <section class="card" id="folders-card" data-nav="Folders">

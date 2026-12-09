@@ -6,6 +6,7 @@ import re
 from urllib.parse import quote, urlsplit, urlunsplit
 
 from .branding import app_name
+from .placeholder_fill import fill
 
 # how /open/… forwards to Outlook on the web: "<form>" or "<form>:<id type>"
 OWA_MAIL = "https://outlook.office.com/mail"
@@ -87,8 +88,6 @@ def mail_link(mail: MailView, mailbox: str = "") -> str:
         return build_open_link(DEFAULT_OPEN_MODE, mailbox, item_id=mail.id)
     return mail.raw.get("webLink") or ""
 
-_PLACEHOLDER = re.compile(r"\{([a-z_0-9]+)\}")
-
 # German placeholder names from earlier versions keep working
 _ALIASES = {"betreff": "subject", "absender": "sender", "absender_name": "sender_name", "empfangen": "received",
             "vorschau": "preview", "text": "body", "regel": "rule", "postfach": "mailbox"}
@@ -146,8 +145,6 @@ def context_for(mail: MailView, rule: Rule, mailbox: str = "") -> dict[str, str]
 
 
 def render(template: str, ctx: dict[str, str]) -> str:
-    """Replace known placeholders only; other curly braces stay untouched."""
-    def repl(m: re.Match) -> str:
-        key = _ALIASES.get(m.group(1), m.group(1))
-        return ctx.get(key, m.group(0))
-    return _PLACEHOLDER.sub(repl, template or "")
+    """Replace known placeholders only – {name} or with a maximum length {name:512}; other curly braces stay
+    untouched."""
+    return fill(template, ctx, aliases=_ALIASES)

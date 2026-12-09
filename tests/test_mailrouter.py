@@ -428,3 +428,22 @@ def test_invalid_search_regex_is_reported(tmp_path):
     rs = load_rules(write_csv(tmp_path, "yes;1;R;*;;;;move;;;;;;Done;;;(unclosed",
                               header=CSV_HEADER + ";Search regex"), get_actions())
     assert rs.errors and "invalid search regex" in str(rs.errors)
+
+
+# ------------------------------------------------------------ maximum length {name:N}
+def test_placeholder_max_length():
+    from mailrouter.placeholder_fill import shorten
+    ctx = {"subject": "Hello", "body": "abcdefghij", "searchregex1": "4711"}
+    assert render("{body:5}|{body:10}|{body:99}|{body}", ctx) == "abcd…|abcdefghij|abcdefghij|abcdefghij"
+    assert render("{subject:1}{body:0}", ctx) == "H"
+    assert render("{text:3} {betreff:2}", ctx) == "ab… H…"                 # German aliases too
+    assert render("{searchregex1:2} {unknown:5} {body:x}", ctx) == "4… {unknown:5} {body:x}"
+    assert shorten("ab   cdef", 4) == "ab…"                                   # no blank before the …
+    assert shorten("a &amp; b", 4, html=True) == "a…" and shorten('x<img src="y">', 5, html=True) == "x…"
+
+
+def test_max_length_in_actions(tmp_path):
+    proc, graph, *_ = run(tmp_path, ["yes;1;Short;*;;;;send_mail;boss@x.de;{subject:7};{body:12};;;Done;;"],
+                          [mail(subject="Invoice 4711", body="Please find the invoice attached")])
+    assert proc.run_once().success == 1
+    assert graph.sent == [(["boss@x.de"], "Invoic…", "Please find…")]

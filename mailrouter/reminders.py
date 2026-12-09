@@ -41,6 +41,7 @@ from pathlib import Path
 
 from . import branding
 from .branding import app_name
+from .placeholder_fill import fill
 
 log = logging.getLogger(__name__)
 
@@ -662,7 +663,8 @@ def _de(iso: str | None) -> str:
 
 
 def _fill(template: str, values: dict) -> str:
-    return re.sub(r"\{(\w+)\}", lambda m: values.get(m.group(1), m.group(0)), template or "")
+    """{name} or with a maximum length {name:N}; unknown placeholders stay."""
+    return fill(template, values)
 
 
 def render_body(e: dict, today: date, base_url: str | None = None) -> str:
@@ -676,17 +678,23 @@ def render_html(e: dict, today: date, base_url: str | None = None, logo_src: str
     {applogo} becomes the uploaded logo – by default as inline image (cid:), logo_src overrides it (preview)."""
     import html as html_mod
     import markdown
-    values = {k: html_mod.escape(v, quote=False) for k, v in _values(e, today, base_url).items()}
+    def esc(s: str) -> str:
+        return html_mod.escape(s, quote=False)
+
+    # values are shortened ({name:N}) as text and escaped afterwards; these ones already are HTML
+    values = _values(e, today, base_url)
+    html_values = {"applogo": ""}
     if values["link"]:
-        values["link"] = f"<{values['link']}>"            # Markdown autolink
+        html_values["link"] = f"<{esc(values['link'])}>"            # Markdown autolink
     if branding.image_path("logo") is not None:
         src = logo_src or f"cid:{branding.LOGO_CID}"
-        values["applogo"] = (f'<img src="{html_mod.escape(src)}" alt="{html_mod.escape(app_name())}" '
-                             'style="max-height:64px;max-width:240px;border:0">')
+        html_values["applogo"] = (f'<img src="{html_mod.escape(src)}" alt="{html_mod.escape(app_name())}" '
+                                  'style="max-height:64px;max-width:240px;border:0">')
     # instructions are Markdown too: escaped like a value, then filled with the (escaped) values
-    values["instructions"] = _instructions({"instructions": html_mod.escape(effective_instructions(e),
-                                                                            quote=False)}, values)
-    source = re.sub(r"\n{3,}", "\n\n", _fill(e.get("body") or "", values)).strip()
+    html_values["instructions"] = fill(esc(effective_instructions(e)), values, escape=esc,
+                                       html_values={**html_values, "instructions": ""}).strip()
+    source = re.sub(r"\n{3,}", "\n\n", fill(e.get("body") or "", values, escape=esc,
+                                             html_values=html_values)).strip()
     return HTML_FRAME.replace("{content}", markdown.markdown(source, extensions=MD_EXTENSIONS))
 
 
