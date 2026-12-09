@@ -16,6 +16,7 @@ config.yml
 *.pfx
 
 # Python
+mailrouter/BUILD_DATE
 __pycache__/
 *.py[cod]
 .venv/

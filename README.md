@@ -117,6 +117,12 @@ docker compose logs -f                        # watch the start
 
 The UI then runs at **http://localhost:8080** (user and password from `.env`). All data lives in `./data`: `config.yaml`, `rules.json`, `settings.json`, `folder_cleanup.json`, `users.json`, `access.txt`, the state database, the log and the backups. Backing up this folder is enough.
 
+At every start the log shows the version and when the image was built, e.g.
+`MailRouter 3.11.0 (build 2026-12-09 21:10 UTC, Python 3.12.7) – starting` – handy to check that an update is
+really running (`docker compose logs | grep build`). The web UI footer shows it on mouse-over of the version. The
+build date is written by `docker compose up -d --build`; started from a source checkout it shows `dev, files from …`
+(override with the environment variable `MAILROUTER_BUILD_DATE`).
+
 **Updating:** unpack the new version (keep `data/` and `.env`), then run `docker compose up -d --build`. Existing data is taken over automatically:
 - An old `mailbox:` in `config.yaml` keeps working.
 - The state database is migrated on start.

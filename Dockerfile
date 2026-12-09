@@ -13,6 +13,8 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY mailrouter ./mailrouter
+# build date, shown at start and in the footer (the layer is rebuilt whenever the code changes)
+RUN date -u +%Y-%m-%dT%H:%M:%SZ > /app/mailrouter/BUILD_DATE
 COPY tools ./tools
 COPY config.example.yaml rules.xlsx ./defaults/
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh

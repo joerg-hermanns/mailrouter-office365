@@ -23,7 +23,7 @@ from flask import (Flask, Response, abort, flash, g, jsonify, redirect, render_t
 from markupsafe import escape
 from werkzeug.security import check_password_hash
 
-from .. import __version__
+from .. import __version__, build_date
 from .. import cleanup as fc
 from .. import state as st
 from ..actions import get_actions
@@ -118,6 +118,9 @@ def _secret_key(data_dir: Path) -> str:
         f.write_text(secrets.token_hex(32))
         f.chmod(0o600)
     return f.read_text().strip()
+
+
+BUILD = build_date()      # once per process: shown in the footer
 
 
 def create_app(config_path: str | Path, worker=None, config_error: str | None = None,
@@ -364,7 +367,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.context_processor
     def _ctx():
         cu = current_user()
-        return {"csrf": session.get("csrf", ""), "version": __version__, "user": cu["username"] if cu else None,
+        return {"csrf": session.get("csrf", ""), "version": __version__, "build": BUILD, "user": cu["username"] if cu else None,
                 "cu": cu, "is_admin": is_admin(), "can_write": can_write(), "can_edit": can_edit, "ROLES": ROLES,
                 "config_error": config_error if is_admin() else None, "STATUS_LABELS": STATUS_LABELS,
                 "target_label": target_label, "sender_label": sender_label,

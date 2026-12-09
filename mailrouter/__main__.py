@@ -92,7 +92,8 @@ def cmd_run(cfg: Config, once: bool, dry_run: bool) -> int:
     signal.signal(signal.SIGINT, _stop)
     signal.signal(signal.SIGTERM, _stop)
 
-    log.info("MailRouter started for %s, interval %ss", cfg.mailbox, cfg.poll_interval_seconds)
+    from . import version_line
+    log.info("%s – started for %s, interval %ss", version_line(), cfg.mailbox, cfg.poll_interval_seconds)
     while not stop["flag"]:
         try:
             proc.run_once()
@@ -145,6 +146,8 @@ def cmd_serve(config_path: str, host: str, port: int) -> int:
         setup_logging(None)
         error = str(exc)
         log.error("Background service not started: %s", exc)
+    from . import version_line
+    log.info("%s – starting", version_line())
 
     app = create_app(config_path, worker=worker, config_error=error)
     notifier = app.extensions["mailrouter_notifier"]

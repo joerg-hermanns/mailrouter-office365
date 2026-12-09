@@ -2,6 +2,14 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 3.11.0 – 2026-12-09
+**Version and build date at start**
+- Every start logs version, build date and Python version, e.g.
+  `MailRouter 3.11.0 (build 2026-12-09 21:10 UTC, Python 3.12.7) – starting` (web service and `run`).
+- The Docker build writes the build date (UTC) into the image; without Docker it shows `dev, files from …` (time of
+  the newest source file). `MAILROUTER_BUILD_DATE` overrides it.
+- The web UI footer shows the build date on mouse-over of the version.
+
 ## 3.10.1 – 2026-12-09
 **Executor test command: link and message**
 - Two new optional fields in *Test command*: **Link** (for `{link}`, in a rule the Outlook link to the mail – empty:
