@@ -79,7 +79,7 @@
       <label>Parameters <span class="muted small">(optional)</span>
         <textarea name="test_params" rows="3" placeholder="queue=Q-{subject}&#10;priority=high"></textarea>
         <small>One <code>NAME=value</code> per line, like Extra JSON <code>params</code> in a rule; placeholders
-          like <code>{subject}</code> use the dummy mail.</small></label>
+          like <code>{subject}</code>, <code>{link}</code> or <code>{message}</code> use the dummy mail.</small></label>
       <label>Subject <span class="muted small">(optional)</span>
         <input name="test_subject" placeholder="MailRouter test – {{ app_name }}"></label>
       <label>Sender <span class="muted small">(optional)</span>
@@ -87,6 +87,13 @@
       <label class="span2">Mail text <span class="muted small">(optional)</span>
         <textarea name="test_body" rows="3" placeholder="This is a test mail sent by {{ app_name }} from the executor settings. …"></textarea>
         <small>Put in what your command looks for, e.g. an order number.</small></label>
+      <label>Link <span class="muted small">(optional)</span>
+        <input name="test_link" placeholder="https://example.invalid/mailrouter-test/…">
+        <small>For <code>{link}</code> – in a rule the Outlook link to the mail. Empty: a dummy link.</small></label>
+      <label>Message <span class="muted small">(optional)</span>
+        <textarea name="test_message" rows="2" placeholder="New order from {sender}: {subject}"></textarea>
+        <small>For <code>{message}</code> – in a rule its field <em>Message</em>. Placeholders like
+          <code>{subject}</code> use the dummy mail. Empty: empty, like a rule without a message.</small></label>
       <label class="check span2"><input type="checkbox" name="test_send_eml" checked> <span class="nowrap">Send the mail as .eml</span>
         <span class="muted small">– like a rule; off: only the mail data (subject, sender, text …)</span></label>
     </div>

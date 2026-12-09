@@ -1099,7 +1099,7 @@ const MR = (() => {
       if (!window.confirm(`Really run the command “${cmd}” on the executor now (with a dummy mail)?`)) return;
       const data = {};
       ['orig', 'name', 'url', 'client_id', 'secret', 'fingerprint', 'timeout'].forEach((k) => { data[k] = f(k).value; });
-      ['command', 'params', 'subject', 'sender', 'body'].forEach((k) => { data[k] = f('test_' + k).value; });
+      ['command', 'params', 'subject', 'sender', 'body', 'link', 'message'].forEach((k) => { data[k] = f('test_' + k).value; });
       if (f('test_send_eml').checked) data.send_eml = 'on';
       out.textContent = `running “${cmd}” … (waits up to the timeout)`;
       rBtn.disabled = true;
@@ -1120,6 +1120,7 @@ const MR = (() => {
     const block = (title, text) => text ? `<div class="mt"><strong>${title}</strong><pre class="exec-out">${esc(text)}</pre></div>` : '';
     return head + secs + (r.job_id ? ` · job <code>${esc(r.job_id)}</code>` : '')
       + (params ? `<div class="mt">Parameters: ${params}</div>` : '')
+      + (r.link ? `<div class="mt">Link: <code>${esc(r.link)}</code>${r.message ? ` · Message: <code>${esc(r.message)}</code>` : ''}</div>` : '')
       + block('Output (stdout)', r.stdout) + block('Errors (stderr)', r.stderr)
       + (!r.stdout && !r.stderr && r.status !== 'started' ? '<div class="mt muted">No output.</div>' : '');
   }

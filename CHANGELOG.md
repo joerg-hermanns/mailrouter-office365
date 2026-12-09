@@ -2,6 +2,14 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 3.10.1 – 2026-12-09
+**Executor test command: link and message**
+- Two new optional fields in *Test command*: **Link** (for `{link}`, in a rule the Outlook link to the mail – empty:
+  a dummy link `https://example.invalid/mailrouter-test/…`) and **Message** (for `{message}`, in a rule its field
+  *Message*; placeholders like `{subject}` are filled with the dummy mail).
+- Both go to the executor as `mail.link` / `mail.message` (so `{link}`, `{message}`, `MRX_LINK`, `MRX_MESSAGE` and
+  `mail.json`) and can be used as placeholders in the test parameters; the result shows them.
+
 ## 3.10.0 – 2026-12-09
 **Executor: test command with a dummy mail**
 - New section **Test command** in the executor form: runs a command on the executor right away with a dummy mail,

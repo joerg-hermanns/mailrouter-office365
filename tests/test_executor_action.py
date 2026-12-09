@@ -395,8 +395,17 @@ def test_run_test_endpoint(tmp_path, monkeypatch):
     assert sent["path"] == "/v1/execute" and p["command"] == "import"
     assert p["params"] == {"queue": "Q-Orde…", "prio": "high"} and p["mail"]["subject"] == "Order 4711"
     assert base64.b64decode(p["eml"]).startswith(b"Subject: Order 4711")
+    assert p["mail"]["link"].startswith("https://example.invalid/mailrouter-test/test-") and p["mail"]["message"] == ""
     c.post("/executors/run-test", data={**base, "command": "import"})
     assert "eml" not in sent["payload"]                    # checkbox off
+    # link and message: entered values, placeholders filled from the dummy mail, also usable in parameters
+    r = c.post("/executors/run-test", data={**base, "command": "import", "subject": "Order 4711",
+                                             "link": "https://outlook.example/x", "message": "New: {subject} ({link})",
+                                             "params": "m={message:6}" + chr(10) + "l={link}"}).get_json()
+    m = sent["payload"]["mail"]
+    assert m["link"] == "https://outlook.example/x" and m["message"] == "New: Order 4711 (https://outlook.example/x)"
+    assert sent["payload"]["params"] == {"m": "New:…", "l": "https://outlook.example/x"}
+    assert r["link"] == m["link"] and r["message"] == m["message"]
     # validation, failures, refusals
     assert c.post("/executors/run-test", data={**base, "command": ""}).status_code == 400
     assert "line 1" in c.post("/executors/run-test", data={**base, "command": "x", "params": "nope"}).get_json()["message"]

@@ -167,9 +167,14 @@ TEST_BODY = ("This is a test mail sent by {app} from the executor settings.\n"
              "It was not received by any mailbox – the command is only run to test the executor.\n")
 
 
-def test_mail(subject: str = "", sender: str = "", body: str = "", app: str = "MailRouter") -> tuple[dict, bytes]:
+TEST_LINK = "https://example.invalid/mailrouter-test/{id}"
+
+
+def test_mail(subject: str = "", sender: str = "", body: str = "", app: str = "MailRouter", link: str = "",
+              message: str = "") -> tuple[dict, bytes]:
     """A dummy mail for a test run: the "mail" part of the payload and a matching .eml (MIME, with a small text
-    attachment), so a command gets the same kind of input as from a real rule."""
+    attachment), so a command gets the same kind of input as from a real rule. `link` empty → a dummy link;
+    `message` is used as it is (placeholders are filled by the caller)."""
     from email.message import EmailMessage
     from email.utils import format_datetime, make_msgid
     from datetime import datetime, timezone
@@ -184,19 +189,22 @@ def test_mail(subject: str = "", sender: str = "", body: str = "", app: str = "M
     msg.set_content(body)
     msg.add_attachment(b"MailRouter executor test attachment\r\n", maintype="text", subtype="plain",
                        filename="test-attachment.txt")
-    mail = {"rule": "(executor test)", "mailbox": "", "id": "test-" + secrets.token_hex(6),
+    mail_id = "test-" + secrets.token_hex(6)
+    mail = {"rule": "(executor test)", "mailbox": "", "id": mail_id,
             "internet_message_id": msg_id, "sender": sender, "sender_name": sender.split("@")[0],
             "subject": subject, "received": now.isoformat().replace("+00:00", "Z"), "body": body,
-            "has_attachments": True, "link": "", "message": "", "test": True}
+            "has_attachments": True, "link": link.strip() or TEST_LINK.format(id=mail_id), "message": message,
+            "test": True}
     return mail, bytes(msg)
 
 
-def test_run(target, command: str, params: dict[str, str] | None = None, subject: str = "", sender: str = "",
-             body: str = "", send_eml: bool = True, app: str = "MailRouter") -> tuple[int, dict]:
-    """Runs `command` on the executor with a dummy mail – also if the executor is switched off (manual test).
-    Returns (HTTP status, answer: status / exit_code / stdout / stderr / job_id …); ActionError on transport
-    problems."""
-    mail, eml = test_mail(subject, sender, body, app)
+def test_run(target, command: str, params: dict[str, str] | None = None, mail: dict | None = None,
+             eml: bytes = b"", send_eml: bool = True) -> tuple[int, dict]:
+    """Runs `command` on the executor with a dummy mail (from test_mail; default: one with test values) – also if
+    the executor is switched off (manual test). Returns (HTTP status, answer: status / exit_code / stdout /
+    stderr / job_id …); ActionError on transport problems."""
+    if mail is None:
+        mail, eml = test_mail()
     payload: dict = {"command": command.strip(), "params": {str(k): str(v) for k, v in (params or {}).items()},
                      "mail": mail}
     if send_eml:

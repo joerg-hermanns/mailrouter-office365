@@ -1852,17 +1852,19 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                 params[key.strip()] = val.strip()
         if bad:
             return jsonify(ok=False, message=f"Parameters: one NAME=value per line (line {', '.join(bad)})."), 400
-        subject, sender, body = f.get("subject", ""), f.get("sender", ""), f.get("body", "")
-        mail, _ = test_mail(subject, sender, body, app_name())
+        mail, eml = test_mail(f.get("subject", ""), f.get("sender", ""), f.get("body", ""), app_name(),
+                              link=f.get("link", ""))
         values = {"subject": mail["subject"], "sender": mail["sender"], "sender_name": mail["sender_name"],
                   "received": mail["received"], "body": mail["body"], "preview": mail["body"][:200],
-                  "rule": mail["rule"], "mailbox": "", "link": "", "inbox_tab": "", "appinstance": app_name()}
+                  "rule": mail["rule"], "mailbox": "", "link": mail["link"], "inbox_tab": "",
+                  "appinstance": app_name()}
+        mail["message"] = render(f.get("message", "").strip(), values)       # like the rule's "Message" field
+        values["message"] = mail["message"]
         params = {k: render(v, values) for k, v in params.items()}
         user = current_user()["username"]
         log.info("Executor %s: test run of '%s' by %s (params %s)", target.name, command, user, ", ".join(params) or "–")
         try:
-            status, data = test_run(target, command, params, subject, sender, body,
-                                    send_eml=f.get("send_eml") == "on", app=app_name())
+            status, data = test_run(target, command, params, mail, eml, send_eml=f.get("send_eml") == "on")
         except ActionError as exc:
             log.warning("Executor %s: test run of '%s' failed: %s", target.name, command, exc)
             return jsonify(ok=False, message=str(exc)), 502
@@ -1876,7 +1878,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                 target.name, command, state, code)
         return jsonify(ok=ok, done=True, status=state, exit_code=code, job_id=data.get("job_id", ""),
                        seconds=data.get("seconds"), stdout=data.get("stdout", ""), stderr=data.get("stderr", ""),
-                       params=params)
+                       params=params, link=mail["link"], message=mail["message"])
 
     @app.post("/executors/test")
     @admin_required
