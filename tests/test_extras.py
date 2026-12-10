@@ -412,3 +412,80 @@ def test_metrics_verdict(tmp_path):
     status.paused, status.last = False, RunRecord(started=now, finished=now - timedelta(hours=2))
     m = mon.collect(cfg, store, status, now=now, use_cache=False)
     assert m.health == mon.ERROR and "no run for 120 minutes" in m.text
+
+
+# ------------------------------------------------------------------ executor watch (regular ping)
+def _target(name, active=True):
+    from mailrouter.config import ExecutorTarget
+    return ExecutorTarget(name, f"https://{name}.example.com", "mr", "s" * 40, "ab" * 32, 60, active)
+
+
+def test_executor_watch_counts_failures_and_recovers(caplog):
+    caplog.set_level("INFO")
+    answers = {"fs": [], "db": []}
+
+    def ping(t):
+        a = answers[t.name].pop(0)
+        if isinstance(a, Exception):
+            raise a
+        return a
+
+    w = mon.ExecutorWatch(ping=ping)
+    execs = {"fs": _target("fs"), "db": _target("db"), "off": _target("off", active=False)}
+    answers["fs"] = [RuntimeError("not reachable: timed out")] * 3 + [{"status": "ok", "version": "1.2.0"}]
+    answers["db"] = [{"status": "ok", "version": "1.1.0"}] * 4
+    w.check(execs, 3)
+    snap = {h.name: h for h in w.snapshot()}
+    assert set(snap) == {"fs", "db"}                                  # inactive ones are not checked
+    assert snap["fs"].failures == 1 and not snap["fs"].down and snap["db"].version == "1.1.0"
+    assert "did not answer the check (1/3)" in caplog.text
+    w.check(execs, 3)
+    assert not any(r.levelname == "ERROR" for r in caplog.records)
+    w.check(execs, 3)                                                 # 3rd failure in a row → down, logged once
+    fs = {h.name: h for h in w.snapshot()}["fs"]
+    assert fs.down and fs.failures == 3 and "timed out" in fs.last_error and fs.down_since
+    assert sum(r.levelname == "ERROR" for r in caplog.records) == 1
+    w.check(execs, 3)                                                 # answers again
+    fs = {h.name: h for h in w.snapshot()}["fs"]
+    assert not fs.down and fs.failures == 0 and fs.version == "1.2.0" and "reachable again" in caplog.text
+    del execs["db"]
+    answers["fs"] = [{"status": "ok"}]
+    w.check(execs, 3)
+    assert [h.name for h in w.snapshot()] == ["fs"]                   # removed executors are forgotten
+
+
+def test_executor_down_is_a_prtg_error(tmp_path):
+    from mailrouter.config import Config
+    from mailrouter.worker import RunRecord, WorkerStatus
+    cfg = Config(tenant_id="t", client_id="c", client_secret="s", mailbox="box@x.de", rules_file=tmp_path / "r.json",
+                 state_db=tmp_path / "s.sqlite", log_file=None, poll_interval_seconds=60)
+    cfg.executors = {"fs": _target("fs"), "db": _target("db"), "off": _target("off", active=False)}
+    store = st.StateStore(cfg.state_db)
+    now = datetime.now().astimezone()
+    status = WorkerStatus(running=True, last=RunRecord(started=now, finished=now - timedelta(seconds=30)))
+    w = mon.ExecutorWatch(ping=lambda t: (_ for _ in ()).throw(RuntimeError("refused")) if t.name == "fs" else {})
+    w.check(cfg.executors, 2)
+    status.executors = w.snapshot()
+    m = mon.collect(cfg, store, status, now=now, use_cache=False)
+    assert m.health == mon.OK and m.executors_active == 2 and m.executors_down == 0     # 1 failure < threshold
+    w.check(cfg.executors, 2)
+    status.executors = w.snapshot()
+    m = mon.collect(cfg, store, status, now=now, use_cache=False)
+    assert m.health == mon.ERROR and m.executors_down == 1
+    assert "executor 'fs' not reachable (2× in a row" in m.text and "refused" in m.text
+    ch = {c["channel"]: c for c in mon.channels(m)}
+    assert ch["Executors not reachable"]["value"] == 1 and ch["Executors not reachable"]["limitmaxerror"] == 0
+    assert ch["Executors active"]["value"] == 2
+
+
+def test_executor_check_settings(app, tmp_path):
+    c = login(app)
+    assert mon.settings({})["exec_check_interval"] == 60 and mon.settings({})["exec_fail_threshold"] == 3
+    c.post("/settings/monitoring", data={"_csrf": c.csrf, "op": "executors", "exec_check_interval": "120",
+                                         "exec_fail_threshold": "5"})
+    s = mon.settings(json.loads((tmp_path / "settings.json").read_text()))
+    assert s["exec_check_interval"] == 120 and s["exec_fail_threshold"] == 5
+    bad = c.post("/settings/monitoring", data={"_csrf": c.csrf, "op": "executors", "exec_check_interval": "5",
+                                               "exec_fail_threshold": "3"}, follow_redirects=True)
+    assert "Executor check: every" in bad.get_data(as_text=True)
+    assert 'name="exec_fail_threshold"' in c.get("/settings").get_data(as_text=True)

@@ -377,6 +377,27 @@
         taken over when PRTG creates the channels; change them in PRTG afterwards if needed.</small>
     </form>
   </div>
+  <form method="post" action="{{ url_for('settings_monitoring') }}" class="mt">
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+    <h3>3 · Executors <span class="muted small">(<a href="{{ url_for('executors_list') }}">MailRouter Executor</a>)</span></h3>
+    <p class="muted small">Every <strong>active</strong> executor is checked regularly (the same check as <em>Test</em>:
+      connection, certificate, client id / secret, clock). If it does not answer several times in a row, this is logged
+      as an error once and PRTG reports an error (<em>Health</em> = 2, channel <em>Executors not reachable</em>) until it
+      answers again. Inactive executors are not checked.</p>
+    <div class="grid cols2">
+      <label>Check every
+        <span class="inline-field"><input type="number" name="exec_check_interval" min="{{ exec_min }}" max="{{ exec_max }}" value="{{ mon.exec_check_interval }}" class="inline-num"> seconds</span></label>
+      <label>Error after
+        <span class="inline-field"><input type="number" name="exec_fail_threshold" min="{{ fail_min }}" max="{{ fail_max }}" value="{{ mon.exec_fail_threshold }}" class="inline-num"> failed checks in a row</span></label>
+    </div>
+    {% if exec_health %}
+    <p class="small">{% for hh in exec_health %}<span class="nowrap">{{ hh.name }}:
+      {% if hh.down %}<span class="pill err" title="{{ hh.last_error }}">not reachable</span>
+      {% elif hh.failures %}<span class="pill warn" title="{{ hh.last_error }}">no answer {{ hh.failures }}×</span>
+      {% else %}<span class="pill ok">reachable</span>{% endif %}</span>{{ ' · ' if not loop.last }}{% endfor %}</p>
+    {% endif %}
+    <div class="form-actions"><button class="btn primary small" name="op" value="executors">Save</button></div>
+  </form>
 </section>
 
 <section class="card" id="backup-card" data-tab="backup">

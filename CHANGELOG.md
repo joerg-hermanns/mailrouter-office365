@@ -2,6 +2,16 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 3.13.0 – 2026-12-10
+**Monitoring: executors are checked regularly**
+- Every active executor is pinged regularly (same check as *Test*), in its own thread of the background service.
+  Settings under *Settings → Monitoring → 3 · Executors*: interval 30–3600 s (default 60) and error after 1–20
+  failed checks in a row (default 3).
+- First failed check: warning in the log. Threshold reached: logged once as error, PRTG / `/api/health` report an
+  error with the executor's name, since when and the reason; logged “reachable again” when it answers.
+- New PRTG channels *Executors active* and *Executors not reachable* (error limit 0).
+- The executor list shows the state of each active executor; changes to executors are checked right away.
+
 ## 3.12.0 – 2026-12-10
 **Loop protection: mails sent by MailRouter are ignored**
 - Every mail MailRouter sends carries the header `X-MailRouter: <kind>; MailRouter <version>` (kind: send, forward,

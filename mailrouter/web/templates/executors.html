@@ -28,6 +28,11 @@
           {% else %}<strong>{{ x.name }}</strong>{% endif %}
           {% if x.broken %}<span class="pill err">invalid</span>{% endif %}
           {% if not x.active %}<span class="pill muted" title="Rules using it skip the command – only a note in the log">inactive</span>{% endif %}
+          {% if x.health %}{% set hh = x.health %}
+            {% if hh.down %}<span class="pill err" title="{{ hh.last_error }}">not reachable since {{ hh.down_since|dt }}</span>
+            {% elif hh.failures %}<span class="pill warn" title="{{ hh.last_error }}">no answer {{ hh.failures }}/{{ watch.exec_fail_threshold if watch else '?' }}</span>
+            {% elif hh.last_ok %}<span class="pill ok" title="last check {{ hh.last_checked|dt }}{{ ' · executor ' ~ hh.version if hh.version }}">reachable</span>{% endif %}
+          {% endif %}
           {% if not x.web %}<span class="pill muted" title="Defined in config.yaml – change it there">config.yaml</span>
           {% elif x.yaml %}<span class="pill warn" title="Replaces the entry with the same name in config.yaml">overrides config.yaml</span>{% endif %}
         </td>

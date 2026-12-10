@@ -46,6 +46,7 @@ class WorkerStatus:
     next_run: datetime | None = None
     last: RunRecord | None = None
     history: list[RunRecord] = field(default_factory=list)
+    executors: list = field(default_factory=list)    # ExecutorHealth of the active executors (regular ping)
 
 
 class Worker:
@@ -65,6 +66,8 @@ class Worker:
         self._thread: threading.Thread | None = None
         self._next_reminder_check = 0.0
         self.pusher = mon.Pusher()
+        self.exec_watch = mon.ExecutorWatch()
+        self._exec_wake = threading.Event()
 
     # -------------------------------------------------------------- control
     def start(self) -> None:
@@ -75,10 +78,32 @@ class Worker:
         # a full scan started via the button before a restart simply continues
         self._thread = threading.Thread(target=self._loop, name="mailrouter-worker", daemon=True)
         self._thread.start()
+        threading.Thread(target=self._exec_loop, name="executor-watch", daemon=True).start()
 
     def stop(self) -> None:
         self._stop.set()
         self._wake.set()
+        self._exec_wake.set()
+
+    def check_executors(self) -> None:
+        """Ping every active executor once (regularly from _exec_loop) and keep the result for monitoring."""
+        s = self.monitoring_settings()
+        self.exec_watch.check(self.config.executors, s["exec_fail_threshold"])
+        self.status.executors = self.exec_watch.snapshot()
+        mon.clear_cache()
+
+    def recheck_executors(self) -> None:
+        """Check right away (after executors or the monitoring settings were changed)."""
+        self._exec_wake.set()
+
+    def _exec_loop(self) -> None:
+        while not self._stop.is_set():
+            try:
+                self.check_executors()
+            except Exception as exc:  # must never end the thread
+                log.warning("Executor check failed: %s", exc)
+            self._exec_wake.wait(timeout=self.monitoring_settings()["exec_check_interval"])
+            self._exec_wake.clear()
 
     def set_paused(self, paused: bool) -> None:
         self.status.paused = paused

@@ -1366,6 +1366,9 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                                login_window=nt.LOGIN_WINDOW, error_window=nt.ERROR_WINDOW,
                                error_repeat=nt.ERROR_REPEAT,
                                mon=mon.settings(overrides), push_min=mon.PUSH_MIN, push_max=mon.PUSH_MAX,
+                               exec_min=mon.EXEC_CHECK_MIN, exec_max=mon.EXEC_CHECK_MAX,
+                               fail_min=mon.EXEC_FAIL_MIN, fail_max=mon.EXEC_FAIL_MAX,
+                               exec_health=worker.status.executors if worker else [],
                                push_state=worker.pusher if worker else None, access_active=access.active,
                                base_url=(os.environ.get("MAILROUTER_BASE_URL") or "").strip().rstrip("/")
                                or request.host_url.rstrip("/"))
@@ -1672,6 +1675,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         try:
             if worker:
                 worker.reload_config()
+                worker.recheck_executors()            # monitoring sees new / changed / switched-off executors now
             else:
                 Config.load(config_path)
         except ConfigError as exc:
@@ -1708,7 +1712,11 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                           "active": web[name].get("active", True) is not False,
                           "rules": used.get(name, []), "broken": True})
         missing = sorted(n for n in used if n not in {i["name"] for i in items})
-        return render_template("executors.html", items=items, missing=missing, used=used)
+        health = {h.name: h for h in (worker.status.executors if worker else [])}
+        for i in items:
+            i["health"] = health.get(i["name"]) if i.get("active") else None
+        return render_template("executors.html", items=items, missing=missing, used=used,
+                               watch=mon.settings(Config.read_overrides(config_path)) if worker else None)
 
     @app.route("/executors/new", methods=["GET", "POST"])
     @app.route("/executors/<name>/edit", methods=["GET", "POST"])

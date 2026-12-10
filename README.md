@@ -390,10 +390,19 @@ Under *Settings → Monitoring (PRTG)*. MailRouter delivers its state in the PRT
 1. **PRTG fetches** – sensor **HTTP Data Advanced**: *Create token*, then use the URL shown, `https://<mailrouter>/api/prtg?token=…` (`&format=xml` for XML; the token can also be sent as header `X-MailRouter-Token`). If the access list is on, add the address of the PRTG probe under *Access*.
 2. **MailRouter sends** – sensor **HTTP Push Data Advanced**: create the sensor in PRTG (port 5050, HTTPS 5051), copy its identification token and enter `http://<probe>:5050/<token>` as push URL, choose the interval (30–3600 s, default 60) and tick *Send to PRTG regularly*. *Send now (test)* checks it right away; the settings page shows the last result. A failing push is logged once (until it works again), the sensor token is not written to the log. Set the sensor's "no incoming data" timeout to a few intervals.
 
-Channels: **Health** (0 = OK, 1 = warning, 2 = error – with limits, so the sensor turns yellow / red by itself), service running, paused, last run age, mails processed / deleted / without rule / failed in 24 h, mails waiting to be moved, rule hits today, errors and warnings logged in 24 h, active mailboxes, mailbox errors, active rules, rules with errors, reminders active / overdue / due in 7 days / escalated / failed, clean-up problems, database size. The sensor message names what is wrong, e.g. `Warning: 2 mail(s) failed (24 h); 1 rule(s) with errors`.
+Channels: **Health** (0 = OK, 1 = warning, 2 = error – with limits, so the sensor turns yellow / red by itself), service running, paused, last run age, mails processed / deleted / without rule / failed in 24 h, mails waiting to be moved, rule hits today, errors and warnings logged in 24 h, active mailboxes, mailbox errors, active rules, rules with errors, reminders active / overdue / due in 7 days / escalated / failed, clean-up problems, executors active / not reachable, database size. The sensor message names what is wrong, e.g. `Warning: 2 mail(s) failed (24 h); 1 rule(s) with errors`.
 
-- **Error:** configuration invalid, background service not running, last run failed, no run for more than 3 × the interval (at least interval + 10 minutes).
+- **Error:** configuration invalid, background service not running, last run failed, no run for more than 3 × the interval (at least interval + 10 minutes), an executor not reachable.
 - **Warning:** paused, a mailbox could not be read, failed mails or logged errors in the last 24 h, failed reminder mails, rules with errors, clean-up problems.
+
+**Executors:** every *active* executor is checked regularly with the same check as *Test* (connection, certificate,
+client id / secret, clock) – in its own thread, so a slow executor never holds up mail processing. Settings under
+*Monitoring → 3 · Executors*: check every 30–3600 s (default 60) and *error after* 1–20 failed checks in a row
+(default 3). The first failed check is logged as a warning; when the threshold is reached it is logged **once as
+error** (so also the error notification, if on) and PRTG reports an error – channel *Executors not reachable*, message
+e.g. `Error: executor 'fileserver' not reachable (3× in a row since 14:05): … timed out` – until it answers again
+(“reachable again” in the log). The executor list shows the state of each one (*reachable* / *no answer 1/3* /
+*not reachable since …*). Inactive executors are not checked; changes to executors are checked right away.
 
 PRTG takes the channel limits over when it creates a channel; change them in PRTG afterwards if needed. For other tools there is `/api/health?token=…` – plain JSON with `status` ok / warning / error and all figures, HTTP 503 on error (e.g. Uptime Kuma). `/healthz` (no token, only `ok`) stays for the Docker health check.
 

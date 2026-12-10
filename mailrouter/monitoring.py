@@ -28,7 +28,11 @@ PUSH_MIN, PUSH_MAX, PUSH_DEFAULT = 30, 3600, 60
 CACHE_SECONDS = 25                 # the log file is only read again after this time (PRTG may poll every 30 s)
 OK, WARNING, ERROR = 0, 1, 2
 HEALTH_TEXT = {OK: "OK", WARNING: "Warning", ERROR: "Error"}
-DEFAULTS = {"token": "", "push_enabled": False, "push_url": "", "push_interval": PUSH_DEFAULT, "push_verify_tls": True}
+# executors: every active one is pinged at this interval; after this many failed checks in a row it counts as down
+EXEC_CHECK_MIN, EXEC_CHECK_MAX, EXEC_CHECK_DEFAULT = 30, 3600, 60
+EXEC_FAIL_MIN, EXEC_FAIL_MAX, EXEC_FAIL_DEFAULT = 1, 20, 3
+DEFAULTS = {"token": "", "push_enabled": False, "push_url": "", "push_interval": PUSH_DEFAULT, "push_verify_tls": True,
+            "exec_check_interval": EXEC_CHECK_DEFAULT, "exec_fail_threshold": EXEC_FAIL_DEFAULT}
 
 _cache: dict[str, tuple[float, "Metrics"]] = {}
 _cache_lock = threading.Lock()
@@ -42,6 +46,12 @@ def settings(overrides: dict) -> dict:
         s["push_interval"] = min(PUSH_MAX, max(PUSH_MIN, int(s["push_interval"])))
     except (TypeError, ValueError):
         s["push_interval"] = PUSH_DEFAULT
+    for key, lo, hi, default in (("exec_check_interval", EXEC_CHECK_MIN, EXEC_CHECK_MAX, EXEC_CHECK_DEFAULT),
+                                 ("exec_fail_threshold", EXEC_FAIL_MIN, EXEC_FAIL_MAX, EXEC_FAIL_DEFAULT)):
+        try:
+            s[key] = min(hi, max(lo, int(s[key])))
+        except (TypeError, ValueError):
+            s[key] = default
     s["push_enabled"], s["push_verify_tls"] = bool(s["push_enabled"]), bool(s["push_verify_tls"])
     s["token"], s["push_url"] = str(s["token"] or ""), str(s["push_url"] or "").strip()
     return s
@@ -49,6 +59,70 @@ def settings(overrides: dict) -> dict:
 
 def new_token() -> str:
     return secrets.token_urlsafe(24)
+
+
+# ------------------------------------------------------------ executor watch
+@dataclass
+class ExecutorHealth:
+    name: str
+    url: str = ""
+    failures: int = 0                     # failed checks in a row
+    down: bool = False                    # failures reached the threshold
+    last_checked: datetime | None = None
+    last_ok: datetime | None = None
+    last_error: str = ""
+    down_since: datetime | None = None    # first failed check of the current streak
+    version: str = ""
+
+
+class ExecutorWatch:
+    """Pings every active executor regularly (from its own thread in the worker, so a slow executor never holds up
+    mail processing). An executor that did not answer `threshold` times in a row counts as down: logged once as
+    ERROR, reported to PRTG as error until it answers again."""
+
+    def __init__(self, ping=None):
+        self._ping = ping
+        self._lock = threading.Lock()
+        self._state: dict[str, ExecutorHealth] = {}
+
+    def check(self, executors: dict, threshold: int, now: datetime | None = None) -> None:
+        if self._ping is None:
+            from .actions.executor import ping
+            self._ping = ping
+        active = {n: t for n, t in (executors or {}).items() if getattr(t, "active", True)}
+        with self._lock:                      # executors removed or switched off are no longer watched
+            for gone in set(self._state) - set(active):
+                del self._state[gone]
+        for name, target in sorted(active.items()):
+            try:
+                data = self._ping(target)
+                error = ""
+            except Exception as exc:          # ActionError (not reachable, refused, TLS …) or anything else
+                data, error = {}, str(exc)
+            ts = now or datetime.now(timezone.utc)
+            with self._lock:
+                h = self._state.setdefault(name, ExecutorHealth(name))
+                h.url, h.last_checked = target.url, ts
+                if not error:
+                    if h.down:
+                        log.info("Executor '%s' is reachable again (after %d failed checks)", name, h.failures)
+                    h.failures, h.down, h.down_since, h.last_error = 0, False, None, ""
+                    h.last_ok, h.version = ts, str(data.get("version") or "")
+                    continue
+                h.failures += 1
+                h.last_error = error[:300]
+                if h.failures == 1:
+                    h.down_since = ts
+                    if threshold > 1:
+                        log.warning("Executor '%s' did not answer the check (1/%d): %s", name, threshold, error)
+                if not h.down and h.failures >= threshold:
+                    h.down = True
+                    log.error("Executor '%s' not reachable – %d check(s) in a row failed: %s",
+                              name, h.failures, error)
+
+    def snapshot(self) -> list[ExecutorHealth]:
+        with self._lock:
+            return [ExecutorHealth(**h.__dict__) for _, h in sorted(self._state.items())]
 
 
 @dataclass
@@ -77,6 +151,8 @@ class Metrics:
     reminders_failed: int = 0
     reminders_escalated: int = 0
     cleanup_problems: int = 0
+    executors_active: int = 0
+    executors_down: int = 0
     db_size_mb: float = 0.0
     version: str = ""
     instance: str = ""
@@ -172,6 +248,15 @@ def _collect(config, store, status, config_error, now: datetime) -> Metrics:
     except Exception as exc:
         m.warnings.append(f"reminders could not be read: {exc}")
 
+    # executors: checked regularly by the worker (ExecutorWatch)
+    m.executors_active = sum(1 for t in (getattr(config, "executors", None) or {}).values() if getattr(t, "active", True))
+    for h in (getattr(status, "executors", None) or []):
+        if h.down:
+            m.executors_down += 1
+            since = h.down_since.astimezone().strftime("%H:%M") if h.down_since else "?"
+            m.problems.append(f"executor '{h.name}' not reachable ({h.failures}× in a row since {since}): "
+                              f"{h.last_error[:150]}")
+
     # verdict
     poll = int(getattr(config, "poll_interval_seconds", 300) or 300)
     if not m.service_running:
@@ -236,6 +321,9 @@ def channels(m: Metrics, poll_seconds: int = 300) -> list[dict]:
         _ch("Reminders escalated", m.reminders_escalated),
         _ch("Reminder mails failed", m.reminders_failed, limitmode=1, limitmaxwarning=0),
         _ch("Clean-up problems 24h", m.cleanup_problems, limitmode=1, limitmaxwarning=0),
+        _ch("Executors active", m.executors_active),
+        _ch("Executors not reachable", m.executors_down, limitmode=1, limitmaxerror=0,
+            limiterrormsg="an executor does not answer"),
         _ch("Database size", float(m.db_size_mb), "Custom", customunit="MB"),
     ]
 

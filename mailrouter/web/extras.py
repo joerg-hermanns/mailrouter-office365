@@ -580,6 +580,19 @@ def register(app, h: SimpleNamespace) -> None:
                 except Exception as exc:
                     flash(f"Sending to PRTG failed: {exc}", "err")
             return redirect(url_for("settings") + "#monitoring")
+        elif op == "executors":
+            try:
+                interval, threshold = int(f.get("exec_check_interval") or 0), int(f.get("exec_fail_threshold") or 0)
+            except ValueError:
+                interval = threshold = -1
+            if not mon.EXEC_CHECK_MIN <= interval <= mon.EXEC_CHECK_MAX:
+                flash(f"Executor check: every {mon.EXEC_CHECK_MIN}–{mon.EXEC_CHECK_MAX} seconds.", "err")
+                return redirect(url_for("settings") + "#monitoring")
+            if not mon.EXEC_FAIL_MIN <= threshold <= mon.EXEC_FAIL_MAX:
+                flash(f"Executor check: error after {mon.EXEC_FAIL_MIN}–{mon.EXEC_FAIL_MAX} failed checks.", "err")
+                return redirect(url_for("settings") + "#monitoring")
+            s.update(exec_check_interval=interval, exec_fail_threshold=threshold)
+            flash("Executor check saved.", "ok")
         else:
             url = f.get("push_url", "").strip()
             if url and not re.match(r"^https?://[^\s/]+(:\d+)?/\S+$", url):
@@ -604,4 +617,6 @@ def register(app, h: SimpleNamespace) -> None:
         ov["monitoring"] = s
         Config.write_overrides(h.config_path, ov)
         log.info("Monitoring settings changed by %s (%s)", h.current_user()["username"], op)
+        if op == "executors" and h.worker:
+            h.worker.recheck_executors()
         return redirect(url_for("settings") + "#monitoring")
