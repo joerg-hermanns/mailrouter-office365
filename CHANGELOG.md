@@ -2,6 +2,15 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 3.16.1 – 2026-12-10
+**README: table of contents and new order**
+- Table of contents at the top with links to every section.
+- New order: installation and Microsoft 365 setup first, then web UI, rules, executor, reminders, clean-up,
+  notifications, monitoring, backup, details.
+- *Rules* split into sections (mailbox and numbering, conditions, folders and marking, placeholders and search regex,
+  actions, hits and history); *Focused Inbox* and *How the sender is determined* moved there.
+- *App-Settings → Executors* added to the page overview; cross references are links now.
+
 ## 3.16.0 – 2026-12-10
 **Importance also on sent, forwarded and replied mails**
 - The rule's *Importance* (low / normal / high) was only set on the original mail before it was moved. It is now

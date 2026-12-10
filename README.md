@@ -20,74 +20,38 @@ new mail ──► first matching rule of its mailbox (sender + keywords, by rul
                        └─ one fails ────► error folder (+ optional Teams alert)
 ```
 
-## Web UI
+## Contents
 
-Menu: **Dashboard** · **Mail-Rules** (Rules, Processed mails, Inbox check) · **Clean-up** · **Mail-Reminders** (Reminders, Templates, Customers, Mail recipients) · **App-Settings** (Settings, Logs, Users, Access). Power users see Mail-Rules, Mail-Reminders (without Customers and Mail recipients) and App-Settings → Logs; read-only users the same without Templates.
-
-| Page | What you do there |
-|---|---|
-| **Dashboard** | Service state, numbers of the last 24 h, reminders overdue / due within 7 days (grouped by customer), rule hits per day (14 days), last run with details, recent errors. Buttons *Run now*, *Dry run* (changes nothing), *Reload folders*, *Reprocess inbox …* and *Pause*. |
-| **Mail-Rules → Rules** | Rules grouped by mailbox, with a mailbox selection (remembered in the browser), search and a filter for active / disabled / faulty rules and rules without hits. Per rule the hits of the last 30 days, failed ones and the last hit. Create, edit, duplicate, enable/disable and delete rules – each for exactly one mailbox, with the target folders of that mailbox to choose from. Export/import as JSON (the export contains the selected mailboxes). Test a sample mail against the rules of a mailbox; **▶ Simulate** on the newest real mails; **History** of all changes with restore. |
-| **Mail-Rules → Processed mails** | All processed mails with state, rule, folder and error text, with filters and search. **Process again** moves a mail from the error folder back to the inbox. |
-| **Mail-Rules → Inbox check** | The newest mails currently in the source folder – Focused *and* Other – and how MailRouter sees each of them (processed, not yet processed, ignored because received before the start date, …). |
-| **Clean-up** | Per mailbox: folders whose mails are deleted after a chosen age (e.g. *Inbox/Monitoring* after 30 days). Runs daily at a chosen hour; *Preview* only counts, *Run clean-up now* deletes right away – for all folders or one. Grouped by mailbox with mailbox selection, search and a filter (disabled, with errors, permanently, with subfolders, …). |
-| **Mail-Reminders → Templates** | The templates every reminder mail is based on (name, subject, text, plain text or Markdown) – a changed template changes the next mail of all its reminders; each template lists the reminders using it. Each owner decides who may use a template – only them, chosen users or all users. See [Reminders](#reminders). |
-| **Mail-Reminders → Mail recipients** | The addresses reminders can be sent to – address, display name (for `{username}`), active, and who may use it (administrators only). See [Reminders](#reminders). |
-| **Mail-Reminders → Customers** | The customer list offered in the reminder form (administrators only; per customer they decide who may pick it – all users or chosen users). See [Reminders](#reminders). |
-| **Mail-Reminders → Reminders** | Reminder mails before a due date (e.g. certificate renewals), per mailbox – the closer the date, the more often. *Done* sets the next due date. Grouped by mailbox and within it by customer, with mailbox selection, search, a filter (overdue, due within 7 days, running, disabled, with errors, …) and a customer filter. See [Reminders](#reminders). |
-| **App-Settings → Settings** | Name, logo and favicon of the application, mailboxes (each with its own folders), default folders, interval, log level, how long the processing history is kept, Teams channels and webhooks by name. Buttons to test the connection to all mailboxes and to send a Teams test message. Monitoring with PRTG and backup / restore, see [Monitoring](#monitoring-with-prtg) and [Backup](#backup-and-restore). |
-| **App-Settings → Logs** | Live view of the log file with level filter, search and download. |
-| **App-Settings → Users** | Further logins with a role and assigned mailboxes (administrators only), see below. |
-| **App-Settings → Access** | IP addresses, networks and DNS names from which the UI may be used at all (administrators only), see below. |
-
-### E-mail notifications (logins, errors, daily status)
-
-Under **Settings → Notifications by e-mail** three notifications can be switched on, each with its own recipients (several separated by commas):
-
-- **Mail on every login** – successful and failed logins with user name, client address, method (password, Microsoft, emergency login) and reason. Passwords are never included.
-- **Mail on errors** – everything MailRouter logs as an error: failed actions, mailboxes that cannot be processed, failed clean-ups, invalid settings, …
-- **Daily status mail** – once a day at a chosen time to a chosen administrator (Microsoft accounts of administrators are offered in a list; any address can be typed). A short overview of the time since the last status mail: *✅ everything normal* or *⚠ needs attention* with the reason, then one line each for mails (processed / deleted / without rule / failed), reminders (sent / failed / overdue now), clean-up, logins, log (errors / warnings), the service state, and the three most frequent errors. If MailRouter was not running at the set time, the mail is sent when it runs again that day. *Send status mail now* sends it right away without changing the period of the next one.
-
-**Name, logo & favicon:** *Settings → General* – the name replaces “MailRouter” in the title bar, on the login page and in notification and status mails, and is the placeholder `{appinstance}` in reminders and rule actions. An uploaded logo (PNG, JPG, GIF, WebP or SVG, ≤ 512 KB) replaces the ✉ and is the placeholder `{applogo}` in Markdown reminders (sent as embedded image – use PNG/JPG, Outlook does not show SVG); the favicon (ICO, PNG, SVG or GIF, ≤ 256 KB) replaces the built-in one. Stored in `data/branding/`, part of the backup.
-
-Mails name this MailRouter instance by the host of `MAILROUTER_BASE_URL` (e.g. *mailrouter.your-company.com*) and link to it; set `MAILROUTER_INSTANCE_NAME` in `.env` for another name. Without either, the container's host name is used (in Docker a cryptic ID).
-
-The mails are sent via Microsoft Graph from the chosen **sender mailbox** (one of the configured mailboxes; the app registration needs *Mail.Send* for it, as for rules). *Send test mail* checks it right away – with the saved settings. To avoid floods, events are collected and sent as one mail: logins at most every 30 seconds, errors at most every 2 minutes, and the same error at most once per hour (repeats are counted in the next mail). If sending fails, it is logged as a warning (not as an error, to avoid a loop).
-
-### Access list (allowed addresses)
-
-Under **Access** administrators can restrict from where MailRouter may be used at all. Everybody else gets "Access denied" – before the login page. Entries can be:
-
-- an IP address (`203.0.113.7`) or a network (`192.168.10.0/24`, IPv6 too),
-- a **DNS name** (`home.dyndns.org`) – for dynamic addresses. Names are looked up every 60 seconds and additionally right away when an unknown address connects (at most every 15 seconds), so a new dynamic address works within seconds. If a lookup fails, the last addresses of the name stay valid for up to one hour.
-
-The list is stored as a plain text file **`data/access.txt`**, so it can be edited with any editor – also while MailRouter is stopped. Changes to the file apply within a few seconds, without a restart:
-
-```
-enabled: yes
-192.168.10.0/24          # office
-admin-home.dyndns.org    # admin at home
-```
-
-`enabled: no` or an empty list means no restriction. When saving in the UI, MailRouter refuses a list that would lock out your own current address ("+ My address" adds it). **Locked out anyway?** Edit `data/access.txt` on the server (add your address or set `enabled: no`). Behind a reverse proxy the client address from `X-Forwarded-For` is checked – see "Client IP behind the proxy". The Docker health check `/healthz` is always reachable.
-
-### Users and roles
-
-The login from `.env` (`MAILROUTER_WEB_USER` / `MAILROUTER_WEB_PASSWORD`) is the **built-in administrator** – it always works and cannot be locked out. Under **Users** administrators create further logins (stored with hashed passwords in `data/users.json`):
-
-| Role | May do |
-|---|---|
-| **Administrator** | everything: all mailboxes, settings (incl. adding mailboxes), users, clean-up, runs, full scans |
-| **Power user** | create, change, duplicate, delete, import and export rules for the **assigned** mailboxes; *Process again* for their mails; reload folders |
-| **Read-only** | only view rules, processed mails, inbox check and logs of the **assigned** mailboxes |
-
-With [single sign-on](#single-sign-on-with-entra-id) the users come from Entra ID instead of being created with a password here. Each user can be assigned any number of mailboxes – or none (then they see nothing). Power users and read-only users only see the processed mails and the log entries (lines tagged `[mailbox]`) of their mailboxes; the dashboard, clean-up, settings and user management are hidden for them. Changes to a user (role, mailboxes, disabled, new password) apply to an open session immediately. Every user can change their own password by clicking their name in the top bar.
-
-**Light / dark mode:** the button in the top bar switches between *Auto* (follows the system), *Light* and *Dark*. The choice is stored with the user (`data/users.json`, for the built-in administrator there too) and applies on every device. Users change it themselves (button or *My account*); administrators can also set it in the user form.
-
-The version number is shown at the bottom of every page; the changes per version are listed in `CHANGELOG.md`.
-
-The rule form only shows the fields the selected actions need, and folder names are suggested from the mailbox. Before every change MailRouter keeps a backup of the rules (`data/backups/`, last 20 versions).
+- [Installation on Ubuntu with Docker](#installation-on-ubuntu-with-docker)
+  - [1. Install Docker (if not yet installed)](#1-install-docker-if-not-yet-installed)
+  - [2. Unpack and configure](#2-unpack-and-configure)
+  - [3. Start](#3-start)
+  - [Access from the network / HTTPS](#access-from-the-network--https)
+- [Setup in Microsoft 365](#setup-in-microsoft-365)
+  - [App registration (Entra ID)](#app-registration-entra-id)
+  - [Single sign-on with Entra ID](#single-sign-on-with-entra-id)
+  - [Connect a Teams channel](#connect-a-teams-channel)
+- [Web UI](#web-ui)
+  - [Users and roles](#users-and-roles)
+  - [Access list (allowed addresses)](#access-list-allowed-addresses)
+  - [Name, logo, appearance and version](#name-logo-appearance-and-version)
+- [Rules](#rules)
+  - [Mailbox, order and numbering](#mailbox-order-and-numbering)
+  - [Conditions](#conditions)
+  - [Target folder, error folder and marking](#target-folder-error-folder-and-marking)
+  - [Placeholders, search regex and link](#placeholders-search-regex-and-link)
+  - [Actions](#actions)
+  - [Hits, history and simulation](#hits-history-and-simulation)
+  - [Focused Inbox ("Focused" / "Other")](#focused-inbox-focused--other)
+  - [How the sender is determined](#how-the-sender-is-determined)
+- [Run commands on Windows (MailRouter Executor)](#run-commands-on-windows-mailrouter-executor)
+- [Reminders](#reminders)
+- [Folder clean-up](#folder-clean-up)
+- [E-mail notifications (logins, errors, daily status)](#e-mail-notifications-logins-errors-daily-status)
+- [Monitoring with PRTG](#monitoring-with-prtg)
+- [Backup and restore](#backup-and-restore)
+- [Behaviour in detail](#behaviour-in-detail)
+- [Without Docker / command line](#without-docker--command-line)
 
 ## Installation on Ubuntu with Docker
 
@@ -208,25 +172,93 @@ The old "Incoming Webhook" connectors (Office 365 connectors) were switched off 
 2. Enter the generated URL with a name in the UI under **Settings → Teams channels**.
 3. Check it with **Test**. In rules you then just pick the name.
 
+## Web UI
+
+Menu: **Dashboard** · **Mail-Rules** (Rules, Processed mails, Inbox check) · **Clean-up** · **Mail-Reminders** (Reminders, Templates, Customers, Mail recipients) · **App-Settings** (Settings, Executors, Logs, Users, Access). Power users see Mail-Rules, Mail-Reminders (without Customers and Mail recipients) and App-Settings → Logs; read-only users the same without Templates.
+
+| Page | What you do there |
+|---|---|
+| **Dashboard** | Service state, numbers of the last 24 h, reminders overdue / due within 7 days (grouped by customer), rule hits per day (14 days), last run with details, recent errors. Buttons *Run now*, *Dry run* (changes nothing), *Reload folders*, *Reprocess inbox …* and *Pause*. |
+| **Mail-Rules → Rules** | Rules grouped by mailbox, with a mailbox selection (remembered in the browser), search and a filter for active / disabled / faulty rules and rules without hits. Per rule the hits of the last 30 days, failed ones and the last hit. Create, edit, duplicate, enable/disable and delete rules – each for exactly one mailbox, with the target folders of that mailbox to choose from. Export/import as JSON (the export contains the selected mailboxes). Test a sample mail against the rules of a mailbox; **▶ Simulate** on the newest real mails; **History** of all changes with restore. |
+| **Mail-Rules → Processed mails** | All processed mails with state, rule, folder and error text, with filters and search. **Process again** moves a mail from the error folder back to the inbox. |
+| **Mail-Rules → Inbox check** | The newest mails currently in the source folder – Focused *and* Other – and how MailRouter sees each of them (processed, not yet processed, ignored because received before the start date, …). |
+| **Clean-up** | Per mailbox: folders whose mails are deleted after a chosen age (e.g. *Inbox/Monitoring* after 30 days). Runs daily at a chosen hour; *Preview* only counts, *Run clean-up now* deletes right away – for all folders or one. Grouped by mailbox with mailbox selection, search and a filter (disabled, with errors, permanently, with subfolders, …). |
+| **Mail-Reminders → Templates** | The templates every reminder mail is based on (name, subject, text, plain text or Markdown) – a changed template changes the next mail of all its reminders; each template lists the reminders using it. Each owner decides who may use a template – only them, chosen users or all users. See [Reminders](#reminders). |
+| **Mail-Reminders → Mail recipients** | The addresses reminders can be sent to – address, display name (for `{username}`), active, and who may use it (administrators only). See [Reminders](#reminders). |
+| **Mail-Reminders → Customers** | The customer list offered in the reminder form (administrators only; per customer they decide who may pick it – all users or chosen users). See [Reminders](#reminders). |
+| **Mail-Reminders → Reminders** | Reminder mails before a due date (e.g. certificate renewals), per mailbox – the closer the date, the more often. *Done* sets the next due date. Grouped by mailbox and within it by customer, with mailbox selection, search, a filter (overdue, due within 7 days, running, disabled, with errors, …) and a customer filter. See [Reminders](#reminders). |
+| **App-Settings → Settings** | Name, logo and favicon of the application, mailboxes (each with its own folders), default folders, interval, log level, how long the processing history is kept, Teams channels and webhooks by name. Buttons to test the connection to all mailboxes and to send a Teams test message. E-mail notifications, monitoring with PRTG and backup / restore, see [Notifications](#e-mail-notifications-logins-errors-daily-status), [Monitoring](#monitoring-with-prtg) and [Backup](#backup-and-restore). |
+| **App-Settings → Executors** | Windows machines that rules can run commands on (administrators only): add, test, activate / deactivate, run a test command. See [Run commands on Windows](#run-commands-on-windows-mailrouter-executor). |
+| **App-Settings → Logs** | Live view of the log file with level filter, search and download. |
+| **App-Settings → Users** | Further logins with a role and assigned mailboxes (administrators only), see [Users and roles](#users-and-roles). |
+| **App-Settings → Access** | IP addresses, networks and DNS names from which the UI may be used at all (administrators only), see [Access list](#access-list-allowed-addresses). |
+
+### Users and roles
+
+The login from `.env` (`MAILROUTER_WEB_USER` / `MAILROUTER_WEB_PASSWORD`) is the **built-in administrator** – it always works and cannot be locked out. Under **Users** administrators create further logins (stored with hashed passwords in `data/users.json`):
+
+| Role | May do |
+|---|---|
+| **Administrator** | everything: all mailboxes, settings (incl. adding mailboxes), users, clean-up, runs, full scans |
+| **Power user** | create, change, duplicate, delete, import and export rules for the **assigned** mailboxes; *Process again* for their mails; reload folders |
+| **Read-only** | only view rules, processed mails, inbox check and logs of the **assigned** mailboxes |
+
+With [single sign-on](#single-sign-on-with-entra-id) the users come from Entra ID instead of being created with a password here. Each user can be assigned any number of mailboxes – or none (then they see nothing). Power users and read-only users only see the processed mails and the log entries (lines tagged `[mailbox]`) of their mailboxes; the dashboard, clean-up, settings and user management are hidden for them. Changes to a user (role, mailboxes, disabled, new password) apply to an open session immediately. Every user can change their own password by clicking their name in the top bar.
+
+### Access list (allowed addresses)
+
+Under **Access** administrators can restrict from where MailRouter may be used at all. Everybody else gets "Access denied" – before the login page. Entries can be:
+
+- an IP address (`203.0.113.7`) or a network (`192.168.10.0/24`, IPv6 too),
+- a **DNS name** (`home.dyndns.org`) – for dynamic addresses. Names are looked up every 60 seconds and additionally right away when an unknown address connects (at most every 15 seconds), so a new dynamic address works within seconds. If a lookup fails, the last addresses of the name stay valid for up to one hour.
+
+The list is stored as a plain text file **`data/access.txt`**, so it can be edited with any editor – also while MailRouter is stopped. Changes to the file apply within a few seconds, without a restart:
+
+```
+enabled: yes
+192.168.10.0/24          # office
+admin-home.dyndns.org    # admin at home
+```
+
+`enabled: no` or an empty list means no restriction. When saving in the UI, MailRouter refuses a list that would lock out your own current address ("+ My address" adds it). **Locked out anyway?** Edit `data/access.txt` on the server (add your address or set `enabled: no`). Behind a reverse proxy the client address from `X-Forwarded-For` is checked – see *Client IP behind the proxy* under [Access from the network / HTTPS](#access-from-the-network--https). The Docker health check `/healthz` is always reachable.
+
+### Name, logo, appearance and version
+
+**Name, logo & favicon:** *Settings → General* – the name replaces “MailRouter” in the title bar, on the login page and in notification and status mails, and is the placeholder `{appinstance}` in reminders and rule actions. An uploaded logo (PNG, JPG, GIF, WebP or SVG, ≤ 512 KB) replaces the ✉ and is the placeholder `{applogo}` in Markdown reminders (sent as embedded image – use PNG/JPG, Outlook does not show SVG); the favicon (ICO, PNG, SVG or GIF, ≤ 256 KB) replaces the built-in one. Stored in `data/branding/`, part of the backup.
+
+**Light / dark mode:** the button in the top bar switches between *Auto* (follows the system), *Light* and *Dark*. The choice is stored with the user (`data/users.json`, for the built-in administrator there too) and applies on every device. Users change it themselves (button or *My account*); administrators can also set it in the user form.
+
+The version number is shown at the bottom of every page; the changes per version are listed in `CHANGELOG.md`.
+
 ## Rules
 
+The rule form only shows the fields the selected actions need, and folder names are suggested from the mailbox. Before every change MailRouter keeps a backup of the rules (`data/backups/`, last 20 versions).
+
+### Mailbox, order and numbering
+
 - **Mailbox (required):** every rule belongs to exactly one configured mailbox and is only applied to mails in that mailbox. If only one mailbox is configured, it is preselected for new rules. Need the same rule for another mailbox? Duplicate it (⧉) and pick the other mailbox. A rule whose mailbox is removed from the settings is skipped (shown as an error) until you assign another one.
-- **Target / error folder:** chosen from a list of the folders that exist in the rule's mailbox; switching the mailbox reloads the list. *New folder …* lets you enter a path that is created on first use. If the folder list cannot be loaded (e.g. missing permission), a text field appears instead.
-- **When moving: mark as read, categories, flag, importance:** under the target folder. Right before the mail is moved to the target folder MailRouter can mark it as read, add **Outlook categories** (existing ones stay; a category not yet defined in Outlook appears without colour), set a **flag** (without or with a due date *today + N days*) and the **importance** (low / normal / high). The importance is also set on the mails the rule sends – *send_mail*, *forward* and *reply* (also when the mail itself goes to the error folder). Not for mails that go to the error folder or are deleted. If this fails (it needs the same `Mail.ReadWrite` permission as moving), only a warning is logged and the mail is still moved.
-- **Attachments:** *with or without* (default), *only with attachments*, *only without attachments*, optionally **file name patterns** like `*.pdf; Rechnung*.xlsx; re:^INV-\d+` – at least one attachment has to match one pattern. Inline images do not count. The names are only read (one Graph request) when a rule with patterns gets that far. In detailed rules per sub-rule.
-- **Time:** only for mails received on chosen **weekdays** and/or within a **time window** (local time, `TZ`); a window ending before it starts runs over midnight, e.g. Mon–Fri 18:00–07:00 for out-of-hours mails. Applies to the whole rule in both modes.
-- **Hits:** the rule list shows per rule how many mails it handled in the last 30 days, how many of them failed and when it last matched; filters *no hit in 30 days*, *never hit* and *actions failed*. Kept for 400 days independent of the processing history. The dashboard shows the hits per day.
-- **History:** every change to a rule (form, On/Off, duplicate, delete, import) is recorded with the user and the complete rule – *Rules → History* or at the bottom of the rule form. Pointing at a changed field shows old → new; **↺ Restore** brings back an earlier version or a deleted rule (the current version stays in the history). The last 5,000 changes are kept in `data/rule_history.jsonl`.
-- **Simulate:** *Rules → ▶ Simulate* reads the newest mails (up to 50) of the source folder completely – text, headers, attachment names – and shows which rule would match, what it would do and which other rules match too. Nothing is changed.
-- **New folders in Outlook:** click **↻ Reload folders** – in the rule form (for that mailbox), on the Rules page or on the dashboard (all mailboxes). No restart needed. Otherwise the lists refresh by themselves after 5 minutes.
-- **Folder list depth:** *Settings → Processing* sets how many folder levels the lists show (default 10, 1–50). It only affects the lists – moving into deeper folders always works. If a folder was renamed or recreated in Outlook, MailRouter looks it up again automatically when moving fails.
-- **Senders:** exact address, `*@company.com`, `@company.com` (incl. subdomains), `re:<regex>`, `name:<display name>` (wildcards allowed, e.g. `name:*Backup*`) or `*` for everyone.
-- **Keywords:** searched in subject, body or both; *any* (OR) or *all* (AND); regex with `re:`.
-- **Inbox tab:** *Focused and Other* (default), *Focused only* or *Other only* – see "Focused Inbox" below.
-- **Simple or Detailed:** each rule is *Simple* (one set of senders and keywords, as described above) or *Detailed*. A detailed rule consists of several **sub-rules** – each with its own senders, keywords, "search in" and keyword logic – linked with **AND** / **OR**. **Brackets** group sub-rules and can contain further brackets (up to 4 levels, at most 20 sub-rules), so conditions like `((1 OR 2) AND (3 OR 4)) OR 5` are possible. In the form: *+ Sub-rule* and *+ Bracket* add elements, each bracket has its own AND/OR choice, *Remove bracket* deletes it with its content, *Unwrap* keeps the content; the formula is shown live and also in the rule list. Switching a rule to *Detailed* takes over its simple condition as sub-rule 1; switching back keeps the detailed condition for later. Inbox tab and the newsletter check apply to the whole rule in both modes.
-- **Only process if newsletter detected:** the rule then only applies to newsletters and bulk mails, recognised by the mail headers: `List-Unsubscribe` / `List-Unsubscribe-Post` (unsubscribe link – mandatory for bulk senders at Gmail, Yahoo and Microsoft), `List-Id`, `Precedence: bulk` or `list`, and the headers of mailing tools (Mailchimp, SendGrid, Salesforce Marketing Cloud, CleverReach, `X-Campaign…`). Sender and keywords still have to match (sender `*` = every newsletter); all other rules work as before. The headers are read only when such a rule gets that far for a mail (one extra Graph request). The log names the header that was found; *Sender details* on the Inbox check page shows for any mail whether it counts as newsletter. Note: discussion mailing lists also carry `List-Id` and therefore count as newsletters too.
 - **The first matching rule wins**, evaluated by rule number (lower number first).
 - **Groups = mailboxes, numbered:** every mailbox has a **number** (*Settings → General → Mailboxes*, column *No.*; in `config.yaml` the key `number`). The mailboxes are processed in this order, and rules, reminders and clean-up folders are listed and run mailbox by mailbox in this order – the number is shown in front of each group. **Rule numbers count per mailbox**: a new rule gets the highest number of its mailbox + step (the form follows a change of the mailbox), so every user sees a complete numbering for the mailboxes they may see. **Start and step** are set per mailbox (*Settings → General → Mailboxes*, columns *Start* and *Step*, default 10 / 10; in `config.yaml` `number_start` / `number_step`) and apply to rules and clean-up folders. **⇅ Renumber** in each mailbox group (rules and clean-up) numbers its entries start, start + step, … in their current order – the order does not change; for rules the history records it. On the first start of 3.2 the rules of every mailbox are numbered 10, 20, 30 … in their previous order (entry in the rule history; the order does not change). Inside a mailbox, reminders stay sorted by due date and clean-up folders by name.
+
+### Conditions
+
+- **Senders:** exact address, `*@company.com`, `@company.com` (incl. subdomains), `re:<regex>`, `name:<display name>` (wildcards allowed, e.g. `name:*Backup*`) or `*` for everyone.
+- **Keywords:** searched in subject, body or both; *any* (OR) or *all* (AND); regex with `re:`.
+- **Inbox tab:** *Focused and Other* (default), *Focused only* or *Other only* – see [Focused Inbox](#focused-inbox-focused--other) below.
+- **Attachments:** *with or without* (default), *only with attachments*, *only without attachments*, optionally **file name patterns** like `*.pdf; Rechnung*.xlsx; re:^INV-\d+` – at least one attachment has to match one pattern. Inline images do not count. The names are only read (one Graph request) when a rule with patterns gets that far. In detailed rules per sub-rule.
+- **Time:** only for mails received on chosen **weekdays** and/or within a **time window** (local time, `TZ`); a window ending before it starts runs over midnight, e.g. Mon–Fri 18:00–07:00 for out-of-hours mails. Applies to the whole rule in both modes.
+- **Only process if newsletter detected:** the rule then only applies to newsletters and bulk mails, recognised by the mail headers: `List-Unsubscribe` / `List-Unsubscribe-Post` (unsubscribe link – mandatory for bulk senders at Gmail, Yahoo and Microsoft), `List-Id`, `Precedence: bulk` or `list`, and the headers of mailing tools (Mailchimp, SendGrid, Salesforce Marketing Cloud, CleverReach, `X-Campaign…`). Sender and keywords still have to match (sender `*` = every newsletter); all other rules work as before. The headers are read only when such a rule gets that far for a mail (one extra Graph request). The log names the header that was found; *Sender details* on the Inbox check page shows for any mail whether it counts as newsletter. Note: discussion mailing lists also carry `List-Id` and therefore count as newsletters too.
+- **Simple or Detailed:** each rule is *Simple* (one set of senders and keywords, as described above) or *Detailed*. A detailed rule consists of several **sub-rules** – each with its own senders, keywords, "search in" and keyword logic – linked with **AND** / **OR**. **Brackets** group sub-rules and can contain further brackets (up to 4 levels, at most 20 sub-rules), so conditions like `((1 OR 2) AND (3 OR 4)) OR 5` are possible. In the form: *+ Sub-rule* and *+ Bracket* add elements, each bracket has its own AND/OR choice, *Remove bracket* deletes it with its content, *Unwrap* keeps the content; the formula is shown live and also in the rule list. Switching a rule to *Detailed* takes over its simple condition as sub-rule 1; switching back keeps the detailed condition for later. Inbox tab and the newsletter check apply to the whole rule in both modes.
+
+### Target folder, error folder and marking
+
+- **Target / error folder:** chosen from a list of the folders that exist in the rule's mailbox; switching the mailbox reloads the list. *New folder …* lets you enter a path that is created on first use. If the folder list cannot be loaded (e.g. missing permission), a text field appears instead.
+- **When moving: mark as read, categories, flag, importance:** under the target folder. Right before the mail is moved to the target folder MailRouter can mark it as read, add **Outlook categories** (existing ones stay; a category not yet defined in Outlook appears without colour), set a **flag** (without or with a due date *today + N days*) and the **importance** (low / normal / high). The importance is also set on the mails the rule sends – *send_mail*, *forward* and *reply* (also when the mail itself goes to the error folder). Not for mails that go to the error folder or are deleted. If this fails (it needs the same `Mail.ReadWrite` permission as moving), only a warning is logged and the mail is still moved.
+- **New folders in Outlook:** click **↻ Reload folders** – in the rule form (for that mailbox), on the Rules page or on the dashboard (all mailboxes). No restart needed. Otherwise the lists refresh by themselves after 5 minutes.
+- **Folder list depth:** *Settings → Processing* sets how many folder levels the lists show (default 10, 1–50). It only affects the lists – moving into deeper folders always works. If a folder was renamed or recreated in Outlook, MailRouter looks it up again automatically when moving fails.
+
+### Placeholders, search regex and link
+
 - **Placeholders** in subject and message: `{subject} {sender} {sender_name} {received} {preview} {body} {rule} {mailbox} {inbox_tab} {link} {appinstance}` (`{appinstance}` = name of the application, see Settings).
 - **Maximum length:** every placeholder – in rules and reminders – takes an optional maximum length after a colon: `{body:512}` inserts at most 512 characters; a longer value is cut and ends with “…”.
 - **Search regex** (optional, per rule): a regular expression searched in the mail text (not case-sensitive) – *Search regex in* chooses **Body** (default), **Subject** or **Subject + body** (subject, a line break, then the body; `\A` or `(?m)^` mark the start of the subject line); what it finds fills `{searchregex1}` … `{searchregex9}` for Teams, mail, forward, reply and webhook. Without groups each match is one value, with groups `( … )` the groups are the values (those of the first match, then of the next one …). Example: `Order (\d+) from (\S+)` on “Order 4711 from ACME” → `{searchregex1}` = 4711, `{searchregex2}` = ACME. Named groups `(?P<name> … )` additionally fill their own placeholder `{regex-name}` (value of the first match), e.g. `Order (?P<order>\d+)` → `{regex-order}`; for the executor they are also sent as `{param:regex-name}`. Placeholders without a value stay empty; `.` does not cross line breaks (use `[\s\S]` for that). *Try it on a sample text* in the rule form shows the result.
@@ -247,6 +279,8 @@ The old "Incoming Webhook" connectors (Office 365 connectors) were switched off 
   start are allowed (`s`: `.` also crosses line breaks).
 - **Link to the mail** (`{link}` and the *Open mail* button of Teams cards): with `MAILROUTER_BASE_URL` set it points to MailRouter (`/open/<mailbox>/<id>`), which looks up where the mail is *at the moment of the click* and forwards to Outlook on the web – so it still works after the rule moved the mail to its target folder (or to the error folder or Deleted Items). By default the Outlook deeplink **in the mailbox of the rule with the immutable ID** is used (`outlook.office.com/mail/<mailbox>/deeplink/read/<ID>`), which works for shared mailboxes and survives later moves; the user needs full access to that mailbox. Opening needs a MailRouter login that may see the mailbox. *Processed mails* has an **Open ↗** button per mail and, for administrators, a **link test** showing all link variants side by side – choose the one that works in your tenant there. Without `MAILROUTER_BASE_URL` that deeplink is put into the card directly (no MailRouter login needed, but the variant chosen in the link test does not apply).
 
+### Actions
+
 | Action | What happens | Needs |
 |---|---|---|
 | `send_mail` | send a new mail | Recipients, Subject |
@@ -265,6 +299,34 @@ The old "Incoming Webhook" connectors (Office 365 connectors) were switched off 
 *Advanced* takes additional parameters as JSON, e.g. `{"cc": ["boss@company.com"], "html": true}`, `{"reply_all": true}`, `{"from": "noreply@company.com"}` or `{"method": "PUT", "headers": {"X-Api-Key": "…"}}`.
 
 **Adding your own action:** create a file in `mailrouter/actions/` with a class that has `name`, `label`, `fields`, `validate()` and `run(ctx)`, decorate it with `@register` and import it in `actions/__init__.py` – it then shows up in the form automatically.
+
+### Hits, history and simulation
+
+- **Hits:** the rule list shows per rule how many mails it handled in the last 30 days, how many of them failed and when it last matched; filters *no hit in 30 days*, *never hit* and *actions failed*. Kept for 400 days independent of the processing history. The dashboard shows the hits per day.
+- **History:** every change to a rule (form, On/Off, duplicate, delete, import) is recorded with the user and the complete rule – *Rules → History* or at the bottom of the rule form. Pointing at a changed field shows old → new; **↺ Restore** brings back an earlier version or a deleted rule (the current version stays in the history). The last 5,000 changes are kept in `data/rule_history.jsonl`.
+- **Simulate:** *Rules → ▶ Simulate* reads the newest mails (up to 50) of the source folder completely – text, headers, attachment names – and shows which rule would match, what it would do and which other rules match too. Nothing is changed.
+
+### Focused Inbox ("Focused" / "Other")
+
+"Focused" and "Other" are **not separate folders** – they are two views of the same Inbox folder, distinguished by a property on each message. MailRouter reads the whole Inbox and therefore always processes both tabs.
+
+If mails in "Other" seem to be ignored, open **Inbox check**. The most common reasons are shown there per mail:
+- **Ignored – received before start date:** MailRouter only processes mails that arrived after its first start (or after `process_since`). Older mails can be processed with **⟳ Reprocess inbox** on the dashboard.
+- **No rule:** the mail was checked, but no rule matched (newsletters, for example, often come from senders no rule covers). It stays in the Inbox.
+- **Not processed yet:** it will be picked up in the next run.
+
+With the rule condition **Inbox tab** you can also treat the two tabs differently, e.g. delete status mails only in "Other".
+
+### How the sender is determined
+
+Graph does not always deliver a usable sender address in its `from` field – for some (mostly Exchange-internal) mails it contains an internal Exchange address (`/O=EXCHANGELABS/…`, "LegacyExchangeDN") or no address at all, although Outlook shows a sender. MailRouter therefore checks, in this order:
+
+1. Graph `from`
+2. Graph `sender`
+3. the internet headers `From`, `Sender`, `Return-Path` (read only when 1 and 2 give no address)
+4. an e-mail address used as display name – devices such as switches or scanners often send with an empty address but put their address into the name (e.g. `sw01@company.com`); then normal patterns like `*@company.com` match
+
+The display name is always kept and shown as "Name <address>" (or "Name (no address)"). On **Inbox check**, **Sender details** shows per mail what Graph returns (`from`, `sender`, `replyTo`, sender-related headers) and which address MailRouter uses. If no address can be found (Exchange-internal mails have no internet headers), match such senders by display name with `name:…`.
 
 ## Run commands on Windows (MailRouter Executor)
 
@@ -335,40 +397,6 @@ against replays, keep the clocks in sync), the answer signed too; on the executo
 `access.txt` (same format as here), a command allow list per client and no shell for the commands.
 Details: README of `mailrouter-executor`.
 
-## Focused Inbox ("Focused" / "Other")
-
-"Focused" and "Other" are **not separate folders** – they are two views of the same Inbox folder, distinguished by a property on each message. MailRouter reads the whole Inbox and therefore always processes both tabs.
-
-If mails in "Other" seem to be ignored, open **Inbox check**. The most common reasons are shown there per mail:
-- **Ignored – received before start date:** MailRouter only processes mails that arrived after its first start (or after `process_since`). Older mails can be processed with **⟳ Reprocess inbox** on the dashboard.
-- **No rule:** the mail was checked, but no rule matched (newsletters, for example, often come from senders no rule covers). It stays in the Inbox.
-- **Not processed yet:** it will be picked up in the next run.
-
-With the rule condition **Inbox tab** you can also treat the two tabs differently, e.g. delete status mails only in "Other".
-
-## How the sender is determined
-
-Graph does not always deliver a usable sender address in its `from` field – for some (mostly Exchange-internal) mails it contains an internal Exchange address (`/O=EXCHANGELABS/…`, "LegacyExchangeDN") or no address at all, although Outlook shows a sender. MailRouter therefore checks, in this order:
-
-1. Graph `from`
-2. Graph `sender`
-3. the internet headers `From`, `Sender`, `Return-Path` (read only when 1 and 2 give no address)
-4. an e-mail address used as display name – devices such as switches or scanners often send with an empty address but put their address into the name (e.g. `sw01@company.com`); then normal patterns like `*@company.com` match
-
-The display name is always kept and shown as "Name <address>" (or "Name (no address)"). On **Inbox check**, **Sender details** shows per mail what Graph returns (`from`, `sender`, `replyTo`, sender-related headers) and which address MailRouter uses. If no address can be found (Exchange-internal mails have no internet headers), match such senders by display name with `name:…`.
-
-## Folder clean-up
-
-Under **Clean-up** you pick, per mailbox, folders and an age: every mail received more than *N* days ago is deleted from that folder (optionally from all its subfolders too). The folders themselves are never deleted.
-
-- **How:** *Deleted Items* (default) – recoverable in Outlook; mails that already are in Deleted Items go to "Recover deleted items". *Permanently* – not restorable by the user.
-- **When:** once a day at the chosen hour (container time, `TZ` in `docker-compose.yml`). If the container was off at that time, the run is made up right after the start. A newly set up clean-up does **not** start right away – the first automatic run is at the next chosen hour, so you can check with *Preview* first.
-- **On demand:** *Run clean-up now* (all active folders) or 🗑 in a row (only that folder, also if it is disabled). *Preview* counts what would be deleted and changes nothing.
-- **Limit:** at most 5,000 mails per folder and run; a larger backlog is worked off over the following runs (or press the button again). Deleting uses Graph batching (20 mails per request).
-- **Order:** mailbox by mailbox (mailbox number), inside a mailbox by the running number **No.** of the folders – start and step per mailbox under *Settings → General → Mailboxes*, **⇅ Renumber** in the mailbox group numbers them anew in their current order.
-- *Pause* on the dashboard also holds back the daily clean-up; the buttons still work.
-- Results are shown per folder and in "Recent clean-up runs", and logged. Permissions: `Mail.ReadWrite` (already needed).
-
 ## Reminders
 
 Under **Reminders** you set up reminder mails for things with a due date – certificates, licences, contracts, maintenance. Each reminder belongs to one mailbox:
@@ -399,6 +427,30 @@ Under **Reminders** you set up reminder mails for things with a due date – cer
 - **Import:** *Import …* reads a CSV (`;` or `,`) or Excel file, one reminder per row. Columns (English or German): `mailbox`/`Postfach`, `name`, `customer`/`Kunde`, `due`/`Zieldatum` (DD.MM.YYYY or YYYY-MM-DD), `span`/`Zeitraum`, `send time`/`Uhrzeit`, `recipients`/`Empfänger` (addresses from the recipient list), optional `start`, `template`/`Vorlage` (name of a template available to the user – without it the default template) and `instructions`/`Anweisungen` (a former `text` column is taken as the instructions; `subject` and `format` columns are ignored and reported). Without a mailbox the user's only mailbox is used. Rows with errors are skipped and listed, the others imported. A sample file can be downloaded in the dialog.
 - **Permissions:** everybody sees only the reminders of their mailboxes. Administrators and power users create, change, disable and delete them (power users for their mailboxes).
 - Stored in `data/reminders.json` (with the send state). Sent mails, *Done* and changes are logged with `[mailbox]`; failed mails are logged as errors (→ error notification mail) and shown in the row.
+
+## Folder clean-up
+
+Under **Clean-up** you pick, per mailbox, folders and an age: every mail received more than *N* days ago is deleted from that folder (optionally from all its subfolders too). The folders themselves are never deleted.
+
+- **How:** *Deleted Items* (default) – recoverable in Outlook; mails that already are in Deleted Items go to "Recover deleted items". *Permanently* – not restorable by the user.
+- **When:** once a day at the chosen hour (container time, `TZ` in `docker-compose.yml`). If the container was off at that time, the run is made up right after the start. A newly set up clean-up does **not** start right away – the first automatic run is at the next chosen hour, so you can check with *Preview* first.
+- **On demand:** *Run clean-up now* (all active folders) or 🗑 in a row (only that folder, also if it is disabled). *Preview* counts what would be deleted and changes nothing.
+- **Limit:** at most 5,000 mails per folder and run; a larger backlog is worked off over the following runs (or press the button again). Deleting uses Graph batching (20 mails per request).
+- **Order:** mailbox by mailbox (mailbox number), inside a mailbox by the running number **No.** of the folders – start and step per mailbox under *Settings → General → Mailboxes*, **⇅ Renumber** in the mailbox group numbers them anew in their current order.
+- *Pause* on the dashboard also holds back the daily clean-up; the buttons still work.
+- Results are shown per folder and in "Recent clean-up runs", and logged. Permissions: `Mail.ReadWrite` (already needed).
+
+## E-mail notifications (logins, errors, daily status)
+
+Under **Settings → Notifications by e-mail** three notifications can be switched on, each with its own recipients (several separated by commas):
+
+- **Mail on every login** – successful and failed logins with user name, client address, method (password, Microsoft, emergency login) and reason. Passwords are never included.
+- **Mail on errors** – everything MailRouter logs as an error: failed actions, mailboxes that cannot be processed, failed clean-ups, invalid settings, …
+- **Daily status mail** – once a day at a chosen time to a chosen administrator (Microsoft accounts of administrators are offered in a list; any address can be typed). A short overview of the time since the last status mail: *✅ everything normal* or *⚠ needs attention* with the reason, then one line each for mails (processed / deleted / without rule / failed), reminders (sent / failed / overdue now), clean-up, logins, log (errors / warnings), the service state, and the three most frequent errors. If MailRouter was not running at the set time, the mail is sent when it runs again that day. *Send status mail now* sends it right away without changing the period of the next one.
+
+Mails name this MailRouter instance by the host of `MAILROUTER_BASE_URL` (e.g. *mailrouter.your-company.com*) and link to it; set `MAILROUTER_INSTANCE_NAME` in `.env` for another name. Without either, the container's host name is used (in Docker a cryptic ID).
+
+The mails are sent via Microsoft Graph from the chosen **sender mailbox** (one of the configured mailboxes; the app registration needs *Mail.Send* for it, as for rules). *Send test mail* checks it right away – with the saved settings. To avoid floods, events are collected and sent as one mail: logins at most every 30 seconds, errors at most every 2 minutes, and the same error at most once per hour (repeats are counted in the next mail). If sending fails, it is logged as a warning (not as an error, to avoid a loop).
 
 ## Monitoring with PRTG
 
@@ -463,5 +515,5 @@ python -m mailrouter -c data/config.yaml serve                 # web UI + servic
 python -m mailrouter -c data/config.yaml run --once --dry-run  # single dry run
 python -m mailrouter -c data/config.yaml check-rules
 python tools/demo_server.py /tmp/demo                          # demo with two simulated mailboxes (admin/demo)
-python -m pytest tests                                         # 212 tests
+python -m pytest tests                                         # test suite
 ```
