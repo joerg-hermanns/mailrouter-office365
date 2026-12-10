@@ -36,7 +36,7 @@ from ..rules import (ATTACHMENT, COND_MAX_DEPTH, COND_MAX_LEAVES, DELETE_MODES, 
                      normalize_entry, read_entries, read_table_entries, save_entries)
 from .. import numbering
 from .. import rule_history as rh
-from ..templating import PLACEHOLDERS, SEARCH_FLAGS, SEARCH_MAX, search_values
+from ..templating import PLACEHOLDERS, SEARCH_FLAGS, SEARCH_MAX, search_named, search_values
 from .. import access as acc
 from .. import notify as nt
 from ..sso import SsoClient, SsoError, SsoSettings
@@ -842,7 +842,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.post("/rules/regex-test")
     @login_required
     def rules_regex_test():
-        """Rule form: what the search regex finds in a sample text ({searchregex1} … 9)."""
+        """Rule form: what the search regex finds in a sample text ({regex-name}, {searchregex1} … 9)."""
         pattern = (request.form.get("pattern") or "").strip()[:1000]
         text = (request.form.get("text") or "")[:100_000]
         if not pattern:
@@ -851,7 +851,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
             re.compile(pattern, SEARCH_FLAGS)
         except re.error as exc:
             return jsonify(error=f"Invalid regular expression: {exc}", values=[])
-        return jsonify(error=None, values=search_values(pattern, text))
+        return jsonify(error=None, values=search_values(pattern, text), named=list(search_named(pattern, text).items()))   # list: keeps the order of the groups
 
     @app.route("/rules/export.json")
     @login_required

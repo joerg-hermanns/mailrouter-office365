@@ -634,6 +634,9 @@ def test_search_regex_in_rule_form_and_test(client, tmp_path):
     assert r.status_code == 200 and "invalid search regex" in r.get_data(as_text=True)
     t = client.post("/rules/regex-test", data={"_csrf": client.csrf, "pattern": r"#(\d+)",
                                                "text": "Ticket #12 and #34"}).get_json()
-    assert t == {"error": None, "values": ["12", "34"]}
+    assert t == {"error": None, "values": ["12", "34"], "named": []}
+    t = client.post("/rules/regex-test", data={"_csrf": client.csrf, "pattern": r"#(?P<ticket>\d+)( (?P<x>z))?",
+                                               "text": "Ticket #12 and #34"}).get_json()
+    assert t["named"] == [["ticket", "12"], ["x", ""]] and t["values"][:2] == ["12", ""]
     t = client.post("/rules/regex-test", data={"_csrf": client.csrf, "pattern": "(", "text": "x"}).get_json()
     assert t["error"].startswith("Invalid regular expression")

@@ -121,10 +121,28 @@ def search_values(pattern: str, text: str) -> list[str]:
     return [v.strip() for v in values[:SEARCH_MAX]]
 
 
+NAMED_PREFIX = "regex-"     # named group (?P<pid>…) -> {regex-pid}: the prefix rules out clashes with built-ins
+
+
+def search_named(pattern: str, text: str) -> dict[str, str]:
+    """{regex-NAME} for every named group (?P<NAME>…) of the search regex: its value in the FIRST match (empty if the
+    group did not take part or nothing matched). Keys without the prefix; [] for an invalid pattern."""
+    try:
+        rx = re.compile(pattern or "", SEARCH_FLAGS)
+    except re.error:
+        return {}
+    if not rx.groupindex:
+        return {}
+    m = rx.search(text or "")
+    return {n: ((m.group(n) or "").strip() if m else "") for n in sorted(rx.groupindex, key=rx.groupindex.get)}
+
+
 def search_context(pattern: str, text: str) -> dict[str, str]:
-    """{searchregex1 … 9}: the values found, the rest empty (an unused placeholder disappears from the text)."""
+    """{searchregex1 … 9}: the values found, the rest empty (an unused placeholder disappears from the text) – plus
+    {regex-NAME} for every named group of the pattern."""
     found = search_values(pattern, text)
-    return {name: (found[i] if i < len(found) else "") for i, name in enumerate(SEARCH_PLACEHOLDERS)}
+    return {**{name: (found[i] if i < len(found) else "") for i, name in enumerate(SEARCH_PLACEHOLDERS)},
+            **{NAMED_PREFIX + n: v for n, v in search_named(pattern, text).items()}}
 
 
 def context_for(mail: MailView, rule: Rule, mailbox: str = "") -> dict[str, str]:

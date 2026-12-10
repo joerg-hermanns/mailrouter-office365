@@ -2,6 +2,16 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 3.14.0 – 2026-12-10
+**Search regex: named groups become their own placeholders**
+- A named group `(?P<name>…)` in the search regex fills the placeholder `{regex-name}` – e.g. `(?P<pid>\d+)` →
+  `{regex-pid}`. The prefix rules out clashes with built-in placeholders. The value comes from the first match; a
+  group that did not take part (or no match) gives an empty value. Maximum length works too: `{regex-file:80}`.
+- For the *executor* action every named group is also sent as parameter, so `{param:regex-name}` (and
+  `MRX_PARAM_REGEX_NAME`) work on the executor without an *Extra JSON* entry; explicit `params` win.
+- `{searchregex1}` … `{searchregex9}` keep working unchanged (named groups count there as normal groups).
+- *Try it on a sample text* shows the named placeholders first.
+
 ## 3.13.0 – 2026-12-10
 **Monitoring: executors are checked regularly**
 - Every active executor is pinged regularly (same check as *Test*), in its own thread of the background service.

@@ -109,6 +109,15 @@ def test_run_sends_mail_and_params(monkeypatch):
     assert p["mail"]["subject"] == "Order 4711" and p["mail"]["internet_message_id"] == "<x@y>"
 
 
+def test_named_groups_are_sent_as_params(monkeypatch):
+    sent = {}
+    monkeypatch.setattr(ex, "call", lambda t, p, payload: (sent.update(payload) or
+                                                           (200, {"status": "finished", "exit_code": 0})))
+    ex.Executor().run(context({"search_regex": r"(?P<word>t\w+)(?P<none>z)?",
+                               "params": {"regex-none": "explicit", "q": "1"}, "send_eml": False}))
+    assert sent["params"] == {"regex-word": "text", "regex-none": "explicit", "q": "1"}   # explicit params win
+
+
 def test_run_without_eml_and_results(monkeypatch):
     answers = iter([(202, {"status": "started", "job_id": "J2"}),
                     (200, {"status": "finished", "exit_code": 2, "stderr": "boom", "job_id": "J3"}),

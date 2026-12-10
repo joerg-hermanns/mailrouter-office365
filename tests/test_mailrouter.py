@@ -408,6 +408,29 @@ def test_search_values():
     assert render("{searchregex1}/{searchregex3}.", ctx) == "4711/."                       # empty ones disappear
 
 
+def test_search_regex_named_groups():
+    from mailrouter.templating import search_context, search_named
+    pattern = (r"(?ms)^(?P<date>\d{4}-\d{2}-\d{2}) (?P<time>\d{2}:\d{2}:\d{2}) Event <(?P<event>[^>]+)> event occurred"
+               r"\s+(?:(?P<count>\d+) times)?(?:.*?^PID:\s*(?P<pid>\d+),\s*App:\s*(?P<app>.+?),\s*File:\s*(?P<file>.+?),"
+               r"\s*User:\s*(?P<user>[^\r\n]+?)\s*$)?(?:.*?^Program (?P<program>.+?) has been changed \((?P<reason>[^)]+)\))?")
+    text = ("2026-12-10 08:15:00 Event <Backup> event occurred\r\n3 times\r\n"
+            "PID: 4711, App: robocopy.exe, File: D:\\data\\a.txt, User: CORP\\svc\r\n"
+            "Program robocopy.exe has been changed (update)\r\n"
+            "2026-12-10 09:00:00 Event <Other> event occurred\r\n")
+    named = search_named(pattern, text)
+    assert named == {"date": "2026-12-10", "time": "08:15:00", "event": "Backup", "count": "3", "pid": "4711",
+                     "app": "robocopy.exe", "file": "D:\\data\\a.txt", "user": "CORP\\svc",
+                     "program": "robocopy.exe", "reason": "update"}            # first match only
+    ctx = search_context(pattern, text)
+    assert ctx["regex-pid"] == "4711" and ctx["searchregex1"] == "2026-12-10"   # numbered ones keep working
+    assert render("{regex-event} ({regex-user}) {regex-file:6} {regex-nope} {subject}", ctx) == \
+        "Backup (CORP\\svc) D:\\da… {regex-nope} {subject}"                  # unknown names stay untouched
+    assert search_named(pattern, "nothing")["pid"] == "" and search_named(r"(\d+)", "1") == {}
+    assert search_named("(?P<a>", "x") == {}
+    ctx = search_context(r"(?P<subject>\w+)", "hi")                                  # no clash with {subject}
+    assert ctx["regex-subject"] == "hi" and "subject" not in ctx
+
+
 def test_search_regex_fills_teams_mail_and_reply(tmp_path):
     header = CSV_HEADER + ";Search regex"
     body = "Order 4711 from ACME\nDelivery: 2026-12-24"

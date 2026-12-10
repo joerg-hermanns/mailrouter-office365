@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from typing import Callable, Mapping
 
-PATTERN = re.compile(r"\{(\w+)(?::(\d{1,6}))?\}")
+PATTERN = re.compile(r"\{(\w+(?:-\w+)*)(?::(\d{1,6}))?\}")     # names may contain "-" ({regex-pid})
 ELLIPSIS = "…"
 _DANGLING_HTML = re.compile(r"&[#\w]*$|<[^>]*$")      # a cut-off entity (&am…) or tag (<im…) at the end
 

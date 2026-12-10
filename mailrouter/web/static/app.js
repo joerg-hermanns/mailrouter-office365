@@ -50,7 +50,8 @@ const MR = (() => {
     regexTest();
   }
 
-  /* Rule form: try the search regex on a sample text – shows what {searchregex1} … would contain */
+  /* Rule form: try the search regex on a sample text – shows what {regex-name} (named groups) and {searchregex1} …
+     would contain */
   function regexTest() {
     const btn = document.getElementById('regex-test-btn');
     if (!btn) return;
@@ -63,8 +64,10 @@ const MR = (() => {
         const r = await post(btn.dataset.url, { pattern, text });
         if (r.error) { out.innerHTML = `<span class="pill err">error</span> ${esc(r.error)}`; return; }
         if (!r.values.length) { out.innerHTML = '<span class="pill warn">no match</span> all placeholders stay empty'; return; }
-        out.innerHTML = '<table class="regex-result">' + r.values.map((v, i) =>
-          `<tr><td><code>{searchregex${i + 1}}</code></td><td>${v === '' ? '<em class="muted">empty</em>' : esc(v)}</td></tr>`).join('') + '</table>';
+        const row = (name, v) => `<tr><td><code>{${esc(name)}}</code></td><td>${v === '' ? '<em class="muted">empty</em>' : esc(v)}</td></tr>`;
+        out.innerHTML = '<table class="regex-result">' +
+          (r.named || []).map(([n, v]) => row(`regex-${n}`, v)).join('') +
+          r.values.map((v, i) => row(`searchregex${i + 1}`, v)).join('') + '</table>';
       } catch (e) { out.textContent = 'Test failed: ' + e; }
     });
   }

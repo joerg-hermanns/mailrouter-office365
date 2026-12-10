@@ -229,7 +229,22 @@ The old "Incoming Webhook" connectors (Office 365 connectors) were switched off 
 - **Groups = mailboxes, numbered:** every mailbox has a **number** (*Settings → General → Mailboxes*, column *No.*; in `config.yaml` the key `number`). The mailboxes are processed in this order, and rules, reminders and clean-up folders are listed and run mailbox by mailbox in this order – the number is shown in front of each group. **Rule numbers count per mailbox**: a new rule gets the highest number of its mailbox + step (the form follows a change of the mailbox), so every user sees a complete numbering for the mailboxes they may see. **Start and step** are set per mailbox (*Settings → General → Mailboxes*, columns *Start* and *Step*, default 10 / 10; in `config.yaml` `number_start` / `number_step`) and apply to rules and clean-up folders. **⇅ Renumber** in each mailbox group (rules and clean-up) numbers its entries start, start + step, … in their current order – the order does not change; for rules the history records it. On the first start of 3.2 the rules of every mailbox are numbered 10, 20, 30 … in their previous order (entry in the rule history; the order does not change). Inside a mailbox, reminders stay sorted by due date and clean-up folders by name.
 - **Placeholders** in subject and message: `{subject} {sender} {sender_name} {received} {preview} {body} {rule} {mailbox} {inbox_tab} {link} {appinstance}` (`{appinstance}` = name of the application, see Settings).
 - **Maximum length:** every placeholder – in rules and reminders – takes an optional maximum length after a colon: `{body:512}` inserts at most 512 characters; a longer value is cut and ends with “…”.
-- **Search regex** (optional, per rule): a regular expression searched in the mail text (not case-sensitive); what it finds fills `{searchregex1}` … `{searchregex9}` for Teams, mail, forward, reply and webhook. Without groups each match is one value, with groups `( … )` the groups are the values (those of the first match, then of the next one …). Example: `Order (\d+) from (\S+)` on “Order 4711 from ACME” → `{searchregex1}` = 4711, `{searchregex2}` = ACME. Placeholders without a value stay empty; `.` does not cross line breaks (use `[\s\S]` for that). *Try it on a sample text* in the rule form shows the result.
+- **Search regex** (optional, per rule): a regular expression searched in the mail text (not case-sensitive); what it finds fills `{searchregex1}` … `{searchregex9}` for Teams, mail, forward, reply and webhook. Without groups each match is one value, with groups `( … )` the groups are the values (those of the first match, then of the next one …). Example: `Order (\d+) from (\S+)` on “Order 4711 from ACME” → `{searchregex1}` = 4711, `{searchregex2}` = ACME. Named groups `(?P<name> … )` additionally fill their own placeholder `{regex-name}` (value of the first match), e.g. `Order (?P<order>\d+)` → `{regex-order}`; for the executor they are also sent as `{param:regex-name}`. Placeholders without a value stay empty; `.` does not cross line breaks (use `[\s\S]` for that). *Try it on a sample text* in the rule form shows the result.
+
+  **Named groups** make longer patterns readable: every `(?P<name> … )` becomes the placeholder `{regex-name}` – the
+  prefix `regex-` means a group name can never clash with a built-in placeholder such as `{subject}` or `{link}`.
+  Group names consist of letters, digits and `_` (Python rules). The value comes from the **first** match of the
+  pattern; a group that did not take part in it (optional part missing) or no match at all gives an empty value.
+  Maximum length works as usual (`{regex-file:80}`). Named groups also count as normal groups for
+  `{searchregex1}` … `{searchregex9}`. Example:
+
+  ```
+  (?ms)^(?P<date>\d{4}-\d{2}-\d{2}) (?P<time>\d{2}:\d{2}:\d{2}) Event <(?P<event>[^>]+)>(?:.*?^PID:\s*(?P<pid>\d+))?
+  ```
+
+  on a mail with “2026-12-10 08:15:00 Event &lt;Backup&gt; …” and a line “PID: 4711” gives `{regex-date}` = 2026-12-10,
+  `{regex-time}` = 08:15:00, `{regex-event}` = Backup, `{regex-pid}` = 4711. Inline flags such as `(?ms)` at the
+  start are allowed (`s`: `.` also crosses line breaks).
 - **Link to the mail** (`{link}` and the *Open mail* button of Teams cards): with `MAILROUTER_BASE_URL` set it points to MailRouter (`/open/<mailbox>/<id>`), which looks up where the mail is *at the moment of the click* and forwards to Outlook on the web – so it still works after the rule moved the mail to its target folder (or to the error folder or Deleted Items). By default the Outlook deeplink **in the mailbox of the rule with the immutable ID** is used (`outlook.office.com/mail/<mailbox>/deeplink/read/<ID>`), which works for shared mailboxes and survives later moves; the user needs full access to that mailbox. Opening needs a MailRouter login that may see the mailbox. *Processed mails* has an **Open ↗** button per mail and, for administrators, a **link test** showing all link variants side by side – choose the one that works in your tenant there. Without `MAILROUTER_BASE_URL` that deeplink is put into the card directly (no MailRouter login needed, but the variant chosen in the link test does not apply).
 
 | Action | What happens | Needs |
@@ -305,7 +320,9 @@ MailRouter server must be in the executor's `access.txt`). Changes to `config.ya
 In the rule choose the action **executor**, the *Executor* (name from `executors:`) and the *Executor command* (a
 command name defined in the executor's `config.yaml` – MailRouter cannot send arbitrary command lines). Extra JSON:
 `{"params": {"queue": "{searchregex1}"}}` passes values to `{param:queue}` on the executor (MailRouter placeholders
-are filled in); `{"send_eml": false}` sends only the mail data without the `.eml`.
+are filled in). Named groups of the rule's search regex are sent automatically: `(?P<pid>…)` arrives as
+`{param:regex-pid}` (environment variable `MRX_PARAM_REGEX_PID`, and in `mail.json` under `params`) without an
+Extra JSON entry – an explicit entry with the same name wins; `{"send_eml": false}` sends only the mail data without the `.eml`.
 If the command ends with an exit code other than 0, times out or the executor is not reachable, the action fails
 and the mail goes to the error folder. Commands configured with `wait: false` count as successful once started.
 With **Ignore executor errors** (checkbox in the rule) a failing command does not stop the rule: the action counts as

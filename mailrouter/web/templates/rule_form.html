@@ -162,10 +162,12 @@
       <div data-field="message" class="span2 search-regex">
         <label>Search regex <small class="muted">(optional)</small>
           <input name="search_regex" value="{{ e.search_regex }}" class="mono" maxlength="1000" autocomplete="off"
-                 spellcheck="false" placeholder="e.g. Ticket[ #]+(\d+)  or  Order (\d+) from (\S+)"></label>
-        <small class="muted">Searched in the mail text (not case-sensitive). What it finds fills
-          <code>{searchregex1}</code> … <code>{searchregex{{ search_max }}}</code>: without groups each match, with
-          groups (…) the groups – of the first match, then of the next one. Placeholders without a value stay empty.</small>
+                 spellcheck="false" placeholder="e.g. Ticket[ #]+(?P&lt;ticket&gt;\d+)  or  Order (\d+) from (\S+)"></label>
+        <small class="muted">Searched in the mail text (not case-sensitive). Named groups
+          <code>(?P&lt;name&gt;…)</code> become the placeholder <code>{regex-name}</code> (value of the first match; for
+          an executor also <code>{param:regex-name}</code>). In addition <code>{searchregex1}</code> …
+          <code>{searchregex{{ search_max }}}</code>: without groups each match, with groups (…) the groups – of the
+          first match, then of the next one. Placeholders without a value stay empty.</small>
         <details class="regex-test">
           <summary>Try it on a sample text</summary>
           <textarea id="regex-sample" rows="4" placeholder="paste the text of a mail here"></textarea>
@@ -175,7 +177,8 @@
       </div>
     </div>
     <p class="small muted">Placeholders: {% for p in placeholders %}<code>{{ '{' ~ p ~ '}' }}</code> {% endfor %}
-      <code>{searchregex1}</code> … <code>{searchregex{{ search_max }}}</code><br>
+      <code>{searchregex1}</code> … <code>{searchregex{{ search_max }}}</code> and <code>{regex-name}</code> for each
+      named group <code>(?P&lt;name&gt;…)</code> of the search regex<br>
       Maximum length: <code>{body:512}</code> inserts at most 512 characters (a longer text is cut and ends with “…”).</p>
   </section>
 

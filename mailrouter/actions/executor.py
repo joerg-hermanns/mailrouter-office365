@@ -37,7 +37,7 @@ from requests.adapters import HTTPAdapter
 
 _Session = requests.Session      # own reference: the demo replaces requests.Session with a fake
 
-from ..templating import render
+from ..templating import NAMED_PREFIX, render, search_named
 from . import ActionContext, ActionError, register
 
 PATH = "/v1/execute"
@@ -284,7 +284,10 @@ class Executor:
         v = ctx.template_vars
         payload: dict = {
             "command": str(p.get("executor_command") or "").strip(),
-            "params": {str(k): render(str(val), v) for k, val in (p.get("params") or {}).items()},
+            # named groups of the search regex arrive as {param:NAME} too – explicit params win
+            "params": {**{NAMED_PREFIX + n: val for n, val in
+                          search_named(str(p.get("search_regex") or ""), ctx.mail.body).items()},
+                       **{str(k): render(str(val), v) for k, val in (p.get("params") or {}).items()}},
             "mail": {
                 "rule": ctx.rule.name,
                 "mailbox": v.get("mailbox"),
