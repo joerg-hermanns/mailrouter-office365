@@ -447,3 +447,16 @@ def test_max_length_in_actions(tmp_path):
                           [mail(subject="Invoice 4711", body="Please find the invoice attached")])
     assert proc.run_once().success == 1
     assert graph.sent == [(["boss@x.de"], "Invoic…", "Please find…")]
+
+
+def test_mails_sent_by_mailrouter_are_ignored(tmp_path):
+    looped = mail(id_="m2", subject="FW: Invoice 4711")
+    looped["internetMessageHeaders"] = [{"name": "X-MailRouter", "value": "forward; MailRouter 3.12.0"}]
+    proc, graph, http, store = run(tmp_path, ["yes;1;R;*;;;;forward;ap@x.de;;;;;Done;;"], [mail(), looped])
+    s1 = proc.run_once()
+    assert graph.folder["m1"] == "Done" and graph.folder["m2"] == "inbox"      # m2: no rule, not moved
+    assert len(graph.forwarded) == 1                                            # only the real mail
+    assert store.get("m2")["status"] == st.LOOP and s1.skipped == 1
+    assert any("sent by MailRouter" in d for d in s1.details)
+    s2 = proc.run_once()                                                        # settled: not checked again
+    assert s2.checked == 0 and len(graph.forwarded) == 1

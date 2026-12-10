@@ -417,6 +417,14 @@ PRTG takes the channel limits over when it creates a channel; change them in PRT
   - **Only new mails** that arrive after the restart.
   Skipped mails stay where they are and can still be processed with *Reprocess inbox*. The setting takes effect at the next start of the service ("catch up everything" applies immediately).
 - **Mails without a match** stay where they are and are not checked again; *Process again* (Processed mails) does that per mail.
+- **Loop protection:** every mail MailRouter sends – rule actions *send_mail*, *forward*, *reply*, reminders,
+  notifications, test mails – carries the header `X-MailRouter: <kind>; MailRouter <version>`. A mail with this header
+  in a watched mailbox is **never processed**: no rule, no action, it stays where it is; the log says
+  “sent by MailRouter … no rules applied to avoid a loop” and *Processed mails* shows *Ignored – sent by MailRouter*.
+  This also applies to a forward from one watched mailbox to another (and to mails of other MailRouter
+  installations). Forwards and replies are created as a draft with the header and then sent (Graph only accepts
+  custom headers when a message is created); should Graph ever refuse that, they are sent without the header and a
+  warning is logged once.
 - **Teams Workflows** answer with "202 Accepted". If the flow itself fails afterwards, MailRouter does not see it – only the run history in Power Automate does.
 - **Pause** survives restarts.
 - **Processing history** (the state database behind *Processed mails*) is kept for **365 days** by default – adjustable under *Settings → Processing history* (7–3650 days). Once a day older finished entries are removed and the file is compacted; the settings page shows the number of entries and the database size, and *Clean up history now* does it immediately. Entries whose move/delete is still pending are always kept. Mails received before the retention period are not checked against the rules any more (their history is gone), unless a full scan runs. The log file rotates by itself (5 × 5 MB).

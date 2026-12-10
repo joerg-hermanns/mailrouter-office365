@@ -11,6 +11,7 @@ from pathlib import Path
 
 # status values
 NO_MATCH = "no_match"            # no rule matched
+LOOP = "loop_ignored"            # sent by a MailRouter (header X-MailRouter) – ignored, stays where it is
 ACTION_OK = "action_ok"          # actions succeeded, moving/deleting still pending
 ACTION_FAILED = "action_failed"  # an action failed, moving to the error folder still pending
 DONE = "done"                    # succeeded + moved to the target folder
@@ -23,7 +24,7 @@ MAX_ATTEMPTS = 3                 # after this many unexpected errors a mail is l
 DELETE_SOFT = "::deleted (Deleted Items)"
 DELETE_HARD = "::permanently deleted"
 # states that may be removed by the retention clean-up (everything except a pending move/delete)
-PURGEABLE = ("no_match", "done", "deleted", "failed_moved", "error")
+PURGEABLE = ("no_match", "loop_ignored", "done", "deleted", "failed_moved", "error")
 
 _LEGACY_TARGETS = {"::gelöscht (Gelöschte Elemente)": DELETE_SOFT, "::endgültig gelöscht": DELETE_HARD}
 

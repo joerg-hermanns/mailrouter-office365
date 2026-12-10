@@ -11,7 +11,7 @@ from . import state as st
 from .actions import ActionContext, get_actions
 from .actions.teams import adaptive_card, post_card
 from .config import Config, MailboxConfig
-from .graph import GraphClient, GraphError
+from .graph import LOOP_HEADER, GraphClient, GraphError, has_loop_header
 from .rules import MailView, Rule, RuleSet, extract_sender, load_rules
 from .templating import context_for, mail_link
 from .branding import app_name
@@ -19,7 +19,7 @@ from .branding import app_name
 log = logging.getLogger(__name__)
 
 # final states: these mails are not touched again, even if they are (back) in the source folder
-SETTLED = {st.NO_MATCH, st.DONE, st.FAILED_MOVED, st.DELETED}
+SETTLED = {st.NO_MATCH, st.LOOP, st.DONE, st.FAILED_MOVED, st.DELETED}
 
 
 def is_settled(prev: dict | None, scan_started: str | None) -> bool:
@@ -332,7 +332,18 @@ class Processor:
                 stats.skipped += 1
             return
 
-        # 2) find a rule
+        # 2) mails sent by a MailRouter (own notification, forward, reply …) are never processed: no loops
+        sent_by = has_loop_header(mail.raw)
+        if sent_by:
+            stats.skipped += 1
+            stats.details.append(f"– ignored (sent by MailRouter: {sent_by}): {tag} {mail.sender} | {mail.subject}")
+            log.info("%s Ignored '%s' from %s – sent by MailRouter (%s: %s), no rules applied to avoid a loop",
+                     tag, mail.subject, mail.sender, LOOP_HEADER, sent_by)
+            if not self.dry_run:
+                self.store.set(mail.id, st.LOOP, **meta)
+            return
+
+        # 3) find a rule
         rule = rules.first_match(mail, box.address)
         if rule is None:
             stats.no_match += 1
@@ -358,7 +369,7 @@ class Processor:
                                  f"-> {', '.join(rule.actions)} -> {_label(target)}")
             return
 
-        # 3) run the actions (all must succeed); moving/deleting is the final step
+        # 4) run the actions (all must succeed); moving/deleting is the final step
         error = self._run_actions(mail, rule, box)
         try:
             self.store.record_hit(rule.id or rule.name, failed=error is not None)

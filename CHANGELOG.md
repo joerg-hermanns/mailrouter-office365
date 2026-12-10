@@ -2,6 +2,19 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 3.12.0 – 2026-12-10
+**Loop protection: mails sent by MailRouter are ignored**
+- Every mail MailRouter sends carries the header `X-MailRouter: <kind>; MailRouter <version>` (kind: send, forward,
+  reply, replyAll) – rule actions, reminders, notifications and test mails.
+- Forwards and replies are now created as a draft with the header (`createForward` / `createReply` /
+  `createReplyAll`) and then sent – Graph only accepts custom headers when a message is created. A failed send
+  removes the draft again. If Graph refuses the header (400), forwards/replies are sent the old way without it and a
+  warning is logged once.
+- A mail with this header in a watched mailbox is not processed at all: no rule, no action, it stays where it is and
+  is not checked again. Log: “Ignored … – sent by MailRouter (X-MailRouter: …), no rules applied to avoid a loop”;
+  *Processed mails* shows the new status *Ignored – sent by MailRouter*.
+- MailRouter now reads `internetMessageHeaders` with every mail it processes.
+
 ## 3.11.0 – 2026-12-09
 **Version and build date at start**
 - Every start logs version, build date and Python version, e.g.

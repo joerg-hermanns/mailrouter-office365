@@ -98,3 +98,66 @@ def test_folder_list_has_no_fixed_depth_limit():
 def test_folder_list_depth_is_configurable():
     c = _tree_client(6)
     assert c.list_folder_paths(max_depth=2) == ["Inbox", "Inbox/L2"]
+
+
+# ------------------------------------------------------------------ loop protection: X-MailRouter header
+def test_sent_mails_carry_loop_header(monkeypatch):
+    monkeypatch.setattr(g.GraphClient, "_loop_header_refused", False)
+    c = client([Resp(202, None),
+                Resp(201, {"id": "D1"}), Resp(202, None),          # createForward → send
+                Resp(201, {"id": "D2"}), Resp(202, None)])         # createReplyAll → send
+    c.send_mail(["a@b.de"], "S", "B")
+    c.forward_message("M1", ["c@d.de"], "fyi")
+    c.reply_message("M1", "thanks", reply_all=True)
+    calls = c.session.calls
+    send = calls[0][2]["json"]
+    assert send["message"]["internetMessageHeaders"][0]["name"] == "X-MailRouter"
+    assert send["message"]["internetMessageHeaders"][0]["value"].startswith("send; MailRouter ")
+    assert calls[1][1].endswith("/messages/M1/createForward")
+    fwd = calls[1][2]["json"]
+    assert fwd["comment"] == "fyi" and fwd["toRecipients"] == [{"emailAddress": {"address": "c@d.de"}}]
+    assert fwd["message"]["internetMessageHeaders"][0]["value"].startswith("forward; ")
+    assert calls[2][0] == "POST" and calls[2][1].endswith("/messages/D1/send")
+    assert calls[3][1].endswith("/messages/M1/createReplyAll")
+    assert calls[3][2]["json"]["comment"] == "thanks"
+    assert calls[3][2]["json"]["message"]["internetMessageHeaders"][0]["value"].startswith("replyAll; ")
+    assert calls[4][1].endswith("/messages/D2/send")
+
+
+def test_forward_without_header_if_graph_refuses_it(monkeypatch):
+    monkeypatch.setattr(g.GraphClient, "_loop_header_refused", False)
+    c = client([Resp(400, {"error": {"code": "ErrorInvalidProperty", "message": "internetMessageHeaders"}}),
+                Resp(202, None), Resp(202, None)])
+    c.forward_message("M1", ["c@d.de"])                     # refused → direct forward without the header
+    assert c.session.calls[0][1].endswith("/createForward")
+    assert c.session.calls[1][1].endswith("/messages/M1/forward") and "message" not in c.session.calls[1][2]["json"]
+    c.reply_message("M1", "x")                               # remembered: no second attempt with the header
+    assert len(c.session.calls) == 3 and c.session.calls[2][1].endswith("/messages/M1/reply")
+    monkeypatch.setattr(g.GraphClient, "_loop_header_refused", False)
+    c2 = client([Resp(403, {"error": {"code": "ErrorAccessDenied", "message": "no"}})])
+    try:
+        c2.forward_message("M1", ["c@d.de"])
+        raise AssertionError("403 must be raised")
+    except g.GraphError as exc:
+        assert exc.status == 403 and len(c2.session.calls) == 1
+
+
+def test_failed_send_removes_the_draft(monkeypatch):
+    monkeypatch.setattr(g.GraphClient, "_loop_header_refused", False)
+    c = client([Resp(201, {"id": "D1"}), Resp(403, {"error": {"code": "ErrorSendAsDenied", "message": "no"}}),
+                Resp(204, None)])
+    try:
+        c.reply_message("M1", "x")
+        raise AssertionError("must raise")
+    except g.GraphError:
+        pass
+    assert c.session.calls[2][0] == "DELETE" and c.session.calls[2][1].endswith("/messages/D1")
+
+
+def test_has_loop_header():
+    assert g.has_loop_header({"internetMessageHeaders": [{"name": "Received", "value": "x"},
+                                                         {"name": "x-mailrouter", "value": "forward; MailRouter 3.12.0"}]}) \
+        == "forward; MailRouter 3.12.0"
+    assert g.has_loop_header({"internetMessageHeaders": [{"name": "X-Mailer", "value": "Outlook"}]}) is None
+    assert g.has_loop_header({}) is None
+    assert "internetMessageHeaders" in g.MESSAGE_FIELDS

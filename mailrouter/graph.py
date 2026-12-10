@@ -25,8 +25,26 @@ WELL_KNOWN = {
 
 MESSAGE_FIELDS = (
     "id,internetMessageId,subject,from,sender,toRecipients,ccRecipients,"
-    "receivedDateTime,bodyPreview,body,hasAttachments,webLink,parentFolderId,inferenceClassification,categories"
+    "receivedDateTime,bodyPreview,body,hasAttachments,webLink,parentFolderId,inferenceClassification,categories,"
+    "internetMessageHeaders"
 )
+
+# Every mail MailRouter sends, forwards or replies with carries this header – a mail with it in a watched mailbox is
+# ignored (no rules), so MailRouter can never answer or forward its own mails in a loop.
+LOOP_HEADER = "X-MailRouter"
+
+
+def loop_header(kind: str) -> list[dict]:
+    from . import __version__
+    return [{"name": LOOP_HEADER, "value": f"{kind}; MailRouter {__version__}"}]
+
+
+def has_loop_header(msg: dict) -> str | None:
+    """The value of the X-MailRouter header if the mail was sent by a MailRouter, otherwise None."""
+    for h in msg.get("internetMessageHeaders") or []:
+        if str(h.get("name") or "").strip().lower() == LOOP_HEADER.lower():
+            return str(h.get("value") or "").strip() or "yes"
+    return None
 
 
 class GraphError(Exception):
@@ -282,18 +300,52 @@ class GraphClient:
             message["attachments"] = attachments
         if cc:
             message["ccRecipients"] = [{"emailAddress": {"address": a}} for a in cc]
+        message["internetMessageHeaders"] = loop_header("send")
         user = f"/users/{sender}" if sender else self._user
         self.request("POST", f"{user}/sendMail", json={"message": message, "saveToSentItems": True})
 
     def forward_message(self, message_id: str, to: list[str], comment: str = "") -> None:
-        self.request("POST", f"{self._user}/messages/{message_id}/forward", json={
+        self._send_with_loop_header(message_id, "forward", {
             "comment": comment,
             "toRecipients": [{"emailAddress": {"address": a}} for a in to],
         })
 
     def reply_message(self, message_id: str, comment: str, reply_all: bool = False) -> None:
-        action = "replyAll" if reply_all else "reply"
-        self.request("POST", f"{self._user}/messages/{message_id}/{action}", json={"comment": comment})
+        self._send_with_loop_header(message_id, "replyAll" if reply_all else "reply", {"comment": comment})
+
+    _loop_header_refused = False
+
+    def _send_with_loop_header(self, message_id: str, action: str, body: dict) -> None:
+        """forward / reply / replyAll with the X-MailRouter header. Graph only takes custom headers when a message
+        is created, so a draft is created with the header (createForward / createReply / createReplyAll) and then
+        sent. Should Graph refuse that (400), the direct action without the header is used from then on – sending
+        must not fail because of the loop protection."""
+        base = f"{self._user}/messages/{message_id}"
+        if not GraphClient._loop_header_refused:
+            create = "create" + action[0].upper() + action[1:]
+            try:
+                draft = self.request("POST", f"{base}/{create}",
+                                     json={**body, "message": {"internetMessageHeaders": loop_header(action)}}) or {}
+            except GraphError as exc:
+                if exc.status != 400:
+                    raise
+                GraphClient._loop_header_refused = True
+                log.warning("Graph refused the %s header for %s (%s) – forwards/replies are sent without it from "
+                            "now on, the loop protection does not cover them", LOOP_HEADER, action, exc)
+            else:
+                draft_id = draft.get("id")
+                if not draft_id:
+                    raise GraphError(f"{create}: Graph returned no draft id")
+                try:
+                    self.request("POST", f"{self._user}/messages/{draft_id}/send")
+                except GraphError:
+                    try:                                     # do not leave a half-done draft behind
+                        self.request("DELETE", f"{self._user}/messages/{draft_id}")
+                    except GraphError:
+                        pass
+                    raise
+                return
+        self.request("POST", f"{base}/{action}", json=body)
 
     def delete_message(self, message_id: str) -> None:
         """Move to 'Deleted Items' – recoverable in Outlook."""

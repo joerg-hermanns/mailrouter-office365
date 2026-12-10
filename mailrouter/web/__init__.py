@@ -61,6 +61,7 @@ STATUS_LABELS = {
     st.DELETED: ("Deleted", "ok"),
     st.FAILED_MOVED: ("Error", "err"),
     st.NO_MATCH: ("No rule", "muted"),
+    st.LOOP: ("Ignored – sent by MailRouter", "muted"),
     st.ACTION_OK: ("Move pending", "warn"),
     st.ACTION_FAILED: ("Error, move pending", "err"),
     st.ERROR: ("Could not be read", "err"),
