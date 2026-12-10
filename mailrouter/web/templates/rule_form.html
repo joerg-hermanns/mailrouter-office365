@@ -163,13 +163,18 @@
         <label>Search regex <small class="muted">(optional)</small>
           <input name="search_regex" value="{{ e.search_regex }}" class="mono" maxlength="1000" autocomplete="off"
                  spellcheck="false" placeholder="e.g. Ticket[ #]+(?P&lt;ticket&gt;\d+)  or  Order (\d+) from (\S+)"></label>
-        <small class="muted">Searched in the mail text (not case-sensitive). Named groups
+        <label>Search regex in
+          <select name="search_regex_in">{% for k, v in search_regex_in.items() %}<option value="{{ k }}" {{ 'selected' if (e.search_regex_in or 'body') == k }}>{{ v }}</option>{% endfor %}</select></label>
+        <small class="muted">Searched in the body, the subject or both (not case-sensitive) – with
+          <em>Subject + body</em> the text is the subject, a line break, then the body, so <code>(?m)^</code> or
+          <code>\A</code> marks the start of the subject line. Named groups
           <code>(?P&lt;name&gt;…)</code> become the placeholder <code>{regex-name}</code> (value of the first match; for
           an executor also <code>{param:regex-name}</code>). In addition <code>{searchregex1}</code> …
           <code>{searchregex{{ search_max }}}</code>: without groups each match, with groups (…) the groups – of the
           first match, then of the next one. Placeholders without a value stay empty.</small>
         <details class="regex-test">
           <summary>Try it on a sample text</summary>
+          <input id="regex-sample-subject" placeholder="subject of the mail (used with Subject / Subject + body)">
           <textarea id="regex-sample" rows="4" placeholder="paste the text of a mail here"></textarea>
           <div class="btns"><button type="button" class="btn small" id="regex-test-btn" data-url="{{ url_for('rules_regex_test') }}">Test</button></div>
           <div id="regex-test-out" class="small" aria-live="polite"></div>

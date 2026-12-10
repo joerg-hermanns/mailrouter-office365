@@ -638,5 +638,13 @@ def test_search_regex_in_rule_form_and_test(client, tmp_path):
     t = client.post("/rules/regex-test", data={"_csrf": client.csrf, "pattern": r"#(?P<ticket>\d+)( (?P<x>z))?",
                                                "text": "Ticket #12 and #34"}).get_json()
     assert t["named"] == [["ticket", "12"], ["x", ""]] and t["values"][:2] == ["12", ""]
+    for where, values in (("subject", ["1"]), ("subject+body", ["1", "12", "34"]), ("body", ["12", "34"])):
+        t = client.post("/rules/regex-test", data={"_csrf": client.csrf, "pattern": r"#(\d+)", "where": where,
+                                                   "subject": "Re: #1", "text": "Ticket #12 and #34"}).get_json()
+        assert t["values"] == values, where
+    form2 = {**form, "search_regex_in": "subject+body"}
+    assert client.post(f"/rules/{e['id']}", data=form2).status_code == 302
+    assert read_entries(tmp_path / "rules.json")[0]["search_regex_in"] == "subject+body"
+    assert 'value="subject+body" selected' in client.get(f"/rules/{e['id']}").get_data(as_text=True)
     t = client.post("/rules/regex-test", data={"_csrf": client.csrf, "pattern": "(", "text": "x"}).get_json()
     assert t["error"].startswith("Invalid regular expression")

@@ -101,6 +101,15 @@ SEARCH_PLACEHOLDERS = [f"searchregex{i}" for i in range(1, SEARCH_MAX + 1)]
 SEARCH_FLAGS = re.IGNORECASE | re.MULTILINE
 
 
+def search_text(mail, where: str = "body") -> str:
+    """The text the search regex looks at: body (default), subject, or subject + line break + body."""
+    if where == "subject":
+        return mail.subject or ""
+    if where == "subject+body":
+        return f"{mail.subject or ''}\n{mail.body or ''}"
+    return mail.body or ""
+
+
 def search_values(pattern: str, text: str) -> list[str]:
     """The values the search regex finds in `text` – at most SEARCH_MAX.
 
@@ -158,7 +167,8 @@ def context_for(mail: MailView, rule: Rule, mailbox: str = "") -> dict[str, str]
         "inbox_tab": mail.inbox_tab,
         "link": mail_link(mail, mailbox),
         "appinstance": app_name(),
-        **search_context(str(rule.params.get("search_regex") or ""), mail.body),
+        **search_context(str(rule.params.get("search_regex") or ""),
+                         search_text(mail, str(rule.params.get("search_regex_in") or "body"))),
     }
 
 

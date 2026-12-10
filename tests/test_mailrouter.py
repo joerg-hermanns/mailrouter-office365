@@ -447,6 +447,20 @@ def test_search_regex_fills_teams_mail_and_reply(tmp_path):
     assert "Order 4711" in card and "Customer ACME" in card
 
 
+def test_search_regex_in_subject(tmp_path):
+    header = CSV_HEADER + ";Search regex;Search regex in"
+    rows = ['yes;1;Orders;*;;;;send_mail;boss@x.de;Order {searchregex1} {regex-c};x;IT;;Done;;;'
+            r'(?s)Order (\d+)(?:.*?Customer (?P<c>\w+))?;' + where for where in ("subject", "subject+body", "", "body")]
+    for i, (row, expected) in enumerate(zip(rows, ["Order 1 ", "Order 1 ACME", "Order 2 ACME", "Order 2 ACME"])):
+        (tmp_path / str(i)).mkdir()
+        proc, graph, _, _ = run(tmp_path / str(i), [row], [mail(subject="Order 1", body="Order 2, Customer ACME")],
+                                header=header)
+        assert proc.run_once().success == 1
+        assert graph.sent[0][1] == expected, (row, graph.sent[0][1])
+    rs = load_rules(write_csv(tmp_path, "yes;1;R;*;;;;move;;;;;;Done;;;x;nowhere", header=header), get_actions())
+    assert rs.errors and "search regex in 'nowhere' unknown" in str(rs.errors)
+
+
 def test_invalid_search_regex_is_reported(tmp_path):
     rs = load_rules(write_csv(tmp_path, "yes;1;R;*;;;;move;;;;;;Done;;;(unclosed",
                               header=CSV_HEADER + ";Search regex"), get_actions())

@@ -54,6 +54,7 @@ COLUMNS = {
     "flag days": "flag_days", "importance": "importance",
     "extra json": "extra", "extra_json": "extra",
     "search regex": "search_regex", "search_regex": "search_regex",
+    "search regex in": "search_regex_in", "search_regex_in": "search_regex_in",
 }
 # Excel export: field -> column header
 HEADERS = {
@@ -65,6 +66,7 @@ HEADERS = {
     "executor_ignore_errors": "Executor ignore errors",
     "target_folder": "Target folder", "error_folder": "Error folder", "mailbox": "Mailbox",
     "delete_mode": "Delete mode", "extra": "Extra JSON", "search_regex": "Search regex",
+    "search_regex_in": "Search regex in",
 }
 
 TRUE_VALUES = {"yes", "y", "x", "1", "true", "on", "active", "ja", "j", "wahr", "aktiv"}
@@ -73,6 +75,8 @@ SEARCH_IN = {"subject": ("subject",), "body": ("body",), "subject+body": ("subje
 SEARCH_IN_ALIASES = {"": "subject+body", "both": "subject+body", "betreff": "subject", "text": "body",
                      "betreff+text": "subject+body", "beides": "subject+body"}
 SEARCH_IN_LABELS = {"subject+body": "Subject and body", "subject": "Subject only", "body": "Body only"}
+# where the search regex looks – default "body" (as before 3.15.0); "subject+body" = subject, line break, body
+SEARCH_REGEX_IN_LABELS = {"body": "Body", "subject": "Subject", "subject+body": "Subject + body"}
 
 KEYWORD_LOGIC = {"ANY": "at least one keyword (OR)", "ALL": "all keywords (AND)"}
 KEYWORD_LOGIC_ALIASES = {"EINE": "ANY", "ALLE": "ALL", "OR": "ANY", "AND": "ALL"}
@@ -579,6 +583,7 @@ def new_entry(**overrides: Any) -> dict:
         "mode": "simple", "condition": None,
         "attachment": "any", "attachment_names": [], "days": [], "time_from": "", "time_to": "",
         "categories": [], "flag": "", "flag_days": 0, "importance": "", "search_regex": "",
+        "search_regex_in": "body",
     }
     entry.update(overrides)
     return entry
@@ -613,6 +618,8 @@ def normalize_entry(raw: dict) -> dict:
 
     search = str(raw.get("search_in") or "").strip().lower().replace(" ", "")
     e["search_in"] = SEARCH_IN_ALIASES.get(search, search)
+    where = str(raw.get("search_regex_in") or "").strip().lower().replace(" ", "")
+    e["search_regex_in"] = "body" if not where else SEARCH_IN_ALIASES.get(where, where)
     logic = str(raw.get("keyword_logic") or "ANY").strip().upper()
     e["keyword_logic"] = KEYWORD_LOGIC_ALIASES.get(logic, logic)
     tab = str(raw.get("inbox_tab") or "").strip().lower()
@@ -715,10 +722,12 @@ def entry_to_rule(e: dict, index: int, known_actions: dict[str, Any],
             re.compile(e["search_regex"])
         except re.error as exc:
             problems.append(f"invalid search regex '{e['search_regex']}': {exc}")
+    if e.get("search_regex_in", "body") not in SEARCH_REGEX_IN_LABELS:
+        problems.append(f"search regex in '{e['search_regex_in']}' unknown (body / subject / subject+body)")
     params: dict[str, Any] = {k: e.get(k, "") for k in ("recipients", "subject", "message", "teams_webhook",
                                                         "webhook_url", "executor", "executor_command",
                                                         "executor_ignore_errors",
-                                                        "search_regex")}
+                                                        "search_regex", "search_regex_in")}
     if isinstance(e["extra"], dict):
         params.update(e["extra"])
     else:

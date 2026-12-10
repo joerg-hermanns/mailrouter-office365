@@ -59,9 +59,11 @@ const MR = (() => {
     btn.addEventListener('click', async () => {
       const pattern = document.querySelector('input[name=search_regex]').value;
       const text = document.getElementById('regex-sample').value;
+      const subject = document.getElementById('regex-sample-subject').value;
+      const where = document.querySelector('select[name=search_regex_in]').value;
       out.textContent = '…';
       try {
-        const r = await post(btn.dataset.url, { pattern, text });
+        const r = await post(btn.dataset.url, { pattern, text, subject, where });
         if (r.error) { out.innerHTML = `<span class="pill err">error</span> ${esc(r.error)}`; return; }
         if (!r.values.length) { out.innerHTML = '<span class="pill warn">no match</span> all placeholders stay empty'; return; }
         const row = (name, v) => `<tr><td><code>{${esc(name)}}</code></td><td>${v === '' ? '<em class="muted">empty</em>' : esc(v)}</td></tr>`;

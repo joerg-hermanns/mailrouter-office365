@@ -2,6 +2,15 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 3.15.0 – 2026-12-10
+**Search regex: also in the subject**
+- New setting *Search regex in* next to the search regex: *Body* (default, as before), *Subject* or
+  *Subject + body*. With *Subject + body* the regex sees the subject, a line break and then the body – `\A` or
+  `(?m)^` mark the start of the subject line.
+- Applies to `{searchregex1}` … `{searchregex9}`, `{regex-name}` and the parameters sent to an executor.
+- *Try it on a sample text* has a field for a sample subject and uses the chosen setting.
+- Table import/export: column *Search regex in* (`body`, `subject`, `subject+body`; empty = body).
+
 ## 3.14.0 – 2026-12-10
 **Search regex: named groups become their own placeholders**
 - A named group `(?P<name>…)` in the search regex fills the placeholder `{regex-name}` – e.g. `(?P<pid>\d+)` →
