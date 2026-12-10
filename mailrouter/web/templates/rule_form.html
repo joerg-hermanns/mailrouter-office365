@@ -133,6 +133,26 @@
       {% endfor %}
     </div>
 
+    <details class="more mt" id="limits-box" {{ 'open' if e.limits and e.limits.values()|selectattr('enabled')|list }}>
+      <summary>Limits <span class="muted">– optional: at most N per X minutes for this rule</span></summary>
+      <div class="limit-rows">
+        {% for a in limited_actions %}{% set lim = e.limits.get(a, {}) %}
+        <div class="limit-row" data-limit-action="{{ a }}">
+          <label class="check"><input type="checkbox" name="limit_{{ a }}_on" {{ 'checked' if lim.enabled }}>
+            <strong>{{ a }}</strong></label>
+          <span class="inline-field">at most <input type="number" name="limit_{{ a }}_max" class="inline-num" min="1"
+                max="{{ limit_defaults.max_max }}" value="{{ lim.max or limit_defaults.max }}"> per
+            <input type="number" name="limit_{{ a }}_minutes" class="inline-num" min="1"
+                   max="{{ limit_defaults.minutes_max }}" value="{{ lim.minutes or limit_defaults.minutes }}"> minutes</span>
+        </div>
+        {% endfor %}
+      </div>
+      <small class="muted">Counted per rule and action over the last X minutes (e.g. 10 per 60 → not more than 10
+        forwards in any hour). When the limit is reached the action is skipped and a warning is logged – the other
+        actions run, the mail is still moved or deleted and the rule hit is counted as usual. Only the actions chosen
+        above are shown; up to {{ limit_defaults.minutes_max }} minutes (7 days).</small>
+    </details>
+
     <div class="grid cols2 action-fields mt">
       <label data-field="recipients">Recipients <input name="recipients" value="{{ e.recipients|join('; ') }}" placeholder="a@company.com; b@company.com"></label>
       <label data-field="teams_webhook">Teams channel

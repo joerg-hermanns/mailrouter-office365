@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 
@@ -12,7 +13,7 @@ from .actions import ActionContext, get_actions
 from .actions.teams import adaptive_card, post_card
 from .config import Config, MailboxConfig
 from .graph import LOOP_HEADER, GraphClient, GraphError, has_loop_header
-from .rules import MailView, Rule, RuleSet, extract_sender, load_rules
+from .rules import LIMIT_MINUTES_MAX, LIMITED_ACTIONS, MailView, Rule, RuleSet, extract_sender, load_rules
 from .templating import context_for, mail_link
 from .branding import app_name
 
@@ -180,6 +181,7 @@ class Processor:
         removed = self.store.purge(cutoff.isoformat())
         try:
             self.store.purge_rule_stats()
+            self.store.purge_action_log(time.time() - LIMIT_MINUTES_MAX * 60)
         except Exception as exc:
             log.warning("Old rule statistics could not be removed: %s", exc)
         # never look at mails again that were received before the cutoff – their history may be gone now
@@ -388,7 +390,8 @@ class Processor:
             self.store.set(mail.id, st.ACTION_OK, rule=rule.name, target=target, **meta)
             self._finish(box, mail, target, st.DONE, stats)
             stats.success += 1
-            stats.details.append(f"✓ {rule.name}: {tag} {mail.sender} | {mail.subject} -> {_label(target)}")
+            limited = f" (limit reached, skipped: {', '.join(self._limited)})" if self._limited else ""
+            stats.details.append(f"✓ {rule.name}: {tag} {mail.sender} | {mail.subject} -> {_label(target)}{limited}")
         else:
             err_folder = rule.error_folder or box.error
             self.store.set(mail.id, st.ACTION_FAILED, rule=rule.name, target=err_folder, error=error, **meta)
@@ -401,14 +404,25 @@ class Processor:
         ctx = ActionContext(mail=mail, rule=rule, graph=box.graph, config=self.config,
                             template_vars=context_for(mail, rule, box.address), http=self.http)
         done: list[str] = []
+        self._limited = []
+        key = rule.id or rule.name
         for name in rule.actions:
             action = self.actions[name]
             if getattr(action, "terminal", False):
                 continue  # e.g. delete – happens in _finish
+            limit = (rule.limits or {}).get(name)
+            if limit and self._limit_reached(key, name, limit, rule, box):
+                self._limited.append(name)
+                continue                                     # counts as done – moving / deleting still happens
             try:
                 result = action.run(ctx)
                 log.info("[%s]   ✓ %s: %s", box.address, name, result)
                 done.append(name)
+                if name in LIMITED_ACTIONS:
+                    try:
+                        self.store.record_action(key, name)
+                    except Exception as exc:  # noqa: BLE001 – the limit must never break processing
+                        log.warning("Rate limit counter could not be updated: %s", exc)
             except Exception as exc:
                 msg = f"action '{name}' failed: {exc}"
                 if done:
@@ -416,6 +430,22 @@ class Processor:
                 log.error("[%s]   ✗ %s", box.address, msg)
                 return msg
         return None
+
+    _limited: list[str] = []
+
+    def _limit_reached(self, key: str, name: str, limit: tuple[int, int], rule: Rule, box: Box) -> bool:
+        """"At most <max> per <minutes> minutes" for this action of this rule (sliding window)."""
+        max_count, minutes = limit
+        try:
+            used = self.store.count_actions(key, name, time.time() - minutes * 60)
+        except Exception as exc:  # noqa: BLE001 – without the counter the action runs
+            log.warning("Rate limit for %s could not be checked: %s", name, exc)
+            return False
+        if used < max_count:
+            return False
+        log.warning("[%s]   ⏸ %s skipped – limit of rule '%s' reached (%d of max. %d in %d min); the mail is still "
+                    "moved", box.address, name, rule.name, used, max_count, minutes)
+        return True
 
     def _finish(self, box: Box, mail: MailView, target: str, final_status: str, stats: RunStats,
                 error: str | None = None) -> None:

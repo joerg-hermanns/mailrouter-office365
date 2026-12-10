@@ -1,5 +1,5 @@
 """MailRouter – rule-based processing of Office 365 mailboxes via Microsoft Graph."""
-__version__ = "3.16.1"
+__version__ = "3.17.0"
 
 BUILD_FILE = "BUILD_DATE"        # written by the Dockerfile at build time (UTC, ISO 8601)
 

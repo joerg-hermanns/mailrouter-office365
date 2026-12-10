@@ -38,6 +38,15 @@ const MR = (() => {
       tw.dataset.required = deletes ? '0' : '1';
       tw.querySelector('.fp-select').required = !deletes && !tw.querySelector('.fp-select').classList.contains('hidden');
       document.getElementById('delete-note').classList.toggle('hidden', !deletes);
+      const chosen = new Set(boxes.filter((b) => b.checked).map((b) => b.value));
+      let anyLimit = false;
+      document.querySelectorAll('[data-limit-action]').forEach((row) => {
+        const show = chosen.has(row.dataset.limitAction);
+        row.classList.toggle('hidden', !show);
+        anyLimit = anyLimit || show;
+      });
+      const lb = document.getElementById('limits-box');
+      if (lb) lb.classList.toggle('hidden', !anyLimit);
       document.querySelectorAll('.action-fields [data-field]').forEach((el) => {
         const inp = el.querySelector('input,textarea');
         const filled = inp && (inp.type === 'checkbox' ? inp.checked : inp.value.trim() !== '');
@@ -951,6 +960,9 @@ const MR = (() => {
         return b(a);
       });
       if (shown.length) out.push(`<div class="sum-line"><span class="sum-key">Then</span> ${shown.join(', ')}</div>`);
+      const lims = acts.filter((a) => form.querySelector(`input[name=limit_${a}_on]`)?.checked).map((a) =>
+        `${b(a)} max. ${esc(val(`limit_${a}_max`))} per ${esc(val(`limit_${a}_minutes`))} min`);
+      if (lims.length) out.push(`<div class="sum-line small"><span class="sum-key">Limit</span> ${lims.join(', ')}</div>`);
       // where the mail ends up
       let fin;
       if (acts.includes('delete')) fin = `<b>delete</b> the mail (${esc(optText('delete_mode'))})`;

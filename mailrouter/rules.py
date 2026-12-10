@@ -55,6 +55,7 @@ COLUMNS = {
     "extra json": "extra", "extra_json": "extra",
     "search regex": "search_regex", "search_regex": "search_regex",
     "search regex in": "search_regex_in", "search_regex_in": "search_regex_in",
+    "limits": "limits",
 }
 # Excel export: field -> column header
 HEADERS = {
@@ -66,7 +67,7 @@ HEADERS = {
     "executor_ignore_errors": "Executor ignore errors",
     "target_folder": "Target folder", "error_folder": "Error folder", "mailbox": "Mailbox",
     "delete_mode": "Delete mode", "extra": "Extra JSON", "search_regex": "Search regex",
-    "search_regex_in": "Search regex in",
+    "search_regex_in": "Search regex in", "limits": "Limits",
 }
 
 TRUE_VALUES = {"yes", "y", "x", "1", "true", "on", "active", "ja", "j", "wahr", "aktiv"}
@@ -75,6 +76,12 @@ SEARCH_IN = {"subject": ("subject",), "body": ("body",), "subject+body": ("subje
 SEARCH_IN_ALIASES = {"": "subject+body", "both": "subject+body", "betreff": "subject", "text": "body",
                      "betreff+text": "subject+body", "beides": "subject+body"}
 SEARCH_IN_LABELS = {"subject+body": "Subject and body", "subject": "Subject only", "body": "Body only"}
+# Rate limits per rule and action: "at most <max> per <minutes> minutes". Moving / deleting and the hit counter are
+# never limited – a limited action is skipped (warning in the log) and the mail goes on as if it had succeeded.
+LIMITED_ACTIONS = ("send_mail", "forward", "reply", "teams", "webhook", "executor")
+LIMIT_MAX_MIN, LIMIT_MAX_MAX, LIMIT_MAX_DEFAULT = 1, 10000, 10
+LIMIT_MINUTES_MIN, LIMIT_MINUTES_MAX, LIMIT_MINUTES_DEFAULT = 1, 10080, 60          # up to 7 days
+
 # where the search regex looks – default "body" (as before 3.15.0); "subject+body" = subject, line break, body
 SEARCH_REGEX_IN_LABELS = {"body": "Body", "subject": "Subject", "subject+body": "Subject + body"}
 
@@ -144,6 +151,7 @@ class Rule:
     flag: str = ""                                       # "" / flagged / due
     flag_days: int = 0                                   # due date = day of processing + n days
     importance: str = ""                                 # "" / low / normal / high
+    limits: dict = field(default_factory=dict)           # action -> (max, minutes) – only switched-on limits
 
     @property
     def marks(self) -> bool:
@@ -583,7 +591,7 @@ def new_entry(**overrides: Any) -> dict:
         "mode": "simple", "condition": None,
         "attachment": "any", "attachment_names": [], "days": [], "time_from": "", "time_to": "",
         "categories": [], "flag": "", "flag_days": 0, "importance": "", "search_regex": "",
-        "search_regex_in": "body",
+        "search_regex_in": "body", "limits": {},
     }
     entry.update(overrides)
     return entry
@@ -649,6 +657,8 @@ def normalize_entry(raw: dict) -> dict:
     except (TypeError, ValueError):
         e["flag_days"] = raw.get("flag_days")       # reported during validation
 
+    e["limits"] = normalize_limits(raw.get("limits"))
+
     extra = raw.get("extra")
     if isinstance(extra, dict):
         e["extra"] = {EXTRA_ALIASES.get(k, k): v for k, v in extra.items()}
@@ -657,6 +667,53 @@ def normalize_entry(raw: dict) -> dict:
     else:
         e["extra"] = str(extra)  # parsed (and reported if invalid) during validation
     return e
+
+
+def _int_or_raw(value: Any, default: int) -> Any:
+    if value in (None, ""):
+        return default
+    try:
+        return int(float(value))
+    except (TypeError, ValueError):
+        return value                                     # reported during validation
+
+
+def normalize_limits(raw: Any) -> dict:
+    """{action: {"enabled": bool, "max": int, "minutes": int}} – only the limitable actions. A switched-off limit
+    with the default values is left out (nothing to remember). A JSON string (table import) is accepted too."""
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw) if raw.strip() else {}
+        except ValueError:
+            return {"_invalid": raw}                     # reported during validation
+    if not isinstance(raw, dict):
+        return {}
+    out: dict = {}
+    for action in LIMITED_ACTIONS:
+        v = raw.get(action)
+        if not isinstance(v, dict):
+            continue
+        on = v.get("enabled", False)
+        lim = {"enabled": on if isinstance(on, bool) else str(on).strip().lower() in TRUE_VALUES,
+               "max": _int_or_raw(v.get("max"), LIMIT_MAX_DEFAULT),
+               "minutes": _int_or_raw(v.get("minutes"), LIMIT_MINUTES_DEFAULT)}
+        if lim["enabled"] or (lim["max"], lim["minutes"]) != (LIMIT_MAX_DEFAULT, LIMIT_MINUTES_DEFAULT):
+            out[action] = lim
+    return out
+
+
+def limit_problems(limits: dict) -> list[str]:
+    if "_invalid" in limits:
+        return [f"limits: invalid JSON '{limits['_invalid']}'"]
+    problems = []
+    for action, lim in limits.items():
+        if not lim["enabled"]:
+            continue
+        if not isinstance(lim["max"], int) or not LIMIT_MAX_MIN <= lim["max"] <= LIMIT_MAX_MAX:
+            problems.append(f"limit for {action}: maximum must be {LIMIT_MAX_MIN}–{LIMIT_MAX_MAX}")
+        if not isinstance(lim["minutes"], int) or not LIMIT_MINUTES_MIN <= lim["minutes"] <= LIMIT_MINUTES_MAX:
+            problems.append(f"limit for {action}: minutes must be {LIMIT_MINUTES_MIN}–{LIMIT_MINUTES_MAX}")
+    return problems
 
 
 def entry_to_rule(e: dict, index: int, known_actions: dict[str, Any],
@@ -722,6 +779,7 @@ def entry_to_rule(e: dict, index: int, known_actions: dict[str, Any],
             re.compile(e["search_regex"])
         except re.error as exc:
             problems.append(f"invalid search regex '{e['search_regex']}': {exc}")
+    problems.extend(limit_problems(e.get("limits") or {}))
     if e.get("search_regex_in", "body") not in SEARCH_REGEX_IN_LABELS:
         problems.append(f"search regex in '{e['search_regex_in']}' unknown (body / subject / subject+body)")
     params: dict[str, Any] = {k: e.get(k, "") for k in ("recipients", "subject", "message", "teams_webhook",
@@ -758,7 +816,9 @@ def entry_to_rule(e: dict, index: int, known_actions: dict[str, Any],
                 attachment_names=e["attachment_names"] if not detailed else [],
                 days=e["days"] if len(e["days"]) < 7 else [], time_from=e["time_from"], time_to=e["time_to"],
                 categories=e["categories"], flag=e["flag"], flag_days=e["flag_days"],
-                importance=e["importance"]), []
+                importance=e["importance"],
+                limits={a: (lim["max"], lim["minutes"]) for a, lim in (e.get("limits") or {}).items()
+                        if lim["enabled"] and a in e["actions"]}), []
 
 
 def build_ruleset(entries: list[dict], known_actions: dict[str, Any], fingerprint: str = "",
@@ -795,9 +855,11 @@ def _read_table_rows(path: Path) -> list[dict[str, str]]:
                  for i, v in enumerate(r) if i < len(header) and header[i]} for r in rows[1:]]
     if suffix == ".csv":
         text = path.read_text(encoding="utf-8-sig")
-        dialect = csv.Sniffer().sniff(text.splitlines()[0], delimiters=";,\t")
+        # only the delimiter is taken from the header line – quoting is standard CSV ("" inside quotes = "), which
+        # the sniffer cannot tell from a header without quotes (JSON columns like Extra JSON / Limits need it)
+        delimiter = csv.Sniffer().sniff(text.splitlines()[0], delimiters=";,\t").delimiter
         return [{(k or "").strip(): (v or "").strip() for k, v in row.items()}
-                for row in csv.DictReader(text.splitlines(), dialect=dialect)]
+                for row in csv.DictReader(text.splitlines(), delimiter=delimiter)]
     raise ValueError(f"Unsupported format: {path.suffix} (allowed: .json, .xlsx, .csv)")
 
 

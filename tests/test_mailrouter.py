@@ -476,6 +476,43 @@ def test_importance_on_sent_forwarded_and_replied_mails(tmp_path):
     assert proc.run_once().success == 1 and graph.importance == [("forward", "")]
 
 
+def test_rate_limit_skips_action_but_moves_and_counts(tmp_path, monkeypatch):
+    import time as _time
+    header = CSV_HEADER + ";Limits"
+    limits = '"{""forward"": {""enabled"": true, ""max"": 2, ""minutes"": 60}}"'
+    proc, graph, _, store = run(tmp_path, ['yes;1;R;*;;;;"forward; send_mail";boss@x.de;S;;;;Done;;;' + limits],
+                                [mail(id_=f"m{i}") for i in range(1, 4)], header=header)
+    stats = proc.run_once()
+    assert stats.success == 3 and stats.failed == 0
+    assert len(graph.forwarded) == 2 and len(graph.sent) == 3              # only forward is limited
+    assert all(graph.folder[f"m{i}"] == "Done" for i in range(1, 4))       # moved anyway
+    assert next(iter(store.rule_stats().values()))["hits"] == 3            # hit counter always counts
+    assert any("limit reached, skipped: forward" in d for d in stats.details)
+    later = _time.time() + 61 * 60                                         # an hour later the window is free again
+    monkeypatch.setattr("mailrouter.processor.time.time", lambda: later)
+    graph.messages["m4"], graph.folder["m4"] = mail(id_="m4"), "inbox"
+    proc.run_once()
+    assert len(graph.forwarded) == 3
+
+
+def test_limits_normalize_and_validate():
+    from mailrouter.rules import entry_to_rule, new_entry, normalize_entry, normalize_limits
+    assert normalize_limits({"forward": {"enabled": "yes", "max": "5", "minutes": "30"}, "move": {"enabled": True},
+                             "teams": {"enabled": False, "max": 10, "minutes": 60}}) == \
+        {"forward": {"enabled": True, "max": 5, "minutes": 30}}            # unknown action and defaults left out
+    assert normalize_limits('{"reply": {"enabled": true}}') == {"reply": {"enabled": True, "max": 10, "minutes": 60}}
+    e = new_entry(name="R", senders=["*"], mailbox="box@x.de", target_folder="Done", actions=["forward"],
+                  recipients=["a@b.de"], limits={"forward": {"enabled": True, "max": 0, "minutes": 99999}})
+    e = normalize_entry(e)
+    rule, problems = entry_to_rule(e, 1, get_actions())
+    assert rule is None and any("maximum" in p for p in problems) and any("minutes" in p for p in problems)
+    e["limits"] = normalize_limits({"forward": {"enabled": True, "max": 3, "minutes": 15},
+                                    "teams": {"enabled": True, "max": 1, "minutes": 5}})
+    rule, problems = entry_to_rule(e, 1, get_actions())
+    assert not problems and rule.limits == {"forward": (3, 15)}             # teams is not an action of the rule
+    assert normalize_limits("{broken")["_invalid"]
+
+
 def test_invalid_search_regex_is_reported(tmp_path):
     rs = load_rules(write_csv(tmp_path, "yes;1;R;*;;;;move;;;;;;Done;;;(unclosed",
                               header=CSV_HEADER + ";Search regex"), get_actions())

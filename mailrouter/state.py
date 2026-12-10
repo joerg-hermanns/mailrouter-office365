@@ -78,7 +78,27 @@ class StateStore:
                 last_hit TEXT,
                 PRIMARY KEY (rule_id, day)
             )""")
+        # when a rule last ran an action (send_mail, forward …) – for the rate limits per rule
+        self.conn.execute("CREATE TABLE IF NOT EXISTS action_log (rule_id TEXT NOT NULL, action TEXT NOT NULL, "
+                          "ts REAL NOT NULL)")
+        self.conn.execute("CREATE INDEX IF NOT EXISTS ix_action_log ON action_log(rule_id, action, ts)")
         self.conn.commit()
+
+    # ------------------------------------------------------------ rate limits
+    def record_action(self, rule_id: str, action: str, ts: float | None = None) -> None:
+        import time
+        self.conn.execute("INSERT INTO action_log (rule_id, action, ts) VALUES (?, ?, ?)",
+                          (rule_id, action, time.time() if ts is None else ts))
+        self.conn.commit()
+
+    def count_actions(self, rule_id: str, action: str, since: float) -> int:
+        return self.conn.execute("SELECT COUNT(*) FROM action_log WHERE rule_id = ? AND action = ? AND ts >= ?",
+                                 (rule_id, action, since)).fetchone()[0]
+
+    def purge_action_log(self, older_than: float) -> int:
+        cur = self.conn.execute("DELETE FROM action_log WHERE ts < ?", (older_than,))
+        self.conn.commit()
+        return cur.rowcount
 
     # ------------------------------------------------------------ rule stats
     STATS_KEEP_DAYS = 400

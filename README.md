@@ -298,6 +298,16 @@ The rule form only shows the fields the selected actions need, and folder names 
 
 *Advanced* takes additional parameters as JSON, e.g. `{"cc": ["boss@company.com"], "html": true}`, `{"reply_all": true}`, `{"from": "noreply@company.com"}` or `{"method": "PUT", "headers": {"X-Api-Key": "…"}}`.
 
+**Limits** (optional, per rule – *Limits* below the actions): for *send_mail*, *forward*, *reply*, *teams*, *webhook*
+and *executor* each a switch and **at most N per X minutes** (1–10,000 per 1–10,080 minutes, i.e. up to 7 days;
+default 10 per 60). It counts how often this rule ran that action in the last X minutes (sliding window, stored in
+the state database, so it survives restarts). When the limit is reached only that action is skipped – logged as a
+warning `⏸ forward skipped – limit of rule '…' reached (10 of max. 10 in 60 min)`; the other actions run, the mail is
+still **moved or deleted** as usual and the **rule hit is counted**. Skipped actions are not made up later. Only
+successful runs count; the actions are counted even while a limit is switched off, so a newly switched-on limit
+applies right away. In the JSON export and the table import the field is `limits`, e.g.
+`{"forward": {"enabled": true, "max": 10, "minutes": 60}}`.
+
 **Adding your own action:** create a file in `mailrouter/actions/` with a class that has `name`, `label`, `fields`, `validate()` and `run(ctx)`, decorate it with `@register` and import it in `actions/__init__.py` – it then shows up in the form automatically.
 
 ### Hits, history and simulation

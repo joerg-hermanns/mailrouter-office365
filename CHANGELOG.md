@@ -2,6 +2,19 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 3.17.0 – 2026-12-10
+**Limits per rule: at most N mails / forwards / Teams messages / executor calls per X minutes**
+- New section *Limits* in the rule form (below the actions): for *send_mail*, *forward*, *reply*, *teams*, *webhook*
+  and *executor* each a switch and “at most N per X minutes” (1–10,000 per 1–10,080 minutes, default 10 per 60).
+  Only the actions chosen in the rule are shown; the summary at the top shows active limits.
+- Counted per rule and action over the last X minutes (sliding window in the state database – survives restarts;
+  entries older than 7 days are removed with the daily clean-up).
+- Limit reached: only that action is skipped, with a warning in the log; the other actions run, the mail is moved or
+  deleted as usual and the rule hit is counted. The run details say “limit reached, skipped: …”.
+- JSON export / import and table import: field / column `limits` (JSON).
+- Fix: the CSV import did not unescape doubled quotes (`""`) inside quoted fields – JSON columns such as *Extra JSON*
+  were read wrongly.
+
 ## 3.16.1 – 2026-12-10
 **README: table of contents and new order**
 - Table of contents at the top with links to every section.

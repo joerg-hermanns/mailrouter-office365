@@ -621,6 +621,20 @@ def test_start_and_step_per_mailbox_and_renumber_rules(tmp_path, monkeypatch):
     assert "the step must be between 1 and 1000" in bad.get_data(as_text=True)
 
 
+def test_rule_form_limits(client, tmp_path):
+    form = {"_csrf": client.csrf, "name": "Lim", "priority": "10", "active": "on", "senders": "*",
+            "actions": ["forward"], "recipients": "a@b.de", "target_folder": "Done", "mailbox": "box@x.de",
+            "limit_forward_on": "on", "limit_forward_max": "4", "limit_forward_minutes": "30",
+            "limit_teams_max": "10", "limit_teams_minutes": "60"}
+    assert client.post("/rules/new", data=form).status_code == 302
+    e = read_entries(tmp_path / "rules.json")[0]
+    assert e["limits"] == {"forward": {"enabled": True, "max": 4, "minutes": 30}}
+    page = client.get(f"/rules/{e['id']}").get_data(as_text=True)
+    assert 'name="limit_forward_on" checked' in page and 'name="limit_forward_max"' in page and 'value="4"' in page
+    r = client.post("/rules/new", data={**form, "limit_forward_max": "0"})
+    assert r.status_code == 200 and "maximum must be" in r.get_data(as_text=True)
+
+
 def test_search_regex_in_rule_form_and_test(client, tmp_path):
     form = {"_csrf": client.csrf, "name": "Tickets", "priority": "10", "active": "on", "senders": "*",
             "actions": ["teams"], "teams_webhook": "Sales", "message": "Ticket {searchregex1}",
