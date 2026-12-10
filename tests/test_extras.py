@@ -467,7 +467,8 @@ def test_executor_down_is_a_prtg_error(tmp_path):
     w.check(cfg.executors, 2)
     status.executors = w.snapshot()
     m = mon.collect(cfg, store, status, now=now, use_cache=False)
-    assert m.health == mon.OK and m.executors_active == 2 and m.executors_down == 0     # 1 failure < threshold
+    assert m.health == mon.WARNING and m.executors_active == 2 and m.executors_down == 0  # 1 failure < threshold
+    assert "executor 'fs' did not answer 1 check(s) in a row: refused" in m.text
     w.check(cfg.executors, 2)
     status.executors = w.snapshot()
     m = mon.collect(cfg, store, status, now=now, use_cache=False)
@@ -476,6 +477,27 @@ def test_executor_down_is_a_prtg_error(tmp_path):
     ch = {c["channel"]: c for c in mon.channels(m)}
     assert ch["Executors not reachable"]["value"] == 1 and ch["Executors not reachable"]["limitmaxerror"] == 0
     assert ch["Executors active"]["value"] == 2
+
+
+def test_ping_uses_a_short_timeout(monkeypatch):
+    from mailrouter.actions import executor as ex
+    seen = {}
+
+    class FakeSession:
+        def mount(self, *a): pass
+        def close(self): pass
+        def post(self, url, **kw):
+            seen.update(kw)
+            raise ex.requests.exceptions.ConnectTimeout("timed out")
+    monkeypatch.setattr(ex, "_Session", FakeSession)
+    target = _target("fs")
+    target.timeout = 600
+    with pytest.raises(ex.ActionError):
+        ex.ping(target)
+    assert seen["timeout"] == (ex.CONNECT_TIMEOUT, ex.PING_READ_TIMEOUT)   # not 600 + 15
+    with pytest.raises(ex.ActionError):
+        ex.call(target, "/v1/execute", {})
+    assert seen["timeout"] == (ex.CONNECT_TIMEOUT, 615)
 
 
 def test_executor_check_settings(app, tmp_path):

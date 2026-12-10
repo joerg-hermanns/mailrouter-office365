@@ -2,6 +2,14 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 3.17.1 – 2026-12-10
+**Executor check: warning right away, short timeout**
+- PRTG / `/api/health` now report a **warning** as soon as an executor misses a check (“executor 'X' did not answer
+  N check(s) in a row: …”); the error follows as before when the threshold is reached (default 3 checks).
+- The check (and *Test*) waits at most 10 s for the connection and 20 s for the answer – before, it waited for the
+  command timeout of the executor + 15 s (default 135 s), so a host that accepts the connection but never answers
+  delayed the error by several minutes.
+
 ## 3.17.0 – 2026-12-10
 **Limits per rule: at most N mails / forwards / Teams messages / executor calls per X minutes**
 - New section *Limits* in the rule form (below the actions): for *send_mail*, *forward*, *reply*, *teams*, *webhook*

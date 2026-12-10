@@ -111,8 +111,9 @@ def connection_hint(exc: BaseException) -> str | None:
     return None
 
 
-def call(target, path: str, payload: dict) -> tuple[int, dict]:
-    """Signed request to one executor; returns (HTTP status, answer). Raises ActionError on transport problems."""
+def call(target, path: str, payload: dict, read_timeout: float | None = None) -> tuple[int, dict]:
+    """Signed request to one executor; returns (HTTP status, answer). Raises ActionError on transport problems.
+    read_timeout: how long to wait for the answer – default the command timeout of the executor + 15 s."""
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     headers = sign_request(target.secret, target.client_id, "POST", path, body)
     headers["Content-Type"] = "application/json"
@@ -122,7 +123,7 @@ def call(target, path: str, payload: dict) -> tuple[int, dict]:
     try:
         with warnings.catch_warnings():       # verify=False is intended: the fingerprint is checked instead
             warnings.simplefilter("ignore", urllib3.exceptions.InsecureRequestWarning)
-            resp = s.post(target.url + path, data=body, headers=headers, timeout=(10, target.timeout + 15),
+            resp = s.post(target.url + path, data=body, headers=headers, timeout=(CONNECT_TIMEOUT, read_timeout or target.timeout + 15),
                           verify=not target.fingerprint)
     except requests.exceptions.SSLError as exc:
         hint = connection_hint(exc)
@@ -151,12 +152,16 @@ def call(target, path: str, payload: dict) -> tuple[int, dict]:
 
 
 PING_PATH = "/v1/ping"
+CONNECT_TIMEOUT = 10
+# the ping does not run a command – it must not wait as long as one (the regular check and *Test* would hang for
+# the full command timeout if a host accepts the connection but never answers)
+PING_READ_TIMEOUT = 20
 
 
 def ping(target) -> dict:
     """Connection test: TLS (fingerprint), access list, client id / secret and clock of both machines.
     Returns the executor's answer (version, commands this client may run); ActionError if anything fails."""
-    status, data = call(target, PING_PATH, {})
+    status, data = call(target, PING_PATH, {}, read_timeout=PING_READ_TIMEOUT)
     if status != 200 or data.get("status") != "ok":
         raise ActionError(f"executor '{target.name}' answered {status}: {data.get('error', data)}")
     return data

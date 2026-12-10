@@ -477,11 +477,14 @@ Channels: **Health** (0 = OK, 1 = warning, 2 = error – with limits, so the sen
 **Executors:** every *active* executor is checked regularly with the same check as *Test* (connection, certificate,
 client id / secret, clock) – in its own thread, so a slow executor never holds up mail processing. Settings under
 *Monitoring → 3 · Executors*: check every 30–3600 s (default 60) and *error after* 1–20 failed checks in a row
-(default 3). The first failed check is logged as a warning; when the threshold is reached it is logged **once as
+(default 3). The first failed check is logged as a warning and PRTG shows a **warning** right away (“executor 'X' did
+not answer 1 check(s) in a row”); when the threshold is reached it is logged **once as
 error** (so also the error notification, if on) and PRTG reports an error – channel *Executors not reachable*, message
 e.g. `Error: executor 'fileserver' not reachable (3× in a row since 14:05): … timed out` – until it answers again
 (“reachable again” in the log). The executor list shows the state of each one (*reachable* / *no answer 1/3* /
-*not reachable since …*). Inactive executors are not checked; changes to executors are checked right away.
+*not reachable since …*). Inactive executors are not checked; changes to executors are checked right away. A check waits at most 10 s for the
+connection and 20 s for the answer (independent of the command timeout), so with the defaults the error shows
+after about 3 minutes.
 
 PRTG takes the channel limits over when it creates a channel; change them in PRTG afterwards if needed. For other tools there is `/api/health?token=…` – plain JSON with `status` ok / warning / error and all figures, HTTP 503 on error (e.g. Uptime Kuma). `/healthz` (no token, only `ok`) stays for the Docker health check.
 

@@ -256,6 +256,9 @@ def _collect(config, store, status, config_error, now: datetime) -> Metrics:
             since = h.down_since.astimezone().strftime("%H:%M") if h.down_since else "?"
             m.problems.append(f"executor '{h.name}' not reachable ({h.failures}× in a row since {since}): "
                               f"{h.last_error[:150]}")
+        elif h.failures:                      # below the error threshold: already a warning, so PRTG shows it
+            m.warnings.append(f"executor '{h.name}' did not answer {h.failures} check(s) in a row: "
+                              f"{h.last_error[:150]}")
 
     # verdict
     poll = int(getattr(config, "poll_interval_seconds", 300) or 300)

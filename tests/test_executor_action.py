@@ -95,7 +95,7 @@ def context(params: dict, graph=None):
 def test_run_sends_mail_and_params(monkeypatch):
     sent = {}
 
-    def fake_call(target, path, payload):
+    def fake_call(target, path, payload, **kw):
         sent.update(target=target, path=path, payload=payload)
         return 200, {"status": "finished", "exit_code": 0, "job_id": "J1"}
 
@@ -111,7 +111,7 @@ def test_run_sends_mail_and_params(monkeypatch):
 
 def test_named_groups_are_sent_as_params(monkeypatch):
     sent = {}
-    monkeypatch.setattr(ex, "call", lambda t, p, payload: (sent.update(payload) or
+    monkeypatch.setattr(ex, "call", lambda t, p, payload, **kw: (sent.update(payload) or
                                                            (200, {"status": "finished", "exit_code": 0})))
     ex.Executor().run(context({"search_regex": r"(?P<word>t\w+)(?P<none>z)?",
                                "params": {"regex-none": "explicit", "q": "1"}, "send_eml": False}))
@@ -123,7 +123,7 @@ def test_run_without_eml_and_results(monkeypatch):
                     (200, {"status": "finished", "exit_code": 2, "stderr": "boom", "job_id": "J3"}),
                     (200, {"status": "timeout", "exit_code": 1, "job_id": "J4"}),
                     (403, {"error": "client may not run 'import'"})])
-    monkeypatch.setattr(ex, "call", lambda t, p, payload: next(answers))
+    monkeypatch.setattr(ex, "call", lambda t, p, payload, **kw: next(answers))
     g = FakeGraph()
     assert "started" in ex.Executor().run(context({"send_eml": False}, g)) and not g.mime_calls
     with pytest.raises(ActionError, match="exit code 2.*boom"):
@@ -223,7 +223,7 @@ def test_executor_connection_test_and_fingerprint(tmp_path, monkeypatch):
 """)
     seen = []
 
-    def fake_call(target, path, payload):
+    def fake_call(target, path, payload, **kw):
         seen.append((target.name, target.secret, path))
         return 200, {"status": "ok", "version": "1.0.0", "client": target.client_id, "commands": ["archive"]}
 
@@ -237,7 +237,7 @@ def test_executor_connection_test_and_fingerprint(tmp_path, monkeypatch):
     r = c.post("/executors/test", data={"_csrf": c.csrf, "url": "http://x", "client_id": "mr", "secret": SECRET})
     assert r.status_code == 400 and "https" in r.get_json()["message"]
 
-    def failing(target, path, payload):
+    def failing(target, path, payload, **kw):
         raise ActionError("executor 'fs' not reachable: timed out")
     monkeypatch.setattr(ex, "call", failing)
     r = c.post("/executors/test", data={"_csrf": c.csrf, "name": "fs"})
@@ -293,7 +293,7 @@ def test_ignore_errors_logs_but_succeeds(monkeypatch, caplog):
     import logging
     answers = iter([(200, {"status": "finished", "exit_code": 3, "stderr": "disk full", "job_id": "J5"}),
                     (200, {"status": "finished", "exit_code": 3, "stderr": "disk full", "job_id": "J6"})])
-    monkeypatch.setattr(ex, "call", lambda t, p, payload: next(answers))
+    monkeypatch.setattr(ex, "call", lambda t, p, payload, **kw: next(answers))
     with pytest.raises(ActionError, match="exit code 3"):              # off: the action fails as before
         ex.Executor().run(context({}))
     caplog.set_level(logging.INFO)
@@ -303,7 +303,7 @@ def test_ignore_errors_logs_but_succeeds(monkeypatch, caplog):
     assert len(errors) == 1 and "[box@x.de]" in errors[0].getMessage() and "exit code 3" in errors[0].getMessage()
     assert "Order 4711" in errors[0].getMessage()
 
-    def unreachable(t, p, payload):
+    def unreachable(t, p, payload, **kw):
         raise ActionError("executor 'fileserver' not reachable: timed out")
     monkeypatch.setattr(ex, "call", unreachable)
     assert "not reachable" in ex.Executor().run(context({"executor_ignore_errors": "yes"}))
@@ -388,7 +388,7 @@ def test_run_test_endpoint(tmp_path, monkeypatch):
                                           "timeout": "60"}).status_code == 302          # saved inactive
     sent = {}
 
-    def fake_call(target, path, payload):
+    def fake_call(target, path, payload, **kw):
         sent.update(target=target, path=path, payload=payload)
         return 200, {"status": "finished", "exit_code": 0, "stdout": "imported 1", "seconds": 0.4, "job_id": "J9"}
 
