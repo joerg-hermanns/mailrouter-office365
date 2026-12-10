@@ -6,6 +6,12 @@ from ..templating import render
 from . import ActionContext, ActionError, register
 
 
+def _importance(ctx: ActionContext) -> dict:
+    """The rule's importance (low / normal / high) for the mail MailRouter sends – only passed on if set."""
+    imp = getattr(ctx.rule, "importance", "") or ""
+    return {"importance": imp} if imp else {}
+
+
 @register
 class SendMail:
     """New mail to 'Recipients' with 'Subject' and 'Message' (placeholders allowed)."""
@@ -28,7 +34,7 @@ class SendMail:
         body = render(p.get("message") or "Automatic notification for: {subject}", ctx.template_vars)
         try:
             ctx.graph.send_mail(to, subject, body, cc=p.get("cc"), html=bool(p.get("html")),
-                                sender=p.get("from") or ctx.config.send_as)
+                                sender=p.get("from") or ctx.config.send_as, **_importance(ctx))
         except GraphError as exc:
             raise ActionError(f"sending mail failed: {exc}") from exc
         return f"mail sent to {', '.join(to)}"
@@ -48,7 +54,8 @@ class Forward:
         p = ctx.rule.params
         to = [render(r, ctx.template_vars) for r in p["recipients"]]
         try:
-            ctx.graph.forward_message(ctx.mail.id, to, render(p.get("message", ""), ctx.template_vars))
+            ctx.graph.forward_message(ctx.mail.id, to, render(p.get("message", ""), ctx.template_vars),
+                                      **_importance(ctx))
         except GraphError as exc:
             raise ActionError(f"forwarding failed: {exc}") from exc
         return f"forwarded to {', '.join(to)}"
@@ -67,7 +74,7 @@ class Reply:
     def run(self, ctx: ActionContext) -> str:
         try:
             ctx.graph.reply_message(ctx.mail.id, render(ctx.rule.params["message"], ctx.template_vars),
-                                    reply_all=bool(ctx.rule.params.get("reply_all")))
+                                    reply_all=bool(ctx.rule.params.get("reply_all")), **_importance(ctx))
         except GraphError as exc:
             raise ActionError(f"reply failed: {exc}") from exc
         return f"reply sent to {ctx.mail.sender}"

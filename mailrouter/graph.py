@@ -308,7 +308,8 @@ class GraphClient:
                 if not a.get("isInline")]
 
     def send_mail(self, to: list[str], subject: str, body: str, *, cc: list[str] | None = None,
-                  html: bool = False, sender: str | None = None, attachments: list[dict] | None = None) -> None:
+                  html: bool = False, sender: str | None = None, attachments: list[dict] | None = None,
+                  importance: str = "") -> None:
         message = {
             "subject": subject,
             "body": {"contentType": "HTML" if html else "Text", "content": body},
@@ -319,28 +320,32 @@ class GraphClient:
         if cc:
             message["ccRecipients"] = [{"emailAddress": {"address": a}} for a in cc]
         message["internetMessageHeaders"] = loop_header("send")
+        if importance:
+            message["importance"] = importance
         user = f"/users/{sender}" if sender else self._user
         self.request("POST", f"{user}/sendMail", json={"message": message, "saveToSentItems": True})
 
-    def forward_message(self, message_id: str, to: list[str], comment: str = "") -> None:
+    def forward_message(self, message_id: str, to: list[str], comment: str = "", importance: str = "") -> None:
         self._send_with_loop_header(message_id, "forward", {
             "comment": comment,
             "toRecipients": [{"emailAddress": {"address": a}} for a in to],
-        })
+        }, importance)
 
-    def reply_message(self, message_id: str, comment: str, reply_all: bool = False) -> None:
-        self._send_with_loop_header(message_id, "replyAll" if reply_all else "reply", {"comment": comment})
+    def reply_message(self, message_id: str, comment: str, reply_all: bool = False, importance: str = "") -> None:
+        self._send_with_loop_header(message_id, "replyAll" if reply_all else "reply", {"comment": comment},
+                                    importance)
 
     _loop_header_refused = False
     # Prefer header for drafts: the real body format (HTML or text), not the text version MailRouter reads mails in
     _NATIVE_BODY = {"Prefer": 'IdType="ImmutableId"'}
 
-    def _send_with_loop_header(self, message_id: str, action: str, body: dict) -> None:
+    def _send_with_loop_header(self, message_id: str, action: str, body: dict, importance: str = "") -> None:
         """forward / reply / replyAll with the X-MailRouter header. Graph only takes custom headers when a message
         is created, so a draft is created with the header (createForward / createReply / createReplyAll) and then
         sent. Should Graph refuse that (400), the direct action without the header is used from then on – sending
-        must not fail because of the loop protection."""
+        must not fail because of the loop protection. `importance` (low / normal / high) is set on the new mail."""
         base = f"{self._user}/messages/{message_id}"
+        extra = {"importance": importance} if importance else {}
         if not GraphClient._loop_header_refused:
             create = "create" + action[0].upper() + action[1:]
             comment = body.get("comment") or ""
@@ -348,7 +353,8 @@ class GraphClient:
             try:
                 draft = self.request("POST", f"{base}/{create}", extra_headers=self._NATIVE_BODY,
                                      json={**create_body,
-                                           "message": {"internetMessageHeaders": loop_header(action)}}) or {}
+                                           "message": {"internetMessageHeaders": loop_header(action),
+                                                       **extra}}) or {}
             except GraphError as exc:
                 if exc.status != 400:
                     raise
@@ -374,7 +380,7 @@ class GraphClient:
                         pass
                     raise
                 return
-        self.request("POST", f"{base}/{action}", json=body)
+        self.request("POST", f"{base}/{action}", json={**body, **({"message": extra} if extra else {})})
 
     def delete_message(self, message_id: str) -> None:
         """Move to 'Deleted Items' – recoverable in Outlook."""

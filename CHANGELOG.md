@@ -2,6 +2,12 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 3.16.0 – 2026-12-10
+**Importance also on sent, forwarded and replied mails**
+- The rule's *Importance* (low / normal / high) was only set on the original mail before it was moved. It is now
+  also set on the mails the rule sends: *send_mail*, *forward* and *reply* (Graph `importance` on the new message).
+- No importance chosen: the new mails keep Outlook's default as before.
+
 ## 3.15.1 – 2026-12-10
 **Fix: forward / reply text in HTML mails**
 - The *Message* of *forward* and *reply* lost its line breaks in HTML mails, and text in angle brackets (e.g. a

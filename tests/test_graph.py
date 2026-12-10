@@ -131,6 +131,27 @@ def test_sent_mails_carry_loop_header(monkeypatch):
     assert calls[7][1].endswith("/messages/D2/send")
 
 
+def test_importance_on_sent_forwarded_and_replied_mails(monkeypatch):
+    monkeypatch.setattr(g.GraphClient, "_loop_header_refused", False)
+    c = client([Resp(202, None), Resp(201, {"id": "D1"}), Resp(202, None), Resp(201, {"id": "D2"}), Resp(202, None),
+                Resp(202, None)])
+    c.send_mail(["a@b.de"], "S", "B", importance="high")
+    c.forward_message("M1", ["c@d.de"], importance="high")
+    c.reply_message("M1", "", importance="low")
+    calls = c.session.calls
+    assert calls[0][2]["json"]["message"]["importance"] == "high"
+    assert calls[1][2]["json"]["message"]["importance"] == "high"
+    assert calls[3][2]["json"]["message"]["importance"] == "low"
+    c.send_mail(["a@b.de"], "S", "B")
+    assert "importance" not in calls[5][2]["json"]["message"]
+    monkeypatch.setattr(g.GraphClient, "_loop_header_refused", True)        # fallback: direct forward
+    c2 = client([Resp(202, None), Resp(202, None)])
+    c2.forward_message("M1", ["c@d.de"], importance="high")
+    c2.forward_message("M1", ["c@d.de"])
+    assert c2.session.calls[0][2]["json"]["message"] == {"importance": "high"}
+    assert "message" not in c2.session.calls[1][2]["json"]
+
+
 def test_with_comment():
     assert g.with_comment({"contentType": "html", "content": "<p>x</p>"}, "a & b") == \
         {"contentType": "HTML", "content": "<div>a &amp; b</div>\r\n<br>\r\n<p>x</p>"}      # no <body> tag

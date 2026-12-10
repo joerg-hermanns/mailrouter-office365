@@ -55,6 +55,7 @@ class FakeGraph:
         self.messages = {m["id"]: m for m in messages}
         self.folder = {m["id"]: "inbox" for m in messages}
         self.sent, self.forwarded, self.replied = [], [], []
+        self.importance = []
         self.fail_move_to = fail_move_to
         self.fail_send = fail_send
         self.read, self.fail_mark_read = [], False
@@ -98,12 +99,15 @@ class FakeGraph:
         if self.fail_send:
             raise GraphError("ErrorSendAsDenied", 403)
         self.sent.append((to, subject, body))
+        self.importance.append(("send", kw.get("importance", "")))
 
-    def forward_message(self, mid, to, comment=""):
+    def forward_message(self, mid, to, comment="", importance=""):
         self.forwarded.append((mid, to, comment))
+        self.importance.append(("forward", importance))
 
-    def reply_message(self, mid, comment, reply_all=False):
+    def reply_message(self, mid, comment, reply_all=False, importance=""):
         self.replied.append((mid, comment))
+        self.importance.append(("reply", importance))
 
 
 class FakeResp:
@@ -459,6 +463,17 @@ def test_search_regex_in_subject(tmp_path):
         assert graph.sent[0][1] == expected, (row, graph.sent[0][1])
     rs = load_rules(write_csv(tmp_path, "yes;1;R;*;;;;move;;;;;;Done;;;x;nowhere", header=header), get_actions())
     assert rs.errors and "search regex in 'nowhere' unknown" in str(rs.errors)
+
+
+def test_importance_on_sent_forwarded_and_replied_mails(tmp_path):
+    header = CSV_HEADER + ";Importance"
+    proc, graph, _, _ = run(tmp_path, ['yes;1;R;*;;;;"send_mail; forward; reply";boss@x.de;S;Hi;;;Done;;;high'],
+                            [mail()], header=header)
+    assert proc.run_once().success == 1
+    assert graph.importance == [("send", "high"), ("forward", "high"), ("reply", "high")]
+    (tmp_path / "b").mkdir()
+    proc, graph, _, _ = run(tmp_path / "b", ['yes;1;R;*;;;;forward;boss@x.de;;;;;Done;;;'], [mail()], header=header)
+    assert proc.run_once().success == 1 and graph.importance == [("forward", "")]
 
 
 def test_invalid_search_regex_is_reported(tmp_path):
