@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import copy
+import html
 import logging
+import re
 import time
 from typing import Any, Iterator
 
@@ -37,6 +39,22 @@ LOOP_HEADER = "X-MailRouter"
 def loop_header(kind: str) -> list[dict]:
     from . import __version__
     return [{"name": LOOP_HEADER, "value": f"{kind}; MailRouter {__version__}"}]
+
+
+def with_comment(body: dict, comment: str) -> dict:
+    """The body of a forward / reply draft with MailRouter's text on top.
+
+    Graph's own "comment" is put into HTML mails as HTML: line breaks disappear and text in <…> is swallowed. So the
+    text is inserted here – escaped, with <br> for line breaks – right after <body>; plain-text drafts get it as
+    text followed by an empty line."""
+    content = body.get("content") or ""
+    text = comment.replace("\r\n", "\n").replace("\r", "\n")
+    if (body.get("contentType") or "").lower() == "html":
+        block = "<div>" + html.escape(text).replace("\n", "<br>\r\n") + "</div>\r\n<br>\r\n"
+        m = re.search(r"<body[^>]*>", content, re.IGNORECASE)
+        return {"contentType": "HTML", "content": content[:m.end()] + block + content[m.end():] if m
+                else block + content}
+    return {"contentType": "Text", "content": text.replace("\n", "\r\n") + "\r\n\r\n" + content}
 
 
 def has_loop_header(msg: dict) -> str | None:
@@ -314,6 +332,8 @@ class GraphClient:
         self._send_with_loop_header(message_id, "replyAll" if reply_all else "reply", {"comment": comment})
 
     _loop_header_refused = False
+    # Prefer header for drafts: the real body format (HTML or text), not the text version MailRouter reads mails in
+    _NATIVE_BODY = {"Prefer": 'IdType="ImmutableId"'}
 
     def _send_with_loop_header(self, message_id: str, action: str, body: dict) -> None:
         """forward / reply / replyAll with the X-MailRouter header. Graph only takes custom headers when a message
@@ -323,9 +343,12 @@ class GraphClient:
         base = f"{self._user}/messages/{message_id}"
         if not GraphClient._loop_header_refused:
             create = "create" + action[0].upper() + action[1:]
+            comment = body.get("comment") or ""
+            create_body = {k: v for k, v in body.items() if k != "comment"}
             try:
-                draft = self.request("POST", f"{base}/{create}",
-                                     json={**body, "message": {"internetMessageHeaders": loop_header(action)}}) or {}
+                draft = self.request("POST", f"{base}/{create}", extra_headers=self._NATIVE_BODY,
+                                     json={**create_body,
+                                           "message": {"internetMessageHeaders": loop_header(action)}}) or {}
             except GraphError as exc:
                 if exc.status != 400:
                     raise
@@ -337,6 +360,12 @@ class GraphClient:
                 if not draft_id:
                     raise GraphError(f"{create}: Graph returned no draft id")
                 try:
+                    if comment:                  # our own text on top, in the format of the draft (see with_comment)
+                        current = draft.get("body") or (self.request(
+                            "GET", f"{self._user}/messages/{draft_id}", params={"$select": "body"},
+                            extra_headers=self._NATIVE_BODY) or {}).get("body") or {}
+                        self.request("PATCH", f"{self._user}/messages/{draft_id}",
+                                     json={"body": with_comment(current, comment)})
                     self.request("POST", f"{self._user}/messages/{draft_id}/send")
                 except GraphError:
                     try:                                     # do not leave a half-done draft behind

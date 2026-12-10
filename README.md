@@ -250,8 +250,8 @@ The old "Incoming Webhook" connectors (Office 365 connectors) were switched off 
 | Action | What happens | Needs |
 |---|---|---|
 | `send_mail` | send a new mail | Recipients, Subject |
-| `forward` | forward the original incl. attachments | Recipients |
-| `reply` | reply to the sender | Message |
+| `forward` | forward the original incl. attachments; *Message* is put on top (line breaks kept, also in HTML mails) | Recipients |
+| `reply` | reply to the sender; *Message* is put on top of the quoted mail (line breaks kept) | Message |
 | `teams` | post a card to a Teams channel | Teams channel |
 | `webhook` | send the mail data as JSON to a URL (ticket system, n8n, …) | Webhook |
 | `executor` | run a command on a Windows machine via MailRouter Executor, the mail is sent along as `.eml` – see [Run commands on Windows](#run-commands-on-windows-mailrouter-executor) | Executor, Executor command |

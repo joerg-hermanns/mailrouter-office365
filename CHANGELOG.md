@@ -2,6 +2,15 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 3.15.1 – 2026-12-10
+**Fix: forward / reply text in HTML mails**
+- The *Message* of *forward* and *reply* lost its line breaks in HTML mails, and text in angle brackets (e.g. a
+  placeholder value `<Unauthorized Access>`) disappeared – Graph inserts its `comment` as HTML.
+- MailRouter now puts the text into the draft itself: in HTML mails escaped with line breaks right at the top, in
+  plain-text mails as text followed by an empty line. The draft is created without `comment` and updated before it is
+  sent (one more Graph call per forward/reply).
+- Only if Graph refuses the loop-protection header (fallback without draft) is the old `comment` still used.
+
 ## 3.15.0 – 2026-12-10
 **Search regex: also in the subject**
 - New setting *Search regex in* next to the search regex: *Body* (default, as before), *Subject* or

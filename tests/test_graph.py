@@ -103,25 +103,38 @@ def test_folder_list_depth_is_configurable():
 # ------------------------------------------------------------------ loop protection: X-MailRouter header
 def test_sent_mails_carry_loop_header(monkeypatch):
     monkeypatch.setattr(g.GraphClient, "_loop_header_refused", False)
+    html_body = {"contentType": "html", "content": "<html><body><p>original</p></body></html>"}
     c = client([Resp(202, None),
-                Resp(201, {"id": "D1"}), Resp(202, None),          # createForward → send
-                Resp(201, {"id": "D2"}), Resp(202, None)])         # createReplyAll → send
+                Resp(201, {"id": "D1", "body": html_body}), Resp(200, {}), Resp(202, None),   # create → PATCH → send
+                Resp(201, {"id": "D2"}), Resp(200, {"body": {"contentType": "text", "content": "orig"}}),
+                Resp(200, {}), Resp(202, None)])                   # createReplyAll → GET body → PATCH → send
     c.send_mail(["a@b.de"], "S", "B")
-    c.forward_message("M1", ["c@d.de"], "fyi")
-    c.reply_message("M1", "thanks", reply_all=True)
+    c.forward_message("M1", ["c@d.de"], "Event <Access>\nline 2")
+    c.reply_message("M1", "thanks\nbye", reply_all=True)
     calls = c.session.calls
     send = calls[0][2]["json"]
     assert send["message"]["internetMessageHeaders"][0]["name"] == "X-MailRouter"
     assert send["message"]["internetMessageHeaders"][0]["value"].startswith("send; MailRouter ")
     assert calls[1][1].endswith("/messages/M1/createForward")
     fwd = calls[1][2]["json"]
-    assert fwd["comment"] == "fyi" and fwd["toRecipients"] == [{"emailAddress": {"address": "c@d.de"}}]
+    assert "comment" not in fwd and fwd["toRecipients"] == [{"emailAddress": {"address": "c@d.de"}}]
     assert fwd["message"]["internetMessageHeaders"][0]["value"].startswith("forward; ")
-    assert calls[2][0] == "POST" and calls[2][1].endswith("/messages/D1/send")
-    assert calls[3][1].endswith("/messages/M1/createReplyAll")
-    assert calls[3][2]["json"]["comment"] == "thanks"
-    assert calls[3][2]["json"]["message"]["internetMessageHeaders"][0]["value"].startswith("replyAll; ")
-    assert calls[4][1].endswith("/messages/D2/send")
+    assert calls[2][0] == "PATCH" and calls[2][1].endswith("/messages/D1")
+    assert calls[2][2]["json"]["body"] == {
+        "contentType": "HTML",
+        "content": "<html><body><div>Event &lt;Access&gt;<br>\r\nline 2</div>\r\n<br>\r\n<p>original</p></body></html>"}
+    assert calls[3][0] == "POST" and calls[3][1].endswith("/messages/D1/send")
+    assert calls[4][1].endswith("/messages/M1/createReplyAll") and "comment" not in calls[4][2]["json"]
+    assert calls[4][2]["json"]["message"]["internetMessageHeaders"][0]["value"].startswith("replyAll; ")
+    assert calls[5][0] == "GET" and calls[5][1].endswith("/messages/D2")      # body not in the create answer
+    assert calls[6][2]["json"]["body"] == {"contentType": "Text", "content": "thanks\r\nbye\r\n\r\norig"}
+    assert calls[7][1].endswith("/messages/D2/send")
+
+
+def test_with_comment():
+    assert g.with_comment({"contentType": "html", "content": "<p>x</p>"}, "a & b") == \
+        {"contentType": "HTML", "content": "<div>a &amp; b</div>\r\n<br>\r\n<p>x</p>"}      # no <body> tag
+    assert g.with_comment({}, "hi")["content"] == "hi\r\n\r\n"
 
 
 def test_forward_without_header_if_graph_refuses_it(monkeypatch):
@@ -144,14 +157,14 @@ def test_forward_without_header_if_graph_refuses_it(monkeypatch):
 
 def test_failed_send_removes_the_draft(monkeypatch):
     monkeypatch.setattr(g.GraphClient, "_loop_header_refused", False)
-    c = client([Resp(201, {"id": "D1"}), Resp(403, {"error": {"code": "ErrorSendAsDenied", "message": "no"}}),
-                Resp(204, None)])
+    c = client([Resp(201, {"id": "D1", "body": {"contentType": "text", "content": ""}}), Resp(200, {}),
+                Resp(403, {"error": {"code": "ErrorSendAsDenied", "message": "no"}}), Resp(204, None)])
     try:
         c.reply_message("M1", "x")
         raise AssertionError("must raise")
     except g.GraphError:
         pass
-    assert c.session.calls[2][0] == "DELETE" and c.session.calls[2][1].endswith("/messages/D1")
+    assert c.session.calls[3][0] == "DELETE" and c.session.calls[3][1].endswith("/messages/D1")
 
 
 def test_has_loop_header():
