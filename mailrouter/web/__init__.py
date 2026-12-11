@@ -362,7 +362,9 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         if "csrf" not in session:
             session["csrf"] = secrets.token_hex(16)
         if request.method == "POST":
-            token = request.form.get("_csrf") or request.headers.get("X-CSRF-Token", "")
+            # header first: reading request.form parses the body, which an upload with its own size limit must
+            # be able to do itself (see rules_regex_file)
+            token = request.headers.get("X-CSRF-Token") or request.form.get("_csrf", "")
             if not hmac.compare_digest(token, session["csrf"]):
                 abort(400, "Invalid form token – please reload the page.")
 
@@ -862,6 +864,28 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         except re.error as exc:
             return jsonify(error=f"Invalid regular expression: {exc}", values=[])
         return jsonify(error=None, values=search_values(pattern, text), named=list(search_named(pattern, text).items()))   # list: keeps the order of the groups
+
+    REGEX_FILE_MAX = 30 * 1024 * 1024
+
+    @app.post("/rules/regex-file")
+    @login_required
+    def rules_regex_file():
+        """Rule form: subject and text of a dropped mail file (.eml, .msg) or text file for the search regex test."""
+        from ..mailtext import mail_file_text
+        request.max_content_length = REGEX_FILE_MAX          # larger than the general limit: mails with attachments
+        f = request.files.get("file")
+        if f is None:
+            return jsonify(error="No file received.")
+        data = f.read(REGEX_FILE_MAX + 1)
+        if not data:
+            return jsonify(error="The file is empty.")
+        try:
+            info = mail_file_text(data, f.filename or "")
+        except Exception as exc:  # noqa: BLE001 – a broken file must not give a 500
+            return jsonify(error=f"The file could not be read: {exc}")
+        return jsonify(error=None, name=f.filename or "", subject=info["subject"][:1000],
+                       text=info["text"][:100_000], truncated=len(info["text"]) > 100_000,
+                       source=info["source"], sender=info["sender"], format=info["format"])
 
     @app.route("/rules/export.json")
     @login_required

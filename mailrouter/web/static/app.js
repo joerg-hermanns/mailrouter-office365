@@ -57,6 +57,7 @@ const MR = (() => {
     boxes.forEach((b) => b.addEventListener('change', update));
     update();
     regexTest();
+    regexFile();
   }
 
   /* Rule form: try the search regex on a sample text – shows what {regex-name} (named groups) and {searchregex1} …
@@ -81,6 +82,38 @@ const MR = (() => {
           r.values.map((v, i) => row(`searchregex${i + 1}`, v)).join('') + '</table>';
       } catch (e) { out.textContent = 'Test failed: ' + e; }
     });
+  }
+
+  /* Rule form: drop / choose a mail file (.eml, .msg, text) – the server returns subject and text (as MailRouter
+     would see them), which fill the sample fields; the test runs right away if a search regex is entered. */
+  function regexFile() {
+    const zone = document.getElementById('regex-drop');
+    if (!zone) return;
+    const input = document.getElementById('regex-file');
+    const info = document.getElementById('regex-drop-info');
+    const load = async (file) => {
+      if (!file) return;
+      info.textContent = `reading ${file.name} …`;
+      const fd = new FormData();
+      fd.append('file', file);
+      try {
+        const r = await (await fetch(zone.dataset.url, { method: 'POST', body: fd, headers: { 'X-CSRF-Token': csrf() } })).json();
+        if (r.error) { info.innerHTML = `<span class="pill err">error</span> ${esc(r.error)}`; return; }
+        document.getElementById('regex-sample-subject').value = r.subject || '';
+        document.getElementById('regex-sample').value = r.text || '';
+        const what = { msg: 'Outlook .msg', eml: 'mail file', text: 'text file' }[r.format] || r.format;
+        const body = { 'text/plain': 'text part', 'text/html': 'HTML part as text', none: 'no text found' }[r.source] || r.source;
+        info.innerHTML = `<span class="pill ok">loaded</span> ${esc(r.name)} – ${what}, ${body}`
+          + (r.sender ? `, from ${esc(r.sender)}` : '') + (r.truncated ? ' <span class="muted">(text cut at 100,000 characters)</span>' : '');
+        if (document.querySelector('input[name=search_regex]').value.trim()) document.getElementById('regex-test-btn').click();
+      } catch (e) { info.textContent = 'Reading the file failed: ' + e; }
+    };
+    zone.addEventListener('click', (e) => { if (e.target !== input) input.click(); });
+    zone.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); } });
+    input.addEventListener('change', () => { load(input.files[0]); input.value = ''; });
+    ['dragenter', 'dragover'].forEach((t) => zone.addEventListener(t, (e) => { e.preventDefault(); zone.classList.add('over'); }));
+    ['dragleave', 'drop'].forEach((t) => zone.addEventListener(t, (e) => { e.preventDefault(); zone.classList.remove('over'); }));
+    zone.addEventListener('drop', (e) => load(e.dataTransfer.files[0]));
   }
 
   /* Folder pickers: a select with the folders of the selected mailbox, plus "New folder …".

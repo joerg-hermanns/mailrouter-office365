@@ -194,6 +194,13 @@
           first match, then of the next one. Placeholders without a value stay empty.</small>
         <details class="regex-test">
           <summary>Try it on a sample text</summary>
+          <div class="drop-zone" id="regex-drop" data-url="{{ url_for('rules_regex_file') }}" tabindex="0" role="button"
+               aria-label="Load a mail file">
+            <input type="file" id="regex-file" accept=".eml,.msg,.txt,message/rfc822,application/vnd.ms-outlook,text/plain" hidden>
+            <strong>Drag a mail file here</strong> or <span class="link">choose one</span>
+            <small class="muted">– .eml, Outlook .msg or plain text; fills subject and text below (up to 30 MB)</small>
+            <div id="regex-drop-info" class="small" aria-live="polite"></div>
+          </div>
           <input id="regex-sample-subject" placeholder="subject of the mail (used with Subject / Subject + body)">
           <textarea id="regex-sample" rows="4" placeholder="paste the text of a mail here"></textarea>
           <div class="btns"><button type="button" class="btn small" id="regex-test-btn" data-url="{{ url_for('rules_regex_test') }}">Test</button></div>

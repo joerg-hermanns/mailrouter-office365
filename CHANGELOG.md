@@ -2,6 +2,14 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 3.18.0 – 2026-12-11
+**Search regex test with an original mail file**
+- *Try it on a sample text* in the rule form has a drop zone: drag a mail file onto it or click to choose one –
+  `.eml`, Outlook `.msg` or plain text, up to 30 MB. Subject and text are filled in and the test runs right away.
+- The text is taken like MailRouter sees it: the plain-text part, otherwise the HTML part converted to text.
+  The file is only read, not stored.
+- New dependency `olefile` (reads Outlook `.msg`); Flask 3.1 or later (per-request upload limit).
+
 ## 3.17.1 – 2026-12-10
 **Executor check: warning right away, short timeout**
 - PRTG / `/api/health` now report a **warning** as soon as an executor misses a check (“executor 'X' did not answer

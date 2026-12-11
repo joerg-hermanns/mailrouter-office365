@@ -277,6 +277,12 @@ The rule form only shows the fields the selected actions need, and folder names 
   on a mail with “2026-12-10 08:15:00 Event &lt;Backup&gt; …” and a line “PID: 4711” gives `{regex-date}` = 2026-12-10,
   `{regex-time}` = 08:15:00, `{regex-event}` = Backup, `{regex-pid}` = 4711. Inline flags such as `(?ms)` at the
   start are allowed (`s`: `.` also crosses line breaks).
+
+  **Test with an original mail:** in *Try it on a sample text* drag a mail file onto the field (or click it to choose
+  one) – **.eml** (e.g. saved from Outlook on the web or Thunderbird), **Outlook .msg** or **plain text**, up to
+  30 MB. Subject and text are filled in and the test runs right away. Like MailRouter (which gets the text version of
+  the body from Graph) the plain-text part is used, otherwise the HTML part converted to text – line breaks of an
+  HTML-only mail can differ slightly from what Graph returns. The file is only read, not stored.
 - **Link to the mail** (`{link}` and the *Open mail* button of Teams cards): with `MAILROUTER_BASE_URL` set it points to MailRouter (`/open/<mailbox>/<id>`), which looks up where the mail is *at the moment of the click* and forwards to Outlook on the web – so it still works after the rule moved the mail to its target folder (or to the error folder or Deleted Items). By default the Outlook deeplink **in the mailbox of the rule with the immutable ID** is used (`outlook.office.com/mail/<mailbox>/deeplink/read/<ID>`), which works for shared mailboxes and survives later moves; the user needs full access to that mailbox. Opening needs a MailRouter login that may see the mailbox. *Processed mails* has an **Open ↗** button per mail and, for administrators, a **link test** showing all link variants side by side – choose the one that works in your tenant there. Without `MAILROUTER_BASE_URL` that deeplink is put into the card directly (no MailRouter login needed, but the variant chosen in the link test does not apply).
 
 ### Actions

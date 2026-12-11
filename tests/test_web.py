@@ -635,6 +635,28 @@ def test_rule_form_limits(client, tmp_path):
     assert r.status_code == 200 and "maximum must be" in r.get_data(as_text=True)
 
 
+def test_regex_sample_from_mail_file(client):
+    import io
+    from email.message import EmailMessage
+    m = EmailMessage()
+    m["From"], m["To"], m["Subject"] = "a@b.de", "c@d.de", "Ticket #77"
+    m.set_content("see Ticket #12")
+    m.add_attachment(b"\0" * (6 * 1024 * 1024), maintype="application", subtype="octet-stream", filename="big.bin")
+    data = m.as_bytes()                                       # larger than the general 5 MB limit
+    r = client.post("/rules/regex-file", data={"file": (io.BytesIO(data), "mail.eml")},
+                    headers={"X-CSRF-Token": client.csrf}, content_type="multipart/form-data").get_json()
+    assert r["error"] is None and r["subject"] == "Ticket #77" and r["text"] == "see Ticket #12"
+    assert r["format"] == "eml" and r["name"] == "mail.eml"
+    r = client.post("/rules/regex-file", data={"file": (io.BytesIO(b""), "x.eml")},
+                    headers={"X-CSRF-Token": client.csrf}, content_type="multipart/form-data").get_json()
+    assert r["error"] == "The file is empty."
+    r = client.post("/rules/regex-file", data={"file": (io.BytesIO(b"x"), "x.txt")},
+                    content_type="multipart/form-data")
+    assert r.status_code == 400                               # no CSRF token
+    page = client.get("/rules/new").get_data(as_text=True)
+    assert 'id="regex-drop"' in page and "Drag a mail file here" in page
+
+
 def test_search_regex_in_rule_form_and_test(client, tmp_path):
     form = {"_csrf": client.csrf, "name": "Tickets", "priority": "10", "active": "on", "senders": "*",
             "actions": ["teams"], "teams_webhook": "Sales", "message": "Ticket {searchregex1}",
