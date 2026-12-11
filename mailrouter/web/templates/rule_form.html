@@ -133,27 +133,27 @@
       {% endfor %}
     </div>
 
-    <details class="more mt" id="limits-box" {{ 'open' if e.limits and e.limits.values()|selectattr('enabled')|list }}>
-      <summary>Limits <span class="muted">– optional: at most N per X minutes for this rule</span></summary>
-      <div class="limit-rows">
-        {% for a in limited_actions %}{% set lim = e.limits.get(a, {}) %}
-        <div class="limit-row" data-limit-action="{{ a }}">
-          <label class="check"><input type="checkbox" name="limit_{{ a }}_on" {{ 'checked' if lim.enabled }}>
-            <strong>{{ a }}</strong></label>
-          <span class="inline-field">at most <input type="number" name="limit_{{ a }}_max" class="inline-num" min="1"
-                max="{{ limit_defaults.max_max }}" value="{{ lim.max or limit_defaults.max }}"> per
-            <input type="number" name="limit_{{ a }}_minutes" class="inline-num" min="1"
-                   max="{{ limit_defaults.minutes_max }}" value="{{ lim.minutes or limit_defaults.minutes }}"> minutes</span>
-        </div>
-        {% endfor %}
+    <div id="limit-pool" class="hidden">
+      {% for a in limited_actions %}{% set lim = e.limits.get(a, {}) %}
+      <div class="limit-row span2" data-limit-action="{{ a }}">
+        <label class="check"><input type="checkbox" name="limit_{{ a }}_on" {{ 'checked' if lim.enabled }}>
+          <strong>Limit</strong></label>
+        <span class="inline-field">at most <input type="number" name="limit_{{ a }}_max" class="inline-num" min="1"
+              max="{{ limit_defaults.max_max }}" value="{{ lim.max or limit_defaults.max }}"> × {{ a }} per
+          <input type="number" name="limit_{{ a }}_minutes" class="inline-num" min="1"
+                 max="{{ limit_defaults.minutes_max }}" value="{{ lim.minutes or limit_defaults.minutes }}"> minutes</span>
+        <small class="muted">Counted for this rule over the last X minutes (up to {{ limit_defaults.minutes_max }} = 7 days).
+          When reached, only this action is skipped (warning in the log) – the mail is still moved or deleted and the
+          hit is counted.</small>
       </div>
-      <small class="muted">Counted per rule and action over the last X minutes (e.g. 10 per 60 → not more than 10
-        forwards in any hour). When the limit is reached the action is skipped and a warning is logged – the other
-        actions run, the mail is still moved or deleted and the rule hit is counted as usual. Only the actions chosen
-        above are shown; up to {{ limit_defaults.minutes_max }} minutes (7 days).</small>
-    </details>
+      {% endfor %}
+    </div>
 
-    <div class="grid cols2 action-fields mt">
+    <div id="action-tabs" class="act-tabs mt hidden">
+      <div class="act-tab-bar" role="tablist" aria-label="Settings of the chosen actions"></div>
+      <div class="act-tab-panel grid cols2 action-fields" role="tabpanel"></div>
+    </div>
+    <div id="field-pool" class="grid cols2 action-fields mt">
       <label data-field="recipients">Recipients <input name="recipients" value="{{ e.recipients|join('; ') }}" placeholder="a@company.com; b@company.com"></label>
       <label data-field="teams_webhook">Teams channel
         <input name="teams_webhook" value="{{ e.teams_webhook }}" list="teams-names" placeholder="name from settings or URL">
@@ -179,10 +179,11 @@
         <small>“delete” replaces moving to the target folder and only happens after all other actions have succeeded.</small></label>
       <label data-field="subject" class="span2">Subject / title <input name="subject" value="{{ e.subject }}" placeholder="New mail: {subject}"></label>
       <label data-field="message" class="span2">Message <textarea name="message" rows="4" placeholder="From {sender_name} at {received}: {preview}">{{ e.message }}</textarea></label>
-      <div data-field="message" class="span2 search-regex">
+      <div data-field="search_regex" class="span2 search-regex">
         <label>Search regex <small class="muted">(optional)</small>
-          <input name="search_regex" value="{{ e.search_regex }}" class="mono" maxlength="1000" autocomplete="off"
-                 spellcheck="false" placeholder="e.g. Ticket[ #]+(?P&lt;ticket&gt;\d+)  or  Order (\d+) from (\S+)"></label>
+          <textarea name="search_regex" class="mono regex-field" rows="3" maxlength="{{ search_regex_max }}"
+                    autocomplete="off" spellcheck="false" placeholder="e.g. Ticket[ #]+(?P&lt;ticket&gt;\d+)  or  Order (\d+) from (\S+)">{{ e.search_regex }}</textarea>
+          <small class="muted regex-count"><span id="regex-count">0</span> / {{ search_regex_max }} characters – line breaks only help reading, they are removed when saving (use <code>\n</code> for a line break in the mail)</small></label>
         <label>Search regex in
           <select name="search_regex_in">{% for k, v in search_regex_in.items() %}<option value="{{ k }}" {{ 'selected' if (e.search_regex_in or 'body') == k }}>{{ v }}</option>{% endfor %}</select></label>
         <small class="muted">Searched in the body, the subject or both (not case-sensitive) – with

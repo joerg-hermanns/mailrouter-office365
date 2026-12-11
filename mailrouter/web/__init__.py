@@ -32,7 +32,7 @@ from ..config import (EXECUTOR_NAME, EXECUTOR_TIMEOUT_MAX, EXECUTOR_TIMEOUT_MIN,
                       FOLDER_DEPTH_MIN, RETENTION_MAX, RETENTION_MIN, Config, ConfigError)
 from ..rules import (ATTACHMENT, COND_MAX_DEPTH, COND_MAX_LEAVES, DELETE_MODES, FLAGS, IMPORTANCE, INBOX_TABS,
                      KEYWORD_LOGIC, LIMIT_MAX_DEFAULT, LIMIT_MAX_MAX, LIMIT_MINUTES_DEFAULT, LIMIT_MINUTES_MAX,
-                     LIMITED_ACTIONS, RULE_MODES, SEARCH_IN_LABELS, SEARCH_REGEX_IN_LABELS, WEEKDAYS, MailView, build_ruleset,
+                     LIMITED_ACTIONS, RULE_MODES, SEARCH_IN_LABELS, SEARCH_REGEX_MAX, SEARCH_REGEX_IN_LABELS, WEEKDAYS, MailView, build_ruleset,
                      condition_leaves, describe_condition, describe_time, migrate_numbering, new_entry, next_number,
                      normalize_entry, read_entries, read_table_entries, save_entries)
 from .. import numbering
@@ -713,7 +713,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                                edit_mailboxes=editable_mailboxes(),
                                actions=get_actions(), search_in=SEARCH_IN_LABELS, keyword_logic=KEYWORD_LOGIC,
                                inbox_tabs=INBOX_TABS, delete_modes=DELETE_MODES, placeholders=PLACEHOLDERS,
-                               search_max=SEARCH_MAX, search_regex_in=SEARCH_REGEX_IN_LABELS,
+                               search_max=SEARCH_MAX, search_regex_in=SEARCH_REGEX_IN_LABELS, search_regex_max=SEARCH_REGEX_MAX,
                                limited_actions=LIMITED_ACTIONS,
                                limit_defaults={"max": LIMIT_MAX_DEFAULT, "minutes": LIMIT_MINUTES_DEFAULT,
                                                "max_max": LIMIT_MAX_MAX, "minutes_max": LIMIT_MINUTES_MAX},
@@ -852,7 +852,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @login_required
     def rules_regex_test():
         """Rule form: what the search regex finds in a sample text ({regex-name}, {searchregex1} … 9)."""
-        pattern = (request.form.get("pattern") or "").strip()[:1000]
+        pattern = re.sub(r"[\r\n]+", "", request.form.get("pattern") or "").strip()[:SEARCH_REGEX_MAX]
         where = request.form.get("where") or "body"
         subject = (request.form.get("subject") or "").replace("\r", " ").replace("\n", " ")[:1000]
         body = (request.form.get("text") or "")[:100_000]

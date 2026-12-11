@@ -82,6 +82,8 @@ LIMITED_ACTIONS = ("send_mail", "forward", "reply", "teams", "webhook", "executo
 LIMIT_MAX_MIN, LIMIT_MAX_MAX, LIMIT_MAX_DEFAULT = 1, 10000, 10
 LIMIT_MINUTES_MIN, LIMIT_MINUTES_MAX, LIMIT_MINUTES_DEFAULT = 1, 10080, 60          # up to 7 days
 
+SEARCH_REGEX_MAX = 4096          # characters; line breaks typed in the (multi-line) field are removed
+
 # where the search regex looks – default "body" (as before 3.15.0); "subject+body" = subject, line break, body
 SEARCH_REGEX_IN_LABELS = {"body": "Body", "subject": "Subject", "subject+body": "Subject + body"}
 
@@ -621,6 +623,8 @@ def normalize_entry(raw: dict) -> dict:
     for key in ("name", "subject", "message", "teams_webhook", "webhook_url", "executor", "executor_command",
                 "target_folder", "error_folder", "search_regex"):
         e[key] = str(raw.get(key) or "").strip()
+    # the field is multi-line only for readability: line breaks are not part of the pattern (use \n for one)
+    e["search_regex"] = re.sub(r"[\r\n]+", "", e["search_regex"])
     ig = raw.get("executor_ignore_errors", False)
     e["executor_ignore_errors"] = ig if isinstance(ig, bool) else str(ig or "").strip().lower() in TRUE_VALUES
 
@@ -774,7 +778,9 @@ def entry_to_rule(e: dict, index: int, known_actions: dict[str, Any],
     elif not e["target_folder"]:
         problems.append("target folder missing")
 
-    if e.get("search_regex"):
+    if len(e.get("search_regex") or "") > SEARCH_REGEX_MAX:
+        problems.append(f"search regex too long ({len(e['search_regex'])} characters, at most {SEARCH_REGEX_MAX})")
+    elif e.get("search_regex"):
         try:
             re.compile(e["search_regex"])
         except re.error as exc:

@@ -261,7 +261,7 @@ The rule form only shows the fields the selected actions need, and folder names 
 
 - **Placeholders** in subject and message: `{subject} {sender} {sender_name} {received} {preview} {body} {rule} {mailbox} {inbox_tab} {link} {appinstance}` (`{appinstance}` = name of the application, see Settings).
 - **Maximum length:** every placeholder – in rules and reminders – takes an optional maximum length after a colon: `{body:512}` inserts at most 512 characters; a longer value is cut and ends with “…”.
-- **Search regex** (optional, per rule): a regular expression searched in the mail text (not case-sensitive) – *Search regex in* chooses **Body** (default), **Subject** or **Subject + body** (subject, a line break, then the body; `\A` or `(?m)^` mark the start of the subject line); what it finds fills `{searchregex1}` … `{searchregex9}` for Teams, mail, forward, reply and webhook. Without groups each match is one value, with groups `( … )` the groups are the values (those of the first match, then of the next one …). Example: `Order (\d+) from (\S+)` on “Order 4711 from ACME” → `{searchregex1}` = 4711, `{searchregex2}` = ACME. Named groups `(?P<name> … )` additionally fill their own placeholder `{regex-name}` (value of the first match), e.g. `Order (?P<order>\d+)` → `{regex-order}`; for the executor they are also sent as `{param:regex-name}`. Placeholders without a value stay empty; `.` does not cross line breaks (use `[\s\S]` for that). *Try it on a sample text* in the rule form shows the result.
+- **Search regex** (optional, per rule, up to 4,096 characters in a multi-line field – line breaks typed there only help reading and are removed when saving; use `\n` to match a line break): a regular expression searched in the mail text (not case-sensitive) – *Search regex in* chooses **Body** (default), **Subject** or **Subject + body** (subject, a line break, then the body; `\A` or `(?m)^` mark the start of the subject line); what it finds fills `{searchregex1}` … `{searchregex9}` for Teams, mail, forward, reply and webhook. Without groups each match is one value, with groups `( … )` the groups are the values (those of the first match, then of the next one …). Example: `Order (\d+) from (\S+)` on “Order 4711 from ACME” → `{searchregex1}` = 4711, `{searchregex2}` = ACME. Named groups `(?P<name> … )` additionally fill their own placeholder `{regex-name}` (value of the first match), e.g. `Order (?P<order>\d+)` → `{regex-order}`; for the executor they are also sent as `{param:regex-name}`. Placeholders without a value stay empty; `.` does not cross line breaks (use `[\s\S]` for that). *Try it on a sample text* in the rule form shows the result.
 
   **Named groups** make longer patterns readable: every `(?P<name> … )` becomes the placeholder `{regex-name}` – the
   prefix `regex-` means a group name can never clash with a built-in placeholder such as `{subject}` or `{link}`.
@@ -287,6 +287,11 @@ The rule form only shows the fields the selected actions need, and folder names 
 
 ### Actions
 
+The settings of the chosen actions are shown as **tabs** – one per action (with its limit), plus *search regex* when
+an action uses a message. Fields several actions share (message, subject, recipients) exist only once: they appear in
+every tab that uses them, with a note like *also used by teams – one value for all of them*. A ⏸ on a tab means its
+limit is switched on. Filled fields that no chosen action uses any more are collected in the tab *not used*.
+
 | Action | What happens | Needs |
 |---|---|---|
 | `send_mail` | send a new mail | Recipients, Subject |
@@ -304,7 +309,7 @@ The rule form only shows the fields the selected actions need, and folder names 
 
 *Advanced* takes additional parameters as JSON, e.g. `{"cc": ["boss@company.com"], "html": true}`, `{"reply_all": true}`, `{"from": "noreply@company.com"}` or `{"method": "PUT", "headers": {"X-Api-Key": "…"}}`.
 
-**Limits** (optional, per rule – *Limits* below the actions): for *send_mail*, *forward*, *reply*, *teams*, *webhook*
+**Limits** (optional, per rule – at the bottom of each action's tab): for *send_mail*, *forward*, *reply*, *teams*, *webhook*
 and *executor* each a switch and **at most N per X minutes** (1–10,000 per 1–10,080 minutes, i.e. up to 7 days;
 default 10 per 60). It counts how often this rule ran that action in the last X minutes (sliding window, stored in
 the state database, so it survives restarts). When the limit is reached only that action is skipped – logged as a

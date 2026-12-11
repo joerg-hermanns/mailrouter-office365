@@ -31,33 +31,93 @@ const MR = (() => {
   function ruleForm() {
     const boxes = [...document.querySelectorAll('input[name=actions]')];
     const update = () => {
-      const needed = new Set(boxes.filter((b) => b.checked).flatMap((b) => b.dataset.fields.split(',').filter(Boolean)));
       const deletes = boxes.some((b) => b.checked && b.value === 'delete');
       const tw = document.getElementById('target-wrap');
       tw.classList.toggle('hidden', deletes);
       tw.dataset.required = deletes ? '0' : '1';
       tw.querySelector('.fp-select').required = !deletes && !tw.querySelector('.fp-select').classList.contains('hidden');
       document.getElementById('delete-note').classList.toggle('hidden', !deletes);
-      const chosen = new Set(boxes.filter((b) => b.checked).map((b) => b.value));
-      let anyLimit = false;
-      document.querySelectorAll('[data-limit-action]').forEach((row) => {
-        const show = chosen.has(row.dataset.limitAction);
-        row.classList.toggle('hidden', !show);
-        anyLimit = anyLimit || show;
-      });
-      const lb = document.getElementById('limits-box');
-      if (lb) lb.classList.toggle('hidden', !anyLimit);
-      document.querySelectorAll('.action-fields [data-field]').forEach((el) => {
-        const inp = el.querySelector('input,textarea');
-        const filled = inp && (inp.type === 'checkbox' ? inp.checked : inp.value.trim() !== '');
-        const show = needed.has(el.dataset.field) || filled;
-        el.classList.toggle('hidden', !show);
-      });
+      tabs();
     };
-    boxes.forEach((b) => b.addEventListener('change', update));
+    const tabs = actionTabs(boxes);
+    boxes.forEach((b) => b.addEventListener('change', () => { if (b.checked) tabs.show(b.value); update(); }));
     update();
     regexTest();
     regexFile();
+  }
+
+  /* Rule form: the settings of the chosen actions as tabs – one per action (with its limit), plus "search regex".
+     Fields several actions use (message, subject, recipients) exist once; they move into the open tab and say which
+     other chosen actions use them too. Filled fields no chosen action needs stay reachable under "not used". */
+  function actionTabs(boxes) {
+    const wrap = document.getElementById('action-tabs');
+    const pool = document.getElementById('field-pool');
+    if (!wrap || !pool) { const f = () => {}; f.show = f; return f; }
+    const bar = wrap.querySelector('.act-tab-bar');
+    const panel = wrap.querySelector('.act-tab-panel');
+    const limitPool = document.getElementById('limit-pool');
+    const els = {};
+    pool.querySelectorAll(':scope > [data-field]').forEach((el) => { els[el.dataset.field] = el; });
+    const limits = {};
+    document.querySelectorAll('[data-limit-action]').forEach((el) => { limits[el.dataset.limitAction] = el; });
+    let active = null;
+    const filled = (el) => {
+      const inp = el.querySelector('input:not([type=hidden]),textarea');
+      return inp && (inp.type === 'checkbox' ? inp.checked : inp.value.trim() !== '');
+    };
+    const note = (el, text) => {
+      let n = el.querySelector(':scope > .shared-note');
+      if (!n) { n = document.createElement('small'); n.className = 'shared-note muted'; el.appendChild(n); }
+      n.textContent = text;
+      n.classList.toggle('hidden', !text);
+    };
+    const render = () => {
+      const chosen = boxes.filter((b) => b.checked);
+      const fieldsOf = (b) => b.dataset.fields.split(',').filter(Boolean);
+      const users = {};
+      chosen.forEach((b) => fieldsOf(b).forEach((f) => { (users[f] = users[f] || []).push(b.value); }));
+      const list = chosen.filter((b) => fieldsOf(b).length || limits[b.value])
+        .map((b) => ({ key: b.value, label: b.value, fields: fieldsOf(b), limit: limits[b.value] }));
+      if (users.message) list.push({ key: '_regex', label: 'search regex', fields: ['search_regex'] });
+      const orphans = Object.keys(els).filter((f) => f !== 'search_regex' && !users[f] && filled(els[f]));
+      if (orphans.length) list.push({ key: '_other', label: 'not used', fields: orphans });
+      if (!list.some((x) => x.key === active)) active = list.length ? list[0].key : null;
+      wrap.classList.toggle('hidden', !list.length);
+      bar.innerHTML = '';
+      list.forEach((x) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'act-tab' + (x.key === active ? ' current' : '') + (x.key === '_other' ? ' other' : '');
+        btn.setAttribute('role', 'tab');
+        btn.setAttribute('aria-selected', x.key === active ? 'true' : 'false');
+        btn.textContent = x.label;
+        const limitOn = x.limit && x.limit.querySelector('input[type=checkbox]').checked;
+        if (limitOn) btn.insertAdjacentHTML('beforeend', ' <span class="act-tab-badge" title="limit switched on">⏸</span>');
+        btn.addEventListener('click', () => { active = x.key; render(); });
+        bar.appendChild(btn);
+      });
+      Object.values(els).forEach((el) => pool.appendChild(el));               // everything back, then the open tab
+      Object.values(limits).forEach((el) => limitPool.appendChild(el));
+      panel.querySelectorAll('.act-tab-hint').forEach((el) => el.remove());
+      const cur = list.find((x) => x.key === active);
+      if (!cur) return;
+      if (cur.key === '_other') {
+        panel.insertAdjacentHTML('beforeend', '<p class="act-tab-hint span2 small muted">These fields are filled, but no '
+          + 'chosen action uses them – they are saved anyway. Empty them if they are not needed any more.</p>');
+      }
+      cur.fields.forEach((f) => {
+        const el = els[f];
+        if (!el) return;
+        panel.appendChild(el);
+        const others = (users[f] || []).filter((a) => a !== cur.key);
+        note(el, cur.key.startsWith('_') || f === 'search_regex' || !others.length ? ''
+          : `also used by ${others.join(', ')} – one value for all of them`);
+      });
+      if (cur.limit) panel.appendChild(cur.limit);
+    };
+    render.show = (key) => { active = key; };
+    wrap.addEventListener('change', (e) => { if (e.target.name && e.target.name.startsWith('limit_')) render(); });
+    return render;
   }
 
   /* Rule form: try the search regex on a sample text – shows what {regex-name} (named groups) and {searchregex1} …
@@ -65,9 +125,18 @@ const MR = (() => {
   function regexTest() {
     const btn = document.getElementById('regex-test-btn');
     if (!btn) return;
+    const field = document.querySelector('[name=search_regex]');
+    const count = document.getElementById('regex-count');
+    const grow = () => {                      // the field grows with the pattern (up to ~12 lines), count shown below
+      field.style.height = 'auto';
+      field.style.height = Math.min(field.scrollHeight + 2, 260) + 'px';
+      if (count) count.textContent = field.value.replace(/[\r\n]/g, '').length;
+    };
+    field.addEventListener('input', grow);
+    setTimeout(grow, 0);
     const out = document.getElementById('regex-test-out');
     btn.addEventListener('click', async () => {
-      const pattern = document.querySelector('input[name=search_regex]').value;
+      const pattern = document.querySelector('[name=search_regex]').value;
       const text = document.getElementById('regex-sample').value;
       const subject = document.getElementById('regex-sample-subject').value;
       const where = document.querySelector('select[name=search_regex_in]').value;
@@ -105,7 +174,7 @@ const MR = (() => {
         const body = { 'text/plain': 'text part', 'text/html': 'HTML part as text', none: 'no text found' }[r.source] || r.source;
         info.innerHTML = `<span class="pill ok">loaded</span> ${esc(r.name)} – ${what}, ${body}`
           + (r.sender ? `, from ${esc(r.sender)}` : '') + (r.truncated ? ' <span class="muted">(text cut at 100,000 characters)</span>' : '');
-        if (document.querySelector('input[name=search_regex]').value.trim()) document.getElementById('regex-test-btn').click();
+        if (document.querySelector('[name=search_regex]').value.trim()) document.getElementById('regex-test-btn').click();
       } catch (e) { info.textContent = 'Reading the file failed: ' + e; }
     };
     zone.addEventListener('click', (e) => { if (e.target !== input) input.click(); });

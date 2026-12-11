@@ -371,9 +371,9 @@ details.more[open] > summary { margin-bottom: 12px; }
 .exec-out { max-height: 320px; overflow: auto; white-space: pre-wrap; word-break: break-word; background: var(--code-bg, var(--bg)); border: 1px solid var(--line, #ddd); border-radius: 6px; padding: 8px 10px; margin: 4px 0 0; font-size: 12px; }
 
 /* rule form: rate limits */
-.limit-rows { display: grid; gap: .35rem; margin: .5rem 0; }
-.limit-row { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem 1rem; }
-.limit-row .check { min-width: 9rem; margin: 0; }
+.limit-row { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem 1rem; padding-top: .6rem; border-top: 1px dashed var(--line); }
+.limit-row small { flex-basis: 100%; }
+.limit-row .check { margin: 0; }
 
 /* rule form: drop a mail file for the search regex test */
 .drop-zone { border: 2px dashed var(--line); border-radius: 8px; padding: .8rem 1rem; margin: .5rem 0;
@@ -383,3 +383,19 @@ details.more[open] > summary { margin-bottom: 12px; }
 .drop-zone .link { color: var(--primary); text-decoration: underline; }
 .drop-zone small { display: block; margin-top: .2rem; }
 #regex-drop-info:not(:empty) { margin-top: .4rem; }
+
+/* rule form: multi-line search regex */
+.regex-field { width: 100%; min-height: 4.2em; resize: vertical; white-space: pre-wrap; word-break: break-all; }
+.regex-count { display: block; margin-top: .2rem; }
+
+/* rule form: settings of the chosen actions as tabs */
+#field-pool { display: none; }
+.act-tab-bar { display: flex; gap: 2px; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
+.act-tab { background: none; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; padding: 8px 14px;
+  color: var(--muted); font: inherit; font-weight: 600; cursor: pointer; }
+.act-tab:hover { color: var(--text); }
+.act-tab.current { color: var(--primary); border-bottom-color: var(--primary); }
+.act-tab.other { font-style: italic; font-weight: 500; }
+.act-tab-badge { font-size: .8em; }
+.act-tab-panel { padding-top: 14px; }
+.shared-note { display: block; margin-top: .2rem; }

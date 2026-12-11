@@ -2,6 +2,22 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 3.19.0 – 2026-12-11
+**Rule form: action settings as tabs**
+- The settings of the chosen actions are shown as tabs – one per action, plus *search regex*. Choosing an action opens
+  its tab.
+- Shared fields (message, subject, recipients) exist once and show in every tab that uses them, with a note which
+  other actions use the same value.
+- The limit of an action is now at the bottom of its tab (instead of a separate *Limits* box); ⏸ on the tab = limit on.
+- Filled fields no chosen action uses are collected in the tab *not used* (they are saved as before).
+
+## 3.18.1 – 2026-12-11
+**Search regex: up to 4,096 characters, multi-line field**
+- The search regex was cut at 1,000 characters (form field and *Try it on a sample text*). Now up to 4,096; a longer
+  one is refused when saving with a clear message instead of being cut.
+- The field is multi-line and grows with the pattern (character count below it). Line breaks typed there only help
+  reading and are removed when saving – use `\n` to match a line break in the mail.
+
 ## 3.18.0 – 2026-12-11
 **Search regex test with an original mail file**
 - *Try it on a sample text* in the rule form has a drop zone: drag a mail file onto it or click to choose one –

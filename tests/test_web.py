@@ -635,6 +635,24 @@ def test_rule_form_limits(client, tmp_path):
     assert r.status_code == 200 and "maximum must be" in r.get_data(as_text=True)
 
 
+def test_long_multiline_search_regex(client, tmp_path):
+    long = "(?P<a>x)" + "(?:y|z)?" * 400                       # > 1000 characters
+    assert 1000 < len(long) < 4096
+    form = {"_csrf": client.csrf, "name": "Long", "priority": "10", "active": "on", "senders": "*",
+            "actions": ["teams"], "teams_webhook": "Sales", "message": "{regex-a}", "target_folder": "Done",
+            "mailbox": "box@x.de", "search_regex": long[:500] + "\r\n" + long[500:]}
+    assert client.post("/rules/new", data=form).status_code == 302
+    e = read_entries(tmp_path / "rules.json")[0]
+    assert e["search_regex"] == long                          # line break removed, nothing cut
+    page = client.get(f"/rules/{e['id']}").get_data(as_text=True)
+    assert '<textarea name="search_regex"' in page and 'maxlength="4096"' in page
+    r = client.post("/rules/new", data={**form, "search_regex": "x" * 4097})
+    assert r.status_code == 200 and "search regex too long (4097 characters" in r.get_data(as_text=True)
+    t = client.post("/rules/regex-test", data={"_csrf": client.csrf, "pattern": long[:900] + "\n" + long[900:],
+                                               "text": "x"}).get_json()
+    assert t["error"] is None and t["named"] == [["a", "x"]]
+
+
 def test_regex_sample_from_mail_file(client):
     import io
     from email.message import EmailMessage
