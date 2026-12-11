@@ -13,7 +13,7 @@ from .teams import resolve_url
 class Webhook:
     name = "webhook"
     label = "HTTP webhook (JSON)"
-    fields = ["webhook_url", "message"]
+    fields = ["webhook_url", "webhook_message"]
 
     def validate(self, params: dict) -> list[str]:
         problems = [] if params.get("webhook_url") else ["'Webhook' is empty"]

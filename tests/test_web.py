@@ -73,7 +73,9 @@ def test_create_edit_toggle_delete_rule(client, tmp_path):
     assert len(entries) == 1
     e = entries[0]
     assert e["senders"] == ["*@supplier.com", "@partner.com"] and e["inbox_tab"] == "other"
-    assert e["recipients"] == ["a@x.de", "b@x.de"] and e["actions"] == ["teams", "send_mail"]
+    assert e["send_mail_recipients"] == ["a@x.de", "b@x.de"] and e["actions"] == ["teams", "send_mail"]
+    # old shared field names (before 3.20) are copied into every chosen action that uses them
+    assert e["send_mail_subject"] == e["teams_subject"] == "New: {subject}" and "recipients" not in e
 
     page = client.get("/rules").get_data(as_text=True)
     assert "Invoices" in page and 'class="pill muted">disabled' not in page and "Other only" in page
@@ -579,7 +581,7 @@ def test_rule_numbers_count_per_mailbox(tmp_path, monkeypatch):
     got = {e["name"]: e["priority"] for e in read_entries(tmp_path / "rules.json")}
     # order inside each mailbox unchanged (equal numbers: position), numbered 10, 20, 30 per mailbox
     assert got == {"A1": 10, "A2": 20, "A3": 30, "B1": 10, "B2": 20}
-    assert '"version": 3' in (tmp_path / "rules.json").read_text(encoding="utf-8")
+    assert '"version": 4' in (tmp_path / "rules.json").read_text(encoding="utf-8")
     from mailrouter import rule_history as rh
     hist = rh.load(rh.history_path(tmp_path / "rules.json"), None, limit=50)
     assert any("numbered per mailbox" in json.dumps(h) for h in hist)
@@ -633,6 +635,19 @@ def test_rule_form_limits(client, tmp_path):
     assert 'name="limit_forward_on" checked' in page and 'name="limit_forward_max"' in page and 'value="4"' in page
     r = client.post("/rules/new", data={**form, "limit_forward_max": "0"})
     assert r.status_code == 200 and "maximum must be" in r.get_data(as_text=True)
+
+
+def test_texts_per_action(client, tmp_path):
+    form = {"_csrf": client.csrf, "name": "Per action", "priority": "10", "active": "on", "senders": "*",
+            "actions": ["forward", "teams"], "teams_webhook": "Sales", "forward_recipients": "a@x.de",
+            "forward_message": "Hello\\nsee below", "teams_subject": "Alert {regex-pid}",
+            "teams_message": "**{subject}**", "target_folder": "Done", "mailbox": "box@x.de"}
+    assert client.post("/rules/new", data=form).status_code == 302
+    e = read_entries(tmp_path / "rules.json")[0]
+    assert e["forward_message"] == "Hello\\nsee below" and e["teams_message"] == "**{subject}**"
+    assert e["teams_subject"] == "Alert {regex-pid}" and e["send_mail_message"] == ""
+    page = client.get(f"/rules/{e['id']}").get_data(as_text=True)
+    assert 'name="forward_message"' in page and 'name="teams_message"' in page and 'name="message"' not in page
 
 
 def test_long_multiline_search_regex(client, tmp_path):

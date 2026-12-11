@@ -108,7 +108,7 @@ def cmd_run(cfg: Config, once: bool, dry_run: bool) -> int:
 
 def _migrate_rules(cfg: Config) -> None:
     """On first start with rules.json, import an existing rules.xlsx/.csv; migrate old German rule files."""
-    from .rules import migrate_file, migrate_mailboxes, migrate_numbering, read_table_entries, save_entries
+    from .rules import migrate_action_texts, migrate_file, migrate_mailboxes, migrate_numbering, read_table_entries, save_entries
     if cfg.rules_file.suffix.lower() != ".json":
         return
     if cfg.rules_file.exists():
@@ -120,6 +120,9 @@ def _migrate_rules(cfg: Config) -> None:
         n = migrate_numbering(cfg.rules_file)
         if n:
             log.info("Rule numbers now count per mailbox: %d rule(s) renumbered 10, 20, 30 … (order unchanged)", n)
+        t = migrate_action_texts(cfg.rules_file)
+        if t:
+            log.info("Recipients / subject / message are now set per action: copied for %d rule(s)", t)
         return
     for candidate in (cfg.rules_file.with_suffix(".xlsx"), cfg.rules_file.with_suffix(".csv")):
         if candidate.exists():

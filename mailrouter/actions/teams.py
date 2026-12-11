@@ -57,7 +57,7 @@ def post_card(http: requests.Session, url: str, payload: dict, timeout: int) -> 
 class TeamsMessage:
     name = "teams"
     label = "Post to a Teams channel"
-    fields = ["teams_webhook", "subject", "message"]
+    fields = ["teams_webhook", "teams_subject", "teams_message"]
 
     def validate(self, params: dict) -> list[str]:
         return [] if params.get("teams_webhook") else ["'Teams channel' is empty"]

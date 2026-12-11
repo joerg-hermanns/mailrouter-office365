@@ -154,7 +154,21 @@
       <div class="act-tab-panel grid cols2 action-fields" role="tabpanel"></div>
     </div>
     <div id="field-pool" class="grid cols2 action-fields mt">
-      <label data-field="recipients">Recipients <input name="recipients" value="{{ e.recipients|join('; ') }}" placeholder="a@company.com; b@company.com"></label>
+      {% set text_hints = {"forward_message": "text above the forwarded mail (optional)",
+                           "reply_message": "the reply text",
+                           "webhook_message": 'sent as "message" in the JSON (optional)',
+                           "executor_message": "available to the command as {message} / MRX_MESSAGE (optional)"} %}
+      {% for a, fs in action_text_fields.items() %}{% for f in fs %}{% set k = a ~ '_' ~ f %}
+      {% if f == 'recipients' %}
+      <label data-field="{{ k }}">Recipients <input name="{{ k }}" value="{{ e[k]|join('; ') }}" placeholder="a@company.com; b@company.com"></label>
+      {% elif f == 'subject' %}
+      <label data-field="{{ k }}" class="span2">{{ 'Title' if a == 'teams' else 'Subject' }}
+        <input name="{{ k }}" value="{{ e[k] }}" placeholder="{{ text_defaults.get(k) or 'New mail: {subject}' }}"></label>
+      {% else %}
+      <label data-field="{{ k }}" class="span2">Message{% if text_hints[k] %} <small class="muted">– {{ text_hints[k] }}</small>{% endif %}
+        <textarea name="{{ k }}" rows="4" placeholder="{{ text_defaults.get(k) or 'From {sender_name} at {received}: {preview}' }}">{{ e[k] }}</textarea></label>
+      {% endif %}
+      {% endfor %}{% endfor %}
       <label data-field="teams_webhook">Teams channel
         <input name="teams_webhook" value="{{ e.teams_webhook }}" list="teams-names" placeholder="name from settings or URL">
         <datalist id="teams-names">{% for n in teams_names %}<option value="{{ n }}">{% endfor %}</datalist>
@@ -177,8 +191,6 @@
       <label data-field="delete_mode" class="span2">Delete mode
         <select name="delete_mode">{% for k, v in delete_modes.items() %}<option value="{{ k }}" {{ 'selected' if e.delete_mode == k }}>{{ v }}</option>{% endfor %}</select>
         <small>“delete” replaces moving to the target folder and only happens after all other actions have succeeded.</small></label>
-      <label data-field="subject" class="span2">Subject / title <input name="subject" value="{{ e.subject }}" placeholder="New mail: {subject}"></label>
-      <label data-field="message" class="span2">Message <textarea name="message" rows="4" placeholder="From {sender_name} at {received}: {preview}">{{ e.message }}</textarea></label>
       <div data-field="search_regex" class="span2 search-regex">
         <label>Search regex <small class="muted">(optional)</small>
           <textarea name="search_regex" class="mono regex-field" rows="3" maxlength="{{ search_regex_max }}"

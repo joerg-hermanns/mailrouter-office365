@@ -239,7 +239,7 @@ def test_old_rules_json_is_migrated(tmp_path):
     assert e["actions"] == ["forward", "delete"] and e["search_in"] == "subject+body"
     assert e["keyword_logic"] == "ANY" and e["delete_mode"] == "trash" and e["extra"] == {"reply_all": True}
     assert e["priority"] == 10                                     # numbered per mailbox
-    assert '"version": 3' in p.read_text() and list((tmp_path / "backups").glob("*.json"))
+    assert '"version": 4' in p.read_text() and list((tmp_path / "backups").glob("*.json"))
     assert migrate_file(p) is False  # already migrated
 
 
@@ -549,3 +549,37 @@ def test_mails_sent_by_mailrouter_are_ignored(tmp_path):
     assert any("sent by MailRouter" in d for d in s1.details)
     s2 = proc.run_once()                                                        # settled: not checked again
     assert s2.checked == 0 and len(graph.forwarded) == 1
+
+
+def test_texts_per_action_migration_and_runtime(tmp_path):
+    """3.20: the former shared recipients / subject / message are copied into the chosen actions once; each action
+    then runs with its own text."""
+    import json as _json
+    from mailrouter.rules import migrate_action_texts, ACTION_TEXT_KEYS, build_ruleset
+    from mailrouter.actions import get_actions
+    from mailrouter import rule_history as rh
+    p = tmp_path / "rules.json"
+    old = {"version": 3, "rules": [
+        {"id": "r1", "name": "Both", "priority": 10, "mailbox": "box@x.de", "senders": ["*"], "target_folder": "Done",
+         "actions": ["forward", "teams"], "recipients": ["a@x.de"], "subject": "S", "message": "M",
+         "teams_webhook": "https://example.invalid/hook"},
+        {"id": "r2", "name": "None chosen", "priority": 20, "mailbox": "box@x.de", "senders": ["*"],
+         "target_folder": "Done", "actions": ["move"], "message": "kept"}]}
+    p.write_text(_json.dumps(old), encoding="utf-8")
+    assert migrate_action_texts(p) == 2
+    data = _json.loads(p.read_text(encoding="utf-8"))
+    assert data["version"] == 4
+    a, b = data["rules"]
+    assert a["forward_recipients"] == ["a@x.de"] and a["forward_message"] == a["teams_message"] == "M"
+    assert a["teams_subject"] == "S" and a["send_mail_message"] == "" and a["send_mail_recipients"] == []
+    assert not {"recipients", "subject", "message"} & set(a)
+    # no chosen action uses the text: copied into every action that could, so nothing is lost
+    assert all(b[k] == "kept" for k in ACTION_TEXT_KEYS if k.endswith("_message"))
+    assert rh.load(rh.history_path(p))[-1]["source"] == "upgrade 3.20"
+    assert migrate_action_texts(p) == 0                                     # only once
+
+    a["teams_message"] = "Teams: {subject}"
+    rs = build_ruleset([a], get_actions())
+    rule = rs.rules[0]
+    assert rule.params_for("teams")["message"] == "Teams: {subject}" and rule.params_for("forward")["message"] == "M"
+    assert rule.params_for("teams")["teams_webhook"] == "https://example.invalid/hook"

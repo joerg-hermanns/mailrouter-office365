@@ -250,7 +250,7 @@ def _truthy(value) -> bool:
 class Executor:
     name = "executor"
     label = "Run a command on a MailRouter Executor (Windows)"
-    fields = ["executor", "executor_command", "executor_ignore_errors", "message"]
+    fields = ["executor", "executor_command", "executor_ignore_errors", "executor_message"]
 
     def validate(self, params: dict) -> list[str]:
         problems = []

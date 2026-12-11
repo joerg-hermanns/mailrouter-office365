@@ -93,7 +93,7 @@
       {% if s.get('failed') %}{% set _ = stag.append('failing') %}{% endif %}
       {% set when = describe_time(e.days, e.time_from, e.time_to) %}
       {% set search = [e.name, e.senders|join(' '), e.keywords|join(' '), e.actions|join(' '), e.target_folder,
-                       e.error_folder, e.recipients|join(' '), e.subject, e.teams_webhook, e.webhook_url, e.priority|string,
+                       e.error_folder, e.send_mail_recipients|join(' '), e.forward_recipients|join(' '), e.send_mail_subject, e.teams_subject, e.teams_webhook, e.webhook_url, e.priority|string,
                        'newsletter' if e.newsletter_only else '', 'mark as read' if e.mark_read else '',
                        ('detailed ' ~ (condition_leaves(e.condition)|map(attribute='senders')|map('join', ' ')|join(' ')) ~ ' '
                         ~ (condition_leaves(e.condition)|map(attribute='keywords')|map('join', ' ')|join(' '))) if e.mode == 'detailed' else '']|select|join(' ')|lower %}

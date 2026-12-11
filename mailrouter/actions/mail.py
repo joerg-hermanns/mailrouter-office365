@@ -17,7 +17,7 @@ class SendMail:
     """New mail to 'Recipients' with 'Subject' and 'Message' (placeholders allowed)."""
     name = "send_mail"
     label = "Send a new mail"
-    fields = ["recipients", "subject", "message"]
+    fields = ["send_mail_recipients", "send_mail_subject", "send_mail_message"]
 
     def validate(self, params: dict) -> list[str]:
         problems = []
@@ -45,7 +45,7 @@ class Forward:
     """Forward the original mail (with attachments); 'Message' is added as a comment."""
     name = "forward"
     label = "Forward the original (with attachments)"
-    fields = ["recipients", "message"]
+    fields = ["forward_recipients", "forward_message"]
 
     def validate(self, params: dict) -> list[str]:
         return [] if params.get("recipients") else ["'Recipients' is empty"]
@@ -66,7 +66,7 @@ class Reply:
     """Reply to the sender; 'Message' is the reply text."""
     name = "reply"
     label = "Reply to the sender"
-    fields = ["message"]
+    fields = ["reply_message"]
 
     def validate(self, params: dict) -> list[str]:
         return [] if params.get("message") else ["'Message' is empty"]

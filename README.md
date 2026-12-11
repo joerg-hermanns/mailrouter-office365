@@ -288,9 +288,16 @@ The rule form only shows the fields the selected actions need, and folder names 
 ### Actions
 
 The settings of the chosen actions are shown as **tabs** – one per action (with its limit), plus *search regex* when
-an action uses a message. Fields several actions share (message, subject, recipients) exist only once: they appear in
-every tab that uses them, with a note like *also used by teams – one value for all of them*. A ⏸ on a tab means its
-limit is switched on. Filled fields that no chosen action uses any more are collected in the tab *not used*.
+an action uses a message. **Every action has its own recipients, subject and message** – e.g. a short Markdown text
+for *teams* and a longer one for *forward*. A ⏸ on a tab means its limit is switched on. Filled fields that no chosen
+action uses any more are collected in the tab *not used*.
+
+In the JSON export the fields are named after the action: `send_mail_recipients`, `send_mail_subject`,
+`send_mail_message`, `forward_recipients`, `forward_message`, `reply_message`, `teams_subject`, `teams_message`,
+`webhook_message`, `executor_message`. Up to 3.19 these were the three shared fields `recipients`, `subject` and
+`message`: on the first start of 3.20 their values are **copied** into the fields of every chosen action that used them
+(if no chosen action used a value, into all actions that could, so nothing is lost – entry *upgrade 3.20* in the rule
+history). An import with the old field names is converted the same way.
 
 | Action | What happens | Needs |
 |---|---|---|

@@ -57,12 +57,28 @@ COLUMNS = {
     "search regex in": "search_regex_in", "search_regex_in": "search_regex_in",
     "limits": "limits",
 }
+# 3.20: every action has its own recipients / subject / message (before, one field was shared by all actions).
+# Stored as "<action>_<field>", e.g. teams_message; the action gets them under the generic name (params_for).
+ACTION_TEXT_FIELDS = {"send_mail": ("recipients", "subject", "message"), "forward": ("recipients", "message"),
+                      "reply": ("message",), "teams": ("subject", "message"), "webhook": ("message",),
+                      "executor": ("message",)}
+SHARED_TEXT_FIELDS = ("recipients", "subject", "message")          # the former shared fields (old files, imports)
+ACTION_TEXT_KEYS = [f"{a}_{f}" for a, fs in ACTION_TEXT_FIELDS.items() for f in fs]
+# default text of each field (placeholder in the form) – what the action uses when the field is empty
+TEXT_DEFAULTS = {"send_mail_subject": "", "send_mail_message": "Automatic notification for: {subject}",
+                 "teams_subject": "New mail: {subject}", "teams_message": "{preview}"}
+
+for _a, _fs in ACTION_TEXT_FIELDS.items():
+    for _f in _fs:
+        COLUMNS[f"{_a} {_f}"] = COLUMNS[f"{_a}_{_f}"] = f"{_a}_{_f}"
+
 # Excel export: field -> column header
 HEADERS = {
     "active": "Active", "priority": "Priority", "name": "Rule name", "senders": "Senders",
     "keywords": "Keywords", "search_in": "Search in", "keyword_logic": "Keyword logic",
-    "inbox_tab": "Inbox tab", "actions": "Actions", "recipients": "Recipients", "subject": "Subject",
-    "message": "Message", "teams_webhook": "Teams webhook", "webhook_url": "Webhook URL",
+    "inbox_tab": "Inbox tab", "actions": "Actions",
+    **{f"{a}_{f}": f"{a} {f}" for a, fs in ACTION_TEXT_FIELDS.items() for f in fs},
+    "teams_webhook": "Teams webhook", "webhook_url": "Webhook URL",
     "executor": "Executor", "executor_command": "Executor command",
     "executor_ignore_errors": "Executor ignore errors",
     "target_folder": "Target folder", "error_folder": "Error folder", "mailbox": "Mailbox",
@@ -154,6 +170,11 @@ class Rule:
     flag_days: int = 0                                   # due date = day of processing + n days
     importance: str = ""                                 # "" / low / normal / high
     limits: dict = field(default_factory=dict)           # action -> (max, minutes) – only switched-on limits
+    action_params: dict = field(default_factory=dict)    # action -> its own recipients / subject / message
+
+    def params_for(self, action: str) -> dict[str, Any]:
+        """The parameters an action works with: the rule's, plus its own recipients / subject / message."""
+        return {**self.params, **self.action_params.get(action, {})}
 
     @property
     def marks(self) -> bool:
@@ -586,7 +607,8 @@ def new_entry(**overrides: Any) -> dict:
     entry = {
         "id": uuid.uuid4().hex[:12], "active": True, "priority": 100, "name": "",
         "senders": [], "keywords": [], "search_in": "subject+body", "keyword_logic": "ANY",
-        "inbox_tab": "any", "actions": [], "recipients": [], "subject": "", "message": "",
+        "inbox_tab": "any", "actions": [],
+        **{k: [] if k.endswith("_recipients") else "" for k in ACTION_TEXT_KEYS},
         "teams_webhook": "", "webhook_url": "", "executor": "", "executor_command": "",
         "executor_ignore_errors": False, "target_folder": "", "error_folder": "", "extra": {},
         "mailbox": "", "delete_mode": "trash", "newsletter_only": False, "mark_read": False,
@@ -601,6 +623,20 @@ def new_entry(**overrides: Any) -> dict:
 
 def _list_field(value: Any) -> list[str]:
     return split_list(value) if isinstance(value, list) else split_list(str(value or "").replace(",", ";"))
+
+
+def _copy_shared_texts(raw: dict, e: dict) -> None:
+    """Before 3.20 recipients, subject and message were one field for all actions. Such an entry (old rules file,
+    import) gets the value copied into the field of every chosen action that uses it – or, if no chosen action uses
+    it, of every action that could, so nothing is lost. A per-action field already filled is kept."""
+    for f in SHARED_TEXT_FIELDS:
+        value = _list_field(raw.get(f)) if f == "recipients" else str(raw.get(f) or "").strip()
+        if not value:
+            continue
+        users = [a for a, fs in ACTION_TEXT_FIELDS.items() if f in fs]
+        for a in [a for a in users if a in e["actions"]] or users:
+            if not raw.get(f"{a}_{f}"):
+                e[f"{a}_{f}"] = list(value) if isinstance(value, list) else value
 
 
 def normalize_entry(raw: dict) -> dict:
@@ -620,7 +656,7 @@ def normalize_entry(raw: dict) -> dict:
         e["priority"] = int(float(raw.get("priority") if raw.get("priority") not in (None, "") else 100))
     except (TypeError, ValueError):
         e["priority"] = raw.get("priority")  # reported during validation
-    for key in ("name", "subject", "message", "teams_webhook", "webhook_url", "executor", "executor_command",
+    for key in ("name", "teams_webhook", "webhook_url", "executor", "executor_command",
                 "target_folder", "error_folder", "search_regex"):
         e[key] = str(raw.get(key) or "").strip()
     # the field is multi-line only for readability: line breaks are not part of the pattern (use \n for one)
@@ -647,7 +683,9 @@ def normalize_entry(raw: dict) -> dict:
     e["mailbox"] = boxes[0] if boxes else ""
     if len(boxes) > 1:
         e["_split"] = boxes
-    e["recipients"] = _list_field(raw.get("recipients"))
+    for key in ACTION_TEXT_KEYS:
+        e[key] = _list_field(raw.get(key)) if key.endswith("_recipients") else str(raw.get(key) or "").strip()
+    _copy_shared_texts(raw, e)
 
     e["attachment"] = str(raw.get("attachment") or "any").strip().lower()
     e["attachment_names"] = split_list(raw.get("attachment_names"))
@@ -788,7 +826,10 @@ def entry_to_rule(e: dict, index: int, known_actions: dict[str, Any],
     problems.extend(limit_problems(e.get("limits") or {}))
     if e.get("search_regex_in", "body") not in SEARCH_REGEX_IN_LABELS:
         problems.append(f"search regex in '{e['search_regex_in']}' unknown (body / subject / subject+body)")
-    params: dict[str, Any] = {k: e.get(k, "") for k in ("recipients", "subject", "message", "teams_webhook",
+    if any(e.get(f) for f in SHARED_TEXT_FIELDS):             # an entry in the format before 3.20
+        e = dict(e)
+        _copy_shared_texts(e, e)
+    params: dict[str, Any] = {k: e.get(k, "") for k in ("teams_webhook",
                                                         "webhook_url", "executor", "executor_command",
                                                         "executor_ignore_errors",
                                                         "search_regex", "search_regex_in")}
@@ -803,10 +844,12 @@ def entry_to_rule(e: dict, index: int, known_actions: dict[str, Any],
         except ValueError as exc:
             problems.append(f"extra JSON invalid: {exc}")
 
+    action_params = {a: {f: e.get(f"{a}_{f}", [] if f == "recipients" else "") for f in fs}
+                     for a, fs in ACTION_TEXT_FIELDS.items() if a in e["actions"]}
     for a in e["actions"]:
         validator = getattr(known_actions.get(a), "validate", None)
         if validator:
-            problems.extend(f"{a}: {p}" for p in validator(params))
+            problems.extend(f"{a}: {p}" for p in validator({**params, **action_params.get(a, {})}))
 
     if problems:
         return None, problems
@@ -814,7 +857,7 @@ def entry_to_rule(e: dict, index: int, known_actions: dict[str, Any],
                 keywords=e["keywords"], search_in=SEARCH_IN.get(e["search_in"], SEARCH_IN["subject+body"]),
                 keyword_logic=e["keyword_logic"], condition=e["condition"] if detailed else None,
                 actions=e["actions"], target_folder=e["target_folder"], error_folder=e["error_folder"] or None,
-                params=params, id=e["id"], mailbox=e["mailbox"],
+                params=params, action_params=action_params, id=e["id"], mailbox=e["mailbox"],
                 delete_mode=e["delete_mode"] if deletes else None, inbox_tab=e["inbox_tab"],
                 newsletter_only=bool(e.get("newsletter_only")),
                 mark_read=bool(e.get("mark_read")) and not deletes,
@@ -925,7 +968,7 @@ def save_entries(path: Path, entries: list[dict], keep_backups: int = 20) -> Non
     os.replace(tmp, path)
 
 
-RULES_VERSION = 3          # 3 (3.2): rule numbers count per mailbox
+RULES_VERSION = 4          # 3 (3.2): rule numbers count per mailbox; 4 (3.20): texts per action
 
 
 def next_number(entries: list[dict], mailbox: str, start: int = numbering.DEFAULT_START,
@@ -948,7 +991,7 @@ def migrate_numbering(path: Path) -> int:
     if path.suffix.lower() != ".json" or not path.exists():
         return 0
     data = json.loads(path.read_text(encoding="utf-8") or "[]")
-    if isinstance(data, dict) and data.get("version", 1) >= RULES_VERSION:
+    if isinstance(data, dict) and data.get("version", 1) >= 3:
         return 0
     before = read_entries(path)
     after = renumber_per_mailbox(json.loads(json.dumps(before)))
@@ -959,6 +1002,30 @@ def migrate_numbering(path: Path) -> int:
             from . import rule_history as rh
             rh.record_diff(rh.history_path(path), before, after, "system", source="upgrade 3.2",
                            note="numbered per mailbox")
+        except Exception:            # the history must never block the upgrade
+            pass
+    return changed
+
+
+def migrate_action_texts(path: Path) -> int:
+    """3.20: recipients, subject and message per action. Once (rules.json < version 4): the former shared values are
+    copied into the fields of the actions (see _copy_shared_texts) and the file is written in the new format.
+    Returns the number of rules that had such values."""
+    if path.suffix.lower() != ".json" or not path.exists():
+        return 0
+    data = json.loads(path.read_text(encoding="utf-8") or "[]")
+    if isinstance(data, dict) and data.get("version", 1) >= 4:
+        return 0
+    raw = data.get("rules", []) if isinstance(data, dict) else data
+    before = [dict(r) for r in raw if isinstance(r, dict)]
+    after = read_entries(path)
+    save_entries(path, after)
+    changed = sum(1 for r in before if any(r.get(f) for f in SHARED_TEXT_FIELDS))
+    if changed:
+        try:
+            from . import rule_history as rh
+            rh.record_diff(rh.history_path(path), before, after, "system", source="upgrade 3.20",
+                           note="recipients / subject / message now per action (copied)")
         except Exception:            # the history must never block the upgrade
             pass
     return changed

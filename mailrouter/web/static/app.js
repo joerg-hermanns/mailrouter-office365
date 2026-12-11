@@ -46,9 +46,8 @@ const MR = (() => {
     regexFile();
   }
 
-  /* Rule form: the settings of the chosen actions as tabs – one per action (with its limit), plus "search regex".
-     Fields several actions use (message, subject, recipients) exist once; they move into the open tab and say which
-     other chosen actions use them too. Filled fields no chosen action needs stay reachable under "not used". */
+  /* Rule form: the settings of the chosen actions as tabs – one per action (its own recipients / subject / message
+     and its limit), plus "search regex". Filled fields no chosen action needs stay reachable under "not used". */
   function actionTabs(boxes) {
     const wrap = document.getElementById('action-tabs');
     const pool = document.getElementById('field-pool');
@@ -78,7 +77,7 @@ const MR = (() => {
       chosen.forEach((b) => fieldsOf(b).forEach((f) => { (users[f] = users[f] || []).push(b.value); }));
       const list = chosen.filter((b) => fieldsOf(b).length || limits[b.value])
         .map((b) => ({ key: b.value, label: b.value, fields: fieldsOf(b), limit: limits[b.value] }));
-      if (users.message) list.push({ key: '_regex', label: 'search regex', fields: ['search_regex'] });
+      if (Object.keys(users).some((f) => f.endsWith('_message'))) list.push({ key: '_regex', label: 'search regex', fields: ['search_regex'] });
       const orphans = Object.keys(els).filter((f) => f !== 'search_regex' && !users[f] && filled(els[f]));
       if (orphans.length) list.push({ key: '_other', label: 'not used', fields: orphans });
       if (!list.some((x) => x.key === active)) active = list.length ? list[0].key : null;
@@ -1054,7 +1053,7 @@ const MR = (() => {
       // actions
       const acts = checked('actions');
       const shown = acts.filter((a) => a !== 'delete' && a !== 'move').map((a) => {
-        if (['forward', 'send_mail'].includes(a) && val('recipients')) return `${b(a)} to ${esc(val('recipients'))}`;
+        if (['forward', 'send_mail'].includes(a) && val(a + '_recipients')) return `${b(a)} to ${esc(val(a + '_recipients'))}`;
         if (a === 'teams' && val('teams_webhook')) return `${b('teams')} → ${esc(val('teams_webhook'))}`;
         if (a === 'webhook' && val('webhook_url')) return `${b('webhook')} → ${esc(val('webhook_url'))}`;
         if (a === 'executor' && val('executor')) return `${b('executor')} → ${esc(val('executor'))}: ${esc(val('executor_command'))}`

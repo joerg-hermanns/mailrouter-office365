@@ -2,6 +2,16 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 3.20.0 – 2026-12-11
+**Recipients, subject and message per action**
+- Every action has its own fields instead of one shared value: `send_mail` (recipients, subject, message), `forward`
+  (recipients, message), `reply`, `teams` (title, message), `webhook`, `executor` (message) – e.g. Markdown for Teams
+  and a different text for the forwarded mail.
+- Migration on the first start (rules file version 4): the former shared values are copied into the fields of every
+  chosen action that used them; if no chosen action used a value, into all actions that could. Recorded in the rule
+  history as *upgrade 3.20*; a backup of the old file is in `backups/`.
+- JSON/table import with the old fields `recipients` / `subject` / `message` is converted the same way.
+
 ## 3.19.0 – 2026-12-11
 **Rule form: action settings as tabs**
 - The settings of the chosen actions are shown as tabs – one per action, plus *search regex*. Choosing an action opens

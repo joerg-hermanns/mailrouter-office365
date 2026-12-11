@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import logging
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
 
 import requests
@@ -415,7 +415,7 @@ class Processor:
                 self._limited.append(name)
                 continue                                     # counts as done – moving / deleting still happens
             try:
-                result = action.run(ctx)
+                result = action.run(replace(ctx, rule=replace(rule, params=rule.params_for(name))))
                 log.info("[%s]   ✓ %s: %s", box.address, name, result)
                 done.append(name)
                 if name in LIMITED_ACTIONS:

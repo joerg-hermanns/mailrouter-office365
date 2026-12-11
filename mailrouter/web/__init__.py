@@ -32,8 +32,8 @@ from ..config import (EXECUTOR_NAME, EXECUTOR_TIMEOUT_MAX, EXECUTOR_TIMEOUT_MIN,
                       FOLDER_DEPTH_MIN, RETENTION_MAX, RETENTION_MIN, Config, ConfigError)
 from ..rules import (ATTACHMENT, COND_MAX_DEPTH, COND_MAX_LEAVES, DELETE_MODES, FLAGS, IMPORTANCE, INBOX_TABS,
                      KEYWORD_LOGIC, LIMIT_MAX_DEFAULT, LIMIT_MAX_MAX, LIMIT_MINUTES_DEFAULT, LIMIT_MINUTES_MAX,
-                     LIMITED_ACTIONS, RULE_MODES, SEARCH_IN_LABELS, SEARCH_REGEX_MAX, SEARCH_REGEX_IN_LABELS, WEEKDAYS, MailView, build_ruleset,
-                     condition_leaves, describe_condition, describe_time, migrate_numbering, new_entry, next_number,
+                     LIMITED_ACTIONS, ACTION_TEXT_FIELDS, ACTION_TEXT_KEYS, TEXT_DEFAULTS, RULE_MODES, SEARCH_IN_LABELS, SEARCH_REGEX_MAX, SEARCH_REGEX_IN_LABELS, WEEKDAYS, MailView, build_ruleset,
+                     condition_leaves, describe_condition, describe_time, migrate_action_texts, migrate_numbering, new_entry, next_number,
                      normalize_entry, read_entries, read_table_entries, save_entries)
 from .. import numbering
 from .. import rule_history as rh
@@ -677,9 +677,9 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
             "mode": form.get("mode", "simple"),
             "condition": form.get("condition", ""),
             "actions": form.getlist("actions"),
-            "recipients": form.get("recipients", ""),
-            "subject": form.get("subject", ""),
-            "message": form.get("message", ""),
+            **{k: form.get(k, "") for k in ACTION_TEXT_KEYS},
+            # the shared fields before 3.20 (scripts posting the old form) – copied into the chosen actions
+            **{k: form.get(k) for k in ("recipients", "subject", "message") if form.get(k)},
             "search_regex": form.get("search_regex", ""),
             "search_regex_in": form.get("search_regex_in", "body"),
             "teams_webhook": form.get("teams_webhook", ""),
@@ -714,7 +714,8 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                                actions=get_actions(), search_in=SEARCH_IN_LABELS, keyword_logic=KEYWORD_LOGIC,
                                inbox_tabs=INBOX_TABS, delete_modes=DELETE_MODES, placeholders=PLACEHOLDERS,
                                search_max=SEARCH_MAX, search_regex_in=SEARCH_REGEX_IN_LABELS, search_regex_max=SEARCH_REGEX_MAX,
-                               limited_actions=LIMITED_ACTIONS,
+                               limited_actions=LIMITED_ACTIONS, action_text_fields=ACTION_TEXT_FIELDS,
+                               text_defaults=TEXT_DEFAULTS,
                                limit_defaults={"max": LIMIT_MAX_DEFAULT, "minutes": LIMIT_MINUTES_DEFAULT,
                                                "max_max": LIMIT_MAX_MAX, "minutes_max": LIMIT_MINUTES_MAX},
                                rule_modes=RULE_MODES, cond_max_depth=COND_MAX_DEPTH, cond_max_leaves=COND_MAX_LEAVES,
@@ -2756,6 +2757,9 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         _n = migrate_numbering(rules_path())
         if _n:
             log.info("Rule numbers now count per mailbox: %d rule(s) renumbered 10, 20, 30 … (order unchanged)", _n)
+        _t = migrate_action_texts(rules_path())            # 3.20 – after the numbering (which checks version 3)
+        if _t:
+            log.info("Recipients / subject / message are now set per action: copied for %d rule(s)", _t)
     except Exception as exc:                               # never block the start of the web UI
         log.error("Renumbering the rules per mailbox failed: %s", exc)
 
