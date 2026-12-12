@@ -42,6 +42,8 @@ COLUMNS = {
     "webhook url": "webhook_url", "webhook_url": "webhook_url",
     "executor": "executor", "executor command": "executor_command", "executor_command": "executor_command",
     "executor ignore errors": "executor_ignore_errors", "executor_ignore_errors": "executor_ignore_errors",
+    "messagerouter severity": "messagerouter_severity", "messagerouter_severity": "messagerouter_severity",
+    "messagerouter timeout": "messagerouter_timeout", "messagerouter_timeout": "messagerouter_timeout",
     "target folder": "target_folder", "zielordner": "target_folder",
     "error folder": "error_folder", "fehlerordner": "error_folder",
     "mailbox": "mailbox", "mailboxes": "mailbox", "postfächer": "mailbox", "postfaecher": "mailbox", "postfach": "mailbox",
@@ -61,12 +63,13 @@ COLUMNS = {
 # Stored as "<action>_<field>", e.g. teams_message; the action gets them under the generic name (params_for).
 ACTION_TEXT_FIELDS = {"send_mail": ("recipients", "subject", "message"), "forward": ("recipients", "message"),
                       "reply": ("message",), "teams": ("subject", "message"), "webhook": ("message",),
-                      "executor": ("message",)}
+                      "executor": ("message",), "messagerouter": ("recipients", "subject", "message")}
 SHARED_TEXT_FIELDS = ("recipients", "subject", "message")          # the former shared fields (old files, imports)
 ACTION_TEXT_KEYS = [f"{a}_{f}" for a, fs in ACTION_TEXT_FIELDS.items() for f in fs]
 # default text of each field (placeholder in the form) – what the action uses when the field is empty
 TEXT_DEFAULTS = {"send_mail_subject": "", "send_mail_message": "Automatic notification for: {subject}",
-                 "teams_subject": "New mail: {subject}", "teams_message": "{preview}"}
+                 "teams_subject": "New mail: {subject}", "teams_message": "{preview}",
+                 "messagerouter_subject": "{subject}", "messagerouter_message": ""}
 
 for _a, _fs in ACTION_TEXT_FIELDS.items():
     for _f in _fs:
@@ -81,6 +84,7 @@ HEADERS = {
     "teams_webhook": "Teams webhook", "webhook_url": "Webhook URL",
     "executor": "Executor", "executor_command": "Executor command",
     "executor_ignore_errors": "Executor ignore errors",
+    "messagerouter_severity": "messagerouter severity", "messagerouter_timeout": "messagerouter timeout",
     "target_folder": "Target folder", "error_folder": "Error folder", "mailbox": "Mailbox",
     "delete_mode": "Delete mode", "extra": "Extra JSON", "search_regex": "Search regex",
     "search_regex_in": "Search regex in", "limits": "Limits",
@@ -94,7 +98,7 @@ SEARCH_IN_ALIASES = {"": "subject+body", "both": "subject+body", "betreff": "sub
 SEARCH_IN_LABELS = {"subject+body": "Subject and body", "subject": "Subject only", "body": "Body only"}
 # Rate limits per rule and action: "at most <max> per <minutes> minutes". Moving / deleting and the hit counter are
 # never limited – a limited action is skipped (warning in the log) and the mail goes on as if it had succeeded.
-LIMITED_ACTIONS = ("send_mail", "forward", "reply", "teams", "webhook", "executor")
+LIMITED_ACTIONS = ("send_mail", "forward", "reply", "teams", "webhook", "executor", "messagerouter")
 LIMIT_MAX_MIN, LIMIT_MAX_MAX, LIMIT_MAX_DEFAULT = 1, 10000, 10
 LIMIT_MINUTES_MIN, LIMIT_MINUTES_MAX, LIMIT_MINUTES_DEFAULT = 1, 10080, 60          # up to 7 days
 
@@ -610,7 +614,8 @@ def new_entry(**overrides: Any) -> dict:
         "inbox_tab": "any", "actions": [],
         **{k: [] if k.endswith("_recipients") else "" for k in ACTION_TEXT_KEYS},
         "teams_webhook": "", "webhook_url": "", "executor": "", "executor_command": "",
-        "executor_ignore_errors": False, "target_folder": "", "error_folder": "", "extra": {},
+        "executor_ignore_errors": False, "messagerouter_severity": "LOW", "messagerouter_timeout": 0,
+        "target_folder": "", "error_folder": "", "extra": {},
         "mailbox": "", "delete_mode": "trash", "newsletter_only": False, "mark_read": False,
         "mode": "simple", "condition": None,
         "attachment": "any", "attachment_names": [], "days": [], "time_from": "", "time_to": "",
@@ -661,6 +666,11 @@ def normalize_entry(raw: dict) -> dict:
         e[key] = str(raw.get(key) or "").strip()
     # the field is multi-line only for readability: line breaks are not part of the pattern (use \n for one)
     e["search_regex"] = re.sub(r"[\r\n]+", "", e["search_regex"])
+    e["messagerouter_severity"] = str(raw.get("messagerouter_severity") or "LOW").strip().upper()
+    try:
+        e["messagerouter_timeout"] = int(float(raw.get("messagerouter_timeout") or 0))
+    except (TypeError, ValueError):
+        e["messagerouter_timeout"] = raw.get("messagerouter_timeout")       # reported during validation
     ig = raw.get("executor_ignore_errors", False)
     e["executor_ignore_errors"] = ig if isinstance(ig, bool) else str(ig or "").strip().lower() in TRUE_VALUES
 
@@ -832,6 +842,7 @@ def entry_to_rule(e: dict, index: int, known_actions: dict[str, Any],
     params: dict[str, Any] = {k: e.get(k, "") for k in ("teams_webhook",
                                                         "webhook_url", "executor", "executor_command",
                                                         "executor_ignore_errors",
+                                                        "messagerouter_severity", "messagerouter_timeout",
                                                         "search_regex", "search_regex_in")}
     if isinstance(e["extra"], dict):
         params.update(e["extra"])

@@ -442,4 +442,6 @@ details.more[open] > summary { margin-bottom: 12px; }
 .kpis > div { display: flex; flex-direction: column; } .kpis strong { font-size: 20px; }
 .small-spark { height: 80px; gap: 3px; }
 .spark-bar.throttled span { background: var(--warn); } .spark-bar.failed span { background: var(--err); }
+.mr-state { padding: 8px 12px; border-radius: 8px; margin: 8px 0 12px; font-size: 13.5px; }
+.mr-state.ok { background: var(--ok-bg); } .mr-state.warn { background: var(--warn-bg); } .mr-state.err { background: var(--err-bg); }
 .table.sysinfo td:first-child { width: 1%; white-space: nowrap; padding-right: 18px; }

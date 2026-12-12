@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import cleanup as fc
+from . import messagerouter as mr
 from . import monitoring as mon
 from . import reminders as rm
 from . import notify as nt
@@ -72,6 +73,8 @@ class Worker:
         self._checks_busy = False
         self._checks_force = False
         self._checks_not_before = time.monotonic() + 60   # not right at the start (startup, tests)
+        self._mr_next = time.monotonic() + 20              # Message Router check (3.23)
+        self._mr_store: StateStore | None = None
 
     # -------------------------------------------------------------- control
     def start(self) -> None:
@@ -100,12 +103,41 @@ class Worker:
         """Check right away (after executors or the monitoring settings were changed)."""
         self._exec_wake.set()
 
+    def check_messagerouter(self) -> dict | None:
+        """Connection + approval at the Message Router (every CHECK_SECONDS, from the executor-watch thread)."""
+        try:
+            overrides = Config.read_overrides(self.config_path)
+        except ConfigError:
+            overrides = {}
+        s = mr.settings(overrides)
+        if not s["enabled"] or not s["server"]:
+            return None
+        state = mr.check(s, self.config_path.parent)
+        if self._mr_store is None:
+            self._mr_store = StateStore(self.config.state_db)      # own connection for this thread
+        before = mr.load_state(self._mr_store)
+        mr.save_state(self._mr_store, state)
+        mr.remember_pin(self.config_path, s, state)
+        if state["ok"] != before.get("ok", True) or state["status"] != before.get("status", state["status"]):
+            if state["ok"]:
+                log.info("Message Router %s: connected, MailRouter is approved", s["server"])
+            else:
+                log.warning("Message Router %s: %s", s["server"], state["error"])
+        mon.clear_cache()
+        return state
+
     def _exec_loop(self) -> None:
         while not self._stop.is_set():
             try:
                 self.check_executors()
             except Exception as exc:  # must never end the thread
                 log.warning("Executor check failed: %s", exc)
+            if time.monotonic() >= self._mr_next:
+                self._mr_next = time.monotonic() + mr.CHECK_SECONDS
+                try:
+                    self.check_messagerouter()
+                except Exception as exc:  # noqa: BLE001
+                    log.warning("Message Router check failed: %s", exc)
             self._exec_wake.wait(timeout=self.monitoring_settings()["exec_check_interval"])
             self._exec_wake.clear()
 

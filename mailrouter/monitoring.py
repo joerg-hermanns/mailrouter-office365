@@ -285,6 +285,19 @@ def _collect(config, store, status, config_error, now: datetime) -> Metrics:
         except Exception as exc:
             log.debug("monitoring: client secret expiry not available: %s", exc)
 
+    # Message Router (3.23): switched on, but not reachable / not approved
+    if store is not None:
+        try:
+            from . import messagerouter as mr
+            ms = mr.settings(config.read_overrides(config.settings_file) if getattr(config, "settings_file", None)
+                             else {})
+            if ms["enabled"] and ms["server"]:
+                st_ = mr.load_state(store)
+                if st_.get("checked") and not st_.get("ok"):
+                    m.warnings.append(f"Message Router: {st_.get('error') or 'not ok'}"[:200])
+        except Exception as exc:
+            log.debug("monitoring: Message Router state not available: %s", exc)
+
     # verdict
     poll = int(getattr(config, "poll_interval_seconds", 300) or 300)
     if not m.service_running:

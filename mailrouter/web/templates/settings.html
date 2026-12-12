@@ -6,7 +6,7 @@
 {% if c %}
 <div data-tabs>
 <nav class="tabs" aria-label="Settings sections">
-  <a href="#connection">General</a><a href="#processing">Processing</a><a href="#notifications">Notifications</a><a href="#reminders">Reminder defaults</a><a href="#monitoring">Monitoring</a><a href="#backup">Backup</a>
+  <a href="#connection">General</a><a href="#processing">Processing</a><a href="#notifications">Notifications</a><a href="#reminders">Reminder defaults</a><a href="#monitoring">Monitoring</a><a href="#messagerouter">Message Router</a><a href="#backup">Backup</a>
 </nav>
 
 <form method="post" action="{{ url_for('settings_branding') }}" enctype="multipart/form-data" data-tab="connection">
@@ -424,6 +424,72 @@
     <label class="check"><input type="checkbox" name="update_check" {{ 'checked' if mon.update_check }}> Check GitHub for a newer MailRouter version (daily)</label>
     <div class="form-actions"><button class="btn primary small" name="op" value="system">Save</button></div>
   </form>
+</section>
+
+<section class="card form-rows" id="messagerouter-card" data-tab="messagerouter">
+  <div class="section-head">
+    <h2>Message Router</h2>
+    {% if not mr_set.enabled %}<span class="pill muted">off</span>
+    {% elif mr_state.ok %}<span class="pill ok">connected · approved</span>
+    {% elif mr_state.status == 'pending' %}<span class="pill warn">waiting for approval</span>
+    {% elif mr_state.checked %}<span class="pill err">{{ 'rejected' if mr_state.status == 'rejected' else 'not reachable' if not mr_state.reachable else 'error' }}</span>
+    {% else %}<span class="pill muted">not checked yet</span>{% endif %}
+  </div>
+  <p class="muted small">Rules with the action <strong>Pop-up via Message Router</strong> show a pop-up window to logged-on
+    Windows users – addressed by UPN or <code>@group</code> – through a
+    <a href="https://github.com/joerg-hermanns/message-router" target="_blank" rel="noopener noreferrer">Message Router</a>
+    server. MailRouter talks to it directly (UDP, encrypted): it registers as a <em>sender</em>, which the Message Router
+    administrator approves once (web admin → <em>Approvals</em>, or <code>MessageRouterServer approve &lt;ID&gt;</code>).
+    The connection is checked every {{ mr_check_minutes }} minutes.</p>
+  {% if mr_set.enabled and mr_state.checked %}
+  <div class="mr-state {{ 'ok' if mr_state.ok else 'warn' if mr_state.status == 'pending' else 'err' }}">
+    {% if mr_state.ok %}✓ Server reachable, MailRouter is approved as sender <strong>{{ mr_set.name }}</strong>.
+    {% else %}{{ mr_state.error }}{% endif %}
+    <span class="muted small">· checked {{ mr_checked }}</span>
+  </div>
+  {% endif %}
+  <form method="post" action="{{ url_for('settings_messagerouter') }}">
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+    <label class="check"><input type="checkbox" name="enabled" {{ 'checked' if mr_set.enabled }}> Use a Message Router</label>
+    <label>Server
+      <input name="server" value="{{ mr_set.server }}" placeholder="messagerouter.company.local or 10.0.0.5" autocomplete="off">
+      <small>DNS name or IP address of the Message Router server (optionally <code>name:port</code>). The container must
+        reach it on UDP.</small></label>
+    <label>UDP port
+      <span class="inline-field"><input type="number" name="port" min="1" max="65535" value="{{ mr_set.port }}" class="inline-num"></span></label>
+    <label>Sender name
+      <input name="name" value="{{ mr_set.name }}" maxlength="200">
+      <small>How MailRouter appears in the approvals and the history of the Message Router. Changing it needs a new approval.</small></label>
+    <label>Shown as sender
+      <input name="from_label" value="{{ mr_set.from_label }}" maxlength="100" placeholder="{sender_name}">
+      <small>Name in the pop-up – placeholders allowed, default <code>{sender_name}</code> (the sender of the mail); empty = the sender name above.</small></label>
+    <label>Server fingerprint
+      <input name="fingerprint" value="{{ mr_set.fingerprint|mr_fp }}" class="mono" placeholder="remembered at the first connection" autocomplete="off">
+      <small>SHA-256 of the server key (<code>MessageRouterServer fingerprint</code>). Empty: remembered at the first
+        connection; later connections refuse a different key. Clear it after the server was set up anew.</small></label>
+    <label class="check"><input type="checkbox" name="ignore_errors" {{ 'checked' if mr_set.ignore_errors }}> Ignore send errors
+      <small>A pop-up that cannot be sent (server not reachable, not approved, unknown recipient, switched off) is only
+        logged as an error – the mail is processed further as if it had worked (moved, other actions) instead of going
+        to the error folder.</small></label>
+    <div class="form-actions">
+      <button class="btn ghost small" name="op" value="check">Save and check now</button>
+      <button class="btn primary small" name="op" value="save">Save</button>
+    </div>
+  </form>
+  {% if mr_key %}
+  <h3>MailRouter as sender</h3>
+  <table class="table compact sysinfo">
+    <tr><td class="muted">ID for the approval</td><td><code>{{ mr_key.short_id }}</code>
+      <span class="muted small">– on the server: <code>MessageRouterServer approve {{ mr_key.short_id }}</code></span></td></tr>
+    <tr><td class="muted">Key fingerprint</td><td class="mono small">{{ mr_key.fingerprint }}</td></tr>
+    {% if mr_state.server_fingerprint %}<tr><td class="muted">Server key</td><td class="mono small">{{ mr_state.server_fingerprint }}</td></tr>{% endif %}
+  </table>
+  <form method="post" action="{{ url_for('settings_messagerouter') }}" class="form-actions" style="justify-content:flex-start">
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+    <button class="btn ghost small" name="op" value="new_key"
+            data-confirm-click="Create a new key for MailRouter? It has to be approved again on the Message Router – until then pop-ups fail.">New key</button>
+  </form>
+  {% endif %}
 </section>
 
 <section class="card" id="backup-card" data-tab="backup">

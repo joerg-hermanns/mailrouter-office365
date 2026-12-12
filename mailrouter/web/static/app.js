@@ -1056,6 +1056,8 @@ const MR = (() => {
         if (['forward', 'send_mail'].includes(a) && val(a + '_recipients')) return `${b(a)} to ${esc(val(a + '_recipients'))}`;
         if (a === 'teams' && val('teams_webhook')) return `${b('teams')} → ${esc(val('teams_webhook'))}`;
         if (a === 'webhook' && val('webhook_url')) return `${b('webhook')} → ${esc(val('webhook_url'))}`;
+        if (a === 'messagerouter' && val('messagerouter_recipients')) return `${b('pop-up')} to ${esc(val('messagerouter_recipients'))}`
+          + ` <span class="muted">(${esc(val('messagerouter_severity') || 'LOW').toLowerCase()})</span>`;
         if (a === 'executor' && val('executor')) return `${b('executor')} → ${esc(val('executor'))}: ${esc(val('executor_command'))}`
           + (form.querySelector('input[name=executor_ignore_errors]').checked ? ' <span class="muted">(errors ignored)</span>' : '');
         return b(a);

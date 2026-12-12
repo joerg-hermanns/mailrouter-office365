@@ -26,6 +26,7 @@ from .. import __version__
 from .. import access as acc
 from .. import cleanup as fc
 from .. import customers as cu_store
+from .. import messagerouter as mr
 from .. import monitoring as mon
 from .. import recipients as rc
 from .. import reminder_templates as rt
@@ -156,6 +157,7 @@ def backup_files(config_path: Path, rules_file: Path) -> dict[str, Path]:
         files[name] = base / name
     files[USERS_FILE] = data_dir / USERS_FILE
     files[acc.FILE_NAME] = data_dir / acc.FILE_NAME
+    files[mr.KEY_FILE] = data_dir / mr.KEY_FILE                   # Message Router sender key (3.23) – no new approval
     for kind, (types, _max) in branding.IMAGES.items():          # uploaded logo / favicon (2.23)
         for ext in types:
             if ext != "jpeg":                                     # stored as .jpg
@@ -532,6 +534,71 @@ def register(app, h: SimpleNamespace) -> None:
 
     def mon_settings() -> dict:
         return mon.settings(overrides())
+
+    # ---------------------------------------------------------- Message Router (3.23)
+    @app.post("/settings/messagerouter")
+    @h.admin_required
+    def settings_messagerouter():
+        f = request.form
+        ov = overrides()
+        s = mr.settings(ov)
+        op = f.get("op", "save")
+        key_file = mr.key_path(h.data_dir)
+        if op == "new_key":
+            key_file.unlink(missing_ok=True)
+            key = mr.SenderKey.load_or_create(key_file)
+            store = h.store()
+            if store:
+                mr.save_state(store, {})
+            log.warning("Message Router: new sender key created by %s (ID %s) – must be approved again",
+                        h.current_user()["username"], key.short_id)
+            flash(f"New key created – approve ID {key.short_id} on the Message Router (after the next check).", "ok")
+            return redirect(url_for("settings") + "#messagerouter")
+        server = f.get("server", "").strip()
+        if server and not re.match(r"^(\[[0-9a-fA-F:]+\]|[A-Za-z0-9.\-:]+)$", server):
+            flash("Message Router: enter the server as DNS name or IP address (optionally name:port).", "err")
+            return redirect(url_for("settings") + "#messagerouter")
+        try:
+            port = int(f.get("port") or mr.DEFAULT_PORT)
+        except ValueError:
+            port = 0
+        if not 1 <= port <= 65535:
+            flash("Message Router: the port must be 1–65535.", "err")
+            return redirect(url_for("settings") + "#messagerouter")
+        fp = mr.normalize_fp(f.get("fingerprint"))
+        if fp and len(fp) != 64:
+            flash("Message Router: the fingerprint is the SHA-256 of the server key (64 hex digits).", "err")
+            return redirect(url_for("settings") + "#messagerouter")
+        enabled = f.get("enabled") == "on"
+        if enabled and not server:
+            flash("Message Router: enter the server or switch it off.", "err")
+            return redirect(url_for("settings") + "#messagerouter")
+        s.update(enabled=enabled, server=server, port=port, fingerprint=fp,
+                 name=f.get("name", "").strip()[:200] or mr.DEFAULTS["name"],
+                 from_label=f.get("from_label", "").strip()[:100], ignore_errors=f.get("ignore_errors") == "on")
+        ov["messagerouter"] = s
+        Config.write_overrides(h.config_path, ov)
+        log.info("Message Router settings changed by %s", h.current_user()["username"])
+        if op == "check" and enabled:
+            state = check_messagerouter(s)
+            if state["ok"]:
+                flash("✓ Message Router reachable, MailRouter is approved.", "ok")
+            elif state["status"] == "pending":
+                flash(f"Message Router reachable – MailRouter is waiting for approval: ID {state['short_id']}.", "warn")
+            else:
+                flash(f"Message Router: {state['error']}", "err")
+        else:
+            flash("Message Router settings saved.", "ok")
+        return redirect(url_for("settings") + "#messagerouter")
+
+    def check_messagerouter(s: dict) -> dict:
+        state = mr.check(s, h.data_dir)
+        store = h.store()
+        if store:
+            mr.save_state(store, state)
+        mr.remember_pin(h.config_path, s, state)
+        mon.clear_cache()
+        return state
 
     def metrics() -> mon.Metrics:
         c = h.cfg()

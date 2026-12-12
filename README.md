@@ -45,6 +45,7 @@ new mail ──► first matching rule of its mailbox (sender + keywords, by rul
   - [Focused Inbox ("Focused" / "Other")](#focused-inbox-focused--other)
   - [How the sender is determined](#how-the-sender-is-determined)
 - [Run commands on Windows (MailRouter Executor)](#run-commands-on-windows-mailrouter-executor)
+- [Pop-ups via Message Router](#pop-ups-via-message-router)
 - [Reminders](#reminders)
 - [Folder clean-up](#folder-clean-up)
 - [E-mail notifications (logins, errors, daily status)](#e-mail-notifications-logins-errors-daily-status)
@@ -428,6 +429,45 @@ anything is sent), every request signed with HMAC-SHA256 per MailRouter instance
 against replays, keep the clocks in sync), the answer signed too; on the executor additionally its own
 `access.txt` (same format as here), a command allow list per client and no shell for the commands.
 Details: README of `mailrouter-executor`.
+
+## Pop-ups via Message Router
+
+The action **Pop-up via Message Router** shows a pop-up window to logged-on Windows users through a
+[Message Router](https://github.com/joerg-hermanns/message-router) server – e.g. "server down" as a CRITICAL pop-up
+with alarm sound for `@it`. MailRouter talks to the server directly (UDP, ECDH P-256 + AES-256-GCM, the same protocol as
+`mrsend`); no executor and no Windows machine are needed on the MailRouter side.
+
+**Setup** under *Settings → Message Router*:
+
+1. Tick *Use a Message Router*, enter the server (DNS name or IP, optionally `name:port`; default port 47800) and
+   *Save and check now*. The Docker host must reach the server on **UDP 47800** (answers come back on the same flow).
+2. MailRouter registers as a **sender** and shows its ID: approve it once on the Message Router – web admin →
+   *Approvals*, or `MessageRouterServer approve <ID>`. The next check (every 5 minutes, or *Save and check now*)
+   shows *connected · approved*.
+3. The server key is remembered at the first connection (trust on first use) – or enter the fingerprint from
+   `MessageRouterServer fingerprint` beforehand. A different key is refused afterwards; clear the field after the
+   server was set up anew.
+
+| Setting | Meaning |
+|---|---|
+| Sender name | how MailRouter appears in the approvals / history of the Message Router (changing it needs a new approval) |
+| Shown as sender | name in the pop-up, placeholders allowed – default `{sender_name}` (the sender of the mail) |
+| Server fingerprint | SHA-256 of the server key; empty = remembered at the first connection |
+| Ignore send errors | a failed pop-up is only logged as an error – the mail is processed further instead of going to the error folder |
+
+MailRouter's key is kept in `messagerouter_sender.key` in the data folder (part of the backup, so a restored
+installation needs no new approval). *New key* creates another one – it has to be approved again.
+
+**In the rule** (tab of the action): *Recipients* – UPNs and/or `@groups` separated by `;` (placeholders allowed),
+*Title* (default `{subject}`), *Message* – empty: the text of the mail, shown unchanged; own text: placeholders and the
+Message Router formatting (`**bold**`, `# heading`, `- list`, `[red]…[/red]`), up to 8000 characters –, *Severity*
+(LOW / MEDIUM / HIGH / CRITICAL) and *Display time* (0 = until the user confirms). The action fails – the mail goes to
+the error folder – if the server is not reachable, MailRouter is not approved or the server refuses the message
+(e.g. unknown group) – unless *Ignore send errors* is ticked in the settings; users who are offline get the message when they log on (server setting `offlineQueueHours`).
+It can be rate-limited like the other actions.
+
+**State:** the settings page, the dashboard (*Actions* → Message Router) and PRTG (warning) show whether the server is
+reachable and MailRouter is approved.
 
 ## Reminders
 

@@ -2,6 +2,25 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 3.23.1 – 2026-12-12
+- *Settings → Message Router*: new option **Ignore send errors** – a pop-up that cannot be sent (server not
+  reachable, not approved, unknown recipient, switched off) is only logged as an error; the mail is processed further
+  instead of going to the error folder.
+
+## 3.23.0 – 2026-12-12
+**New action: pop-up via Message Router**
+- Rules can show a pop-up window to logged-on Windows users through a
+  [Message Router](https://github.com/joerg-hermanns/message-router) server: recipients (UPNs / `@groups`), title,
+  text (empty = the text of the mail unchanged, own text with formatting), severity and display time. Rate limits work
+  like for the other actions.
+- MailRouter speaks the Message Router protocol itself (UDP, ECDH P-256, AES-256-GCM) – no executor needed. It
+  registers as a sender; the Message Router administrator approves it once.
+- *Settings → Message Router*: server, port, sender name, name shown in the pop-up, server fingerprint (remembered at
+  the first connection), *Save and check now*, *New key*. The state (reachable, waiting for approval, approved, error)
+  is shown there and on the dashboard, checked every 5 minutes and reported to PRTG as a warning if not ok.
+- The sender key (`messagerouter_sender.key`) is part of the backup. New dependency `cryptography` (already installed
+  with msal) – rebuild the image.
+
 ## 3.22.0 – 2026-12-12
 **Dashboard: runs, system state, client secret expiry, update notice**
 - *Runs & Microsoft Graph*: runs of the last 24 hours with average and longest duration, Graph throttling (HTTP 429,

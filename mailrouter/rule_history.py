@@ -35,6 +35,9 @@ LABELS = {
     "categories": "categories", "flag": "flag", "flag_days": "flag due", "importance": "importance",
     "search_regex": "search regex", "search_regex_in": "search regex in", "limits": "limits", "executor": "executor", "executor_command": "executor command",
     "executor_ignore_errors": "ignore executor errors",
+    "messagerouter_recipients": "Message Router recipients", "messagerouter_subject": "Message Router title",
+    "messagerouter_message": "Message Router text", "messagerouter_severity": "Message Router severity",
+    "messagerouter_timeout": "Message Router display time",
 }
 
 

@@ -49,6 +49,7 @@ from .. import status_report as sr
 from .. import monitoring as mon
 from .. import dashboard as dash
 from .. import system_checks as sc
+from .. import messagerouter as mr
 from ..users import (ADMIN, FILE_NAME as USERS_FILE, POWERUSER, ROLE_HINTS, ROLES, THEMES, UserStore,
                      validate_password, validate_username)
 from .logs import LEVELS, read_entries as read_log_entries
@@ -398,6 +399,8 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         resp.headers["X-Content-Type-Options"] = "nosniff"
         return resp
 
+    app.add_template_filter(mr.group_fp, "mr_fp")
+
     @app.template_filter("dt")
     def _fmt_dt(value):
         if not value:
@@ -581,9 +584,18 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                                            hits.get((today - timedelta(days=13 - i)).isoformat(), 0))
                                           for i in range(14)])
 
+    def _mr_settings() -> dict:
+        try:
+            return mr.settings(Config.read_overrides(config_path) if config_path.exists() else {})
+        except ConfigError:
+            return mr.settings({})
+
     def _dashboard_stats(s, rs, c, today, reminder_entries) -> dict:
         """The statistics widgets (3.21); a widget whose data cannot be read is left out, never the dashboard."""
+        ms = _mr_settings()
         out: dict = {"idle_choices": dash.IDLE_CHOICES, "action_labels": {n: a.label for n, a in get_actions().items()},
+                     "mr_dash": {"server": ms["server"], "state": mr.load_state(s) if s else {}}
+                     if ms["enabled"] and ms["server"] else None,
                      "timeline": dash.reminder_timeline(reminder_entries, today, rm.days_left, rm.escalated)}
         if not s:
             return out
@@ -735,6 +747,8 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
             "executor": form.get("executor", ""),
             "executor_command": form.get("executor_command", ""),
             "executor_ignore_errors": form.get("executor_ignore_errors") == "on",
+            "messagerouter_severity": form.get("messagerouter_severity", "LOW"),
+            "messagerouter_timeout": form.get("messagerouter_timeout", "0"),
             "target_folder": form.get("target_folder", ""),
             "error_folder": form.get("error_folder", ""),
             "extra": form.get("extra", "").strip(),
@@ -772,7 +786,8 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                                if not is_new else [], field_labels=rh.LABELS, tz=str(_tz()),
                                teams_names=sorted((c.teams_webhooks if c else {}).keys()),
                                webhook_names=sorted((c.webhooks if c else {}).keys()),
-                               executor_names=sorted((c.executors if c else {}).keys()))
+                               executor_names=sorted((c.executors if c else {}).keys()),
+                               mr_ready=_mr_settings()["enabled"] and bool(_mr_settings()["server"]))
 
     @app.route("/rules/new", methods=["GET", "POST"])
     @app.route("/rules/<rule_id>", methods=["GET", "POST"])
@@ -1455,6 +1470,11 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                                fail_min=mon.EXEC_FAIL_MIN, fail_max=mon.EXEC_FAIL_MAX,
                                exec_health=worker.status.executors if worker else [],
                                sys_secret=sc.secret_state(sc.load(store()) if store() else {}, mon.settings(overrides)),
+                               mr_set=mr.settings(overrides), mr_key=mr.own_key(data_dir),
+                               mr_state=(mr_state := mr.load_state(store()) if store() else {}),
+                               mr_checked=datetime.fromtimestamp(mr_state["checked"]).strftime("%d.%m.%Y %H:%M:%S")
+                               if mr_state.get("checked") else "",
+                               mr_check_minutes=mr.CHECK_SECONDS // 60,
                                push_state=worker.pusher if worker else None, access_active=access.active,
                                base_url=(os.environ.get("MAILROUTER_BASE_URL") or "").strip().rstrip("/")
                                or request.host_url.rstrip("/"))

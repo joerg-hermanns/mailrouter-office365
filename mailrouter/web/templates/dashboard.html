@@ -275,7 +275,7 @@
     <table class="table compact">
       <thead><tr><th>Action</th><th class="fit num">24 h</th><th class="fit num">7 d</th></tr></thead>
       <tbody>
-      {% for name in ['send_mail', 'forward', 'reply', 'teams', 'webhook', 'executor'] %}
+      {% for name in ['send_mail', 'forward', 'reply', 'teams', 'webhook', 'executor', 'messagerouter'] %}
       <tr><td>{{ action_labels.get(name, name) }}</td>
           <td class="fit num">{{ actions_24h.get(name, 0) }}</td><td class="fit num">{{ actions_7d.get(name, 0) }}</td></tr>
       {% endfor %}
@@ -293,6 +293,17 @@
       </tbody>
     </table>
     {% else %}<p class="muted small pad">No rule is held back by its limit.</p>{% endif %}
+    {% if mr_dash %}
+    <h3 class="pad">Message Router</h3>
+    <table class="table compact">
+      <tr><td><strong>{{ mr_dash.server }}</strong></td>
+          <td class="fit">{% if mr_dash.state.ok %}<span class="pill ok">approved</span>
+            {% elif mr_dash.state.status == 'pending' %}<span class="pill warn" title="{{ mr_dash.state.error }}">waiting for approval</span>
+            {% elif mr_dash.state.checked %}<span class="pill err" title="{{ mr_dash.state.error }}">{{ 'not reachable' if not mr_dash.state.reachable else 'error' }}</span>
+            {% else %}<span class="pill muted">not checked yet</span>{% endif %}</td>
+          <td class="fit small"><a href="{{ url_for('settings') }}#messagerouter">settings</a></td></tr>
+    </table>
+    {% endif %}
     {% if w and w.executors %}
     <h3 class="pad">Executors</h3>
     <table class="table compact">

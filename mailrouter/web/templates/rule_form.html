@@ -157,16 +157,21 @@
       {% set text_hints = {"forward_message": "text above the forwarded mail (optional)",
                            "reply_message": "the reply text",
                            "webhook_message": 'sent as "message" in the JSON (optional)',
-                           "executor_message": "available to the command as {message} / MRX_MESSAGE (optional)"} %}
+                           "executor_message": "available to the command as {message} / MRX_MESSAGE (optional)",
+                           "messagerouter_message": "empty = the text of the mail, unchanged; own text: placeholders and formatting (**bold**, # heading, - list, [red]…[/red])"} %}
       {% for a, fs in action_text_fields.items() %}{% for f in fs %}{% set k = a ~ '_' ~ f %}
-      {% if f == 'recipients' %}
+      {% if f == 'recipients' and a == 'messagerouter' %}
+      <label data-field="{{ k }}" class="span2">Recipients <input name="{{ k }}" value="{{ e[k]|join('; ') }}" placeholder="max@company.com; @it">
+        <small>UPNs of Windows users and / or <code>@groups</code> of the Message Router, separated by <code>;</code>
+          {%- if not mr_ready %} · <strong>Message Router not set up yet</strong>{% if is_admin %} – <a href="{{ url_for('settings') }}#messagerouter">Settings → Message Router</a>{% endif %}{% endif %}</small></label>
+      {% elif f == 'recipients' %}
       <label data-field="{{ k }}">Recipients <input name="{{ k }}" value="{{ e[k]|join('; ') }}" placeholder="a@company.com; b@company.com"></label>
       {% elif f == 'subject' %}
-      <label data-field="{{ k }}" class="span2">{{ 'Title' if a == 'teams' else 'Subject' }}
+      <label data-field="{{ k }}" class="span2">{{ 'Title' if a in ('teams', 'messagerouter') else 'Subject' }}
         <input name="{{ k }}" value="{{ e[k] }}" placeholder="{{ text_defaults.get(k) or 'New mail: {subject}' }}"></label>
       {% else %}
       <label data-field="{{ k }}" class="span2">Message{% if text_hints[k] %} <small class="muted">– {{ text_hints[k] }}</small>{% endif %}
-        <textarea name="{{ k }}" rows="4" placeholder="{{ text_defaults.get(k) or 'From {sender_name} at {received}: {preview}' }}">{{ e[k] }}</textarea></label>
+        <textarea name="{{ k }}" rows="4" placeholder="{{ 'the text of the mail' if k == 'messagerouter_message' else (text_defaults.get(k) or 'From {sender_name} at {received}: {preview}') }}">{{ e[k] }}</textarea></label>
       {% endif %}
       {% endfor %}{% endfor %}
       <label data-field="teams_webhook">Teams channel
@@ -188,6 +193,12 @@
              {{ 'checked' if e.executor_ignore_errors }}> <span class="nowrap">Ignore executor errors</span>
         <span class="muted small">– if the command fails (exit code ≠ 0, timeout, executor not reachable), the action
           still counts as successful and the mail goes on as usual. The error is always written to the log.</span></label>
+      <label data-field="messagerouter_severity">Severity
+        <select name="messagerouter_severity">{% for sv, txt in [('LOW', 'Low – blue i'), ('MEDIUM', 'Medium – yellow !'), ('HIGH', 'High – takes the focus'), ('CRITICAL', 'Critical – alarm sound, centred')] %}
+          <option value="{{ sv }}" {{ 'selected' if (e.messagerouter_severity or 'LOW') == sv }}>{{ txt }}</option>{% endfor %}</select></label>
+      <label data-field="messagerouter_timeout">Display time
+        <span class="inline-field"><input type="number" name="messagerouter_timeout" min="0" max="604800" value="{{ e.messagerouter_timeout or 0 }}" class="inline-num"> seconds</span>
+        <small>0 = until the user confirms</small></label>
       <label data-field="delete_mode" class="span2">Delete mode
         <select name="delete_mode">{% for k, v in delete_modes.items() %}<option value="{{ k }}" {{ 'selected' if e.delete_mode == k }}>{{ v }}</option>{% endfor %}</select>
         <small>“delete” replaces moving to the target folder and only happens after all other actions have succeeded.</small></label>

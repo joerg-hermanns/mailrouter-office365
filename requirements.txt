@@ -7,3 +7,4 @@ waitress>=3.0
 Markdown>=3.5
 tzdata>=2024.1
 olefile>=0.47
+cryptography>=42
