@@ -240,6 +240,7 @@ input.inline-num { width: 80px; display: inline-block; padding: 3px 6px; margin:
 .rule-filter #rule-search { flex: 1; min-width: 220px; }
 .rule-filter select { width: auto; }
 .rule-filter .chips { margin: 0; }
+.rule-filter .inline-select { width: auto; padding: 2px 6px; font-size: 12.5px; }
 .chip-toggle { display: inline-flex; flex-direction: row; align-items: center; gap: 6px; padding: 4px 10px; margin: 0;
   border: 1px solid var(--line); border-radius: 999px; cursor: pointer; font-size: 13px; font-weight: 400;
   user-select: none; background: var(--card); }

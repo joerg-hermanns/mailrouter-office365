@@ -44,6 +44,22 @@
     <span class="filter-links small"><a href="#" data-mbx="all">all</a> · <a href="#" data-mbx="none">none</a></span>
   </div>
   {% endif %}
+  {% set used = {} %}
+  {% for g in groups %}{% for e in g.entries %}{% for a in e.actions %}{% set _ = used.update({a: used.get(a, 0) + 1}) %}{% endfor %}{% endfor %}{% endfor %}
+  {% if used %}
+  <div class="filter-row">
+    <span class="muted small filter-label">Actions</span>
+    <div class="chips" id="action-chips">
+      {% for a in (actions|list + ['move', 'delete'] + used|list)|unique if a in used %}
+      <label class="chip-toggle" title="{{ actions[a].label if a in actions else a }}">
+        <input type="checkbox" value="{{ a }}"> {{ a }} <span class="muted">{{ used[a] }}</span></label>
+      {% endfor %}
+    </div>
+    <span class="filter-links small" title="Several actions ticked: a rule must have one of them (any) or all of them (all)">
+      <select id="action-mode" class="inline-select"><option value="any">any</option><option value="all">all</option></select>
+      · <a href="#" data-act="none">clear</a></span>
+  </div>
+  {% endif %}
   <div class="filter-row">
     <input type="search" id="rule-search" placeholder="Search name, sender, keyword, action, folder, recipient …" autocomplete="off">
     <select id="rule-state">
@@ -98,7 +114,7 @@
                        ('detailed ' ~ (condition_leaves(e.condition)|map(attribute='senders')|map('join', ' ')|join(' ')) ~ ' '
                         ~ (condition_leaves(e.condition)|map(attribute='keywords')|map('join', ' ')|join(' '))) if e.mode == 'detailed' else '']|select|join(' ')|lower %}
       <tr class="rule-row {{ 'inactive' if not e.active }} {{ 'has-error' if probs }}" data-search="{{ search }}"
-          data-state="{{ 'active' if e.active else 'inactive' }}" data-error="{{ '1' if probs else '' }}" data-tags="{{ stag|join(' ') }}">
+          data-state="{{ 'active' if e.active else 'inactive' }}" data-error="{{ '1' if probs else '' }}" data-tags="{{ stag|join(' ') }}" data-actions="{{ e.actions|join(' ') }}">
         <td class="num fit">{{ e.priority }}</td>
         <td class="main">
           <a href="{{ url_for('rule_edit', rule_id=e.id) }}"><strong>{{ e.name or '(unnamed)' }}</strong></a>

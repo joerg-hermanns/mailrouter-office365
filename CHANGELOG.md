@@ -2,6 +2,11 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 3.24.0 – 2026-12-12
+- Rules list: new filter row **Actions** – one checkbox per action used in the rules (with the number of rules).
+  Ticked actions show only the rules that have *any* of them, or – switchable – *all* of them; *clear* removes the
+  filter. Works together with the mailbox selection, the search and the state filter.
+
 ## 3.23.1 – 2026-12-12
 - *Settings → Message Router*: new option **Ignore send errors** – a pop-up that cannot be sent (server not
   reachable, not approved, unknown recipient, switched off) is only logged as an error; the mail is processed further

@@ -437,6 +437,8 @@ const MR = (() => {
     const state = document.getElementById('rule-state');
     const count = document.getElementById('rule-count');
     const customer = document.getElementById('rule-customer');       // reminders page only
+    const actChips = [...document.querySelectorAll('#action-chips input[type=checkbox]')];   // rules page only
+    const actMode = document.getElementById('action-mode');
     const groups = [...document.querySelectorAll('.rule-group')];
     const noneMsg = document.getElementById('no-mailbox-selected');
     const exportLink = document.getElementById('export-link');
@@ -455,6 +457,12 @@ const MR = (() => {
       const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
       const want = state.value;
       const cust = customer ? customer.value : '';
+      const acts = actChips.filter((c) => c.checked).map((c) => c.value);
+      const hasActs = (r) => {
+        if (!acts.length) return true;
+        const mine = (r.dataset.actions || '').split(' ');
+        return actMode && actMode.value === 'all' ? acts.every((a) => mine.includes(a)) : acts.some((a) => mine.includes(a));
+      };
       let shown = 0;
       groups.forEach((g) => {
         const visible = !selected || selected.includes(g.dataset.mailbox);
@@ -470,7 +478,7 @@ const MR = (() => {
             return r.dataset.state === want;
           };
           const ok = words.every((w) => r.dataset.search.includes(w)) && matches()
-            && (!cust || r.dataset.customer === cust);
+            && (!cust || r.dataset.customer === cust) && hasActs(r);
           r.classList.toggle('hidden', !ok);
           if (ok) inGroup += 1;
         });
@@ -483,7 +491,7 @@ const MR = (() => {
             ? `${mine.length} ${noun(mine.length)}` : `${vis} of ${mine.length} ${many}`;
         });
         shown += inGroup;
-        const filtering = words.length || want || cust;
+        const filtering = words.length || want || cust || acts.length;
         const empty = g.querySelector('.filter-empty');
         if (empty) empty.classList.toggle('hidden', !(rows.length && !inGroup));
         g.querySelector('.group-count').textContent = filtering && rows.length
@@ -506,6 +514,13 @@ const MR = (() => {
     search.addEventListener('input', apply);
     state.addEventListener('change', apply);
     if (customer) customer.addEventListener('change', apply);
+    actChips.forEach((c) => c.addEventListener('change', apply));
+    if (actMode) actMode.addEventListener('change', apply);
+    box.querySelectorAll('[data-act]').forEach((a) => a.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      actChips.forEach((c) => { c.checked = false; });
+      apply();
+    }));
     box.querySelectorAll('[data-mbx]').forEach((a) => a.addEventListener('click', (ev) => {
       ev.preventDefault();
       chips.forEach((c) => { c.checked = a.dataset.mbx === 'all'; });

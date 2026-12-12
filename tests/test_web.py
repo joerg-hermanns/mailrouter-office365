@@ -79,6 +79,10 @@ def test_create_edit_toggle_delete_rule(client, tmp_path):
 
     page = client.get("/rules").get_data(as_text=True)
     assert "Invoices" in page and 'class="pill muted">disabled' not in page and "Other only" in page
+    # action filter (3.24): one chip per action in use, with its count; rows carry their actions
+    chips = page.split('id="action-chips"')[1].split("</div>")[0]
+    assert re.findall(r'value="(\w+)"', chips) == ["send_mail", "teams"]
+    assert 'data-actions="teams send_mail"' in page and 'id="action-mode"' in page
 
     client.post(f"/rules/{e['id']}", data={**form, "name": "Invoices new"})
     assert read_entries(tmp_path / "rules.json")[0]["name"] == "Invoices new"
@@ -166,7 +170,7 @@ def test_rules_grouped_by_mailbox_with_filter_and_export_per_mailbox(tmp_path, m
              for m in ("a@x.de", "b@x.de", "c@x.de", "gone@x.de")]
     assert order == sorted(order)
     assert "No rules for this mailbox yet" in html and "not configured – rules are skipped" in html
-    assert html.count('type="checkbox" value=') == 4 and 'id="rule-search"' in html
+    assert html.split('id="mbx-chips"')[1].split('</div>')[0].count('type="checkbox" value=') == 4 and 'id="rule-search"' in html
     assert 'data-search="invoices a *@supplier.com move z' in html
     assert re.search(r'href="/rules/new\?mailbox=b(@|%40)x\.de"', html)
     # "+ Rule for this mailbox" preselects it
