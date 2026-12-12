@@ -57,6 +57,7 @@ COLUMNS = {
     "extra json": "extra", "extra_json": "extra",
     "search regex": "search_regex", "search_regex": "search_regex",
     "search regex in": "search_regex_in", "search_regex_in": "search_regex_in",
+    "search regex id": "search_regex_id", "search_regex_id": "search_regex_id",
     "limits": "limits",
 }
 # 3.20: every action has its own recipients / subject / message (before, one field was shared by all actions).
@@ -87,7 +88,7 @@ HEADERS = {
     "messagerouter_severity": "messagerouter severity", "messagerouter_timeout": "messagerouter timeout",
     "target_folder": "Target folder", "error_folder": "Error folder", "mailbox": "Mailbox",
     "delete_mode": "Delete mode", "extra": "Extra JSON", "search_regex": "Search regex",
-    "search_regex_in": "Search regex in", "limits": "Limits",
+    "search_regex_id": "Search regex id", "search_regex_in": "Search regex in", "limits": "Limits",
 }
 
 TRUE_VALUES = {"yes", "y", "x", "1", "true", "on", "active", "ja", "j", "wahr", "aktiv"}
@@ -619,7 +620,7 @@ def new_entry(**overrides: Any) -> dict:
         "mailbox": "", "delete_mode": "trash", "newsletter_only": False, "mark_read": False,
         "mode": "simple", "condition": None,
         "attachment": "any", "attachment_names": [], "days": [], "time_from": "", "time_to": "",
-        "categories": [], "flag": "", "flag_days": 0, "importance": "", "search_regex": "",
+        "categories": [], "flag": "", "flag_days": 0, "importance": "", "search_regex": "", "search_regex_id": "",
         "search_regex_in": "body", "limits": {},
     }
     entry.update(overrides)
@@ -662,7 +663,7 @@ def normalize_entry(raw: dict) -> dict:
     except (TypeError, ValueError):
         e["priority"] = raw.get("priority")  # reported during validation
     for key in ("name", "teams_webhook", "webhook_url", "executor", "executor_command",
-                "target_folder", "error_folder", "search_regex"):
+                "target_folder", "error_folder", "search_regex", "search_regex_id"):
         e[key] = str(raw.get(key) or "").strip()
     # the field is multi-line only for readability: line breaks are not part of the pattern (use \n for one)
     e["search_regex"] = re.sub(r"[\r\n]+", "", e["search_regex"])
@@ -769,8 +770,15 @@ def limit_problems(limits: dict) -> list[str]:
 
 
 def entry_to_rule(e: dict, index: int, known_actions: dict[str, Any],
-                  known_mailboxes: list[str] | None = None) -> tuple[Rule | None, list[str]]:
+                  known_mailboxes: list[str] | None = None,
+                  regexes: dict[str, dict] | None = None) -> tuple[Rule | None, list[str]]:
     problems: list[str] = []
+    if e.get("search_regex_id"):                 # 3.25: regex from the library – its current pattern applies
+        lib = (regexes or {}).get(e["search_regex_id"])
+        if lib is None:
+            problems.append("the search regex from the library does not exist any more – choose another one")
+        else:
+            e = {**e, "search_regex": lib["pattern"]}
     if not e["mailbox"]:
         problems.append("no mailbox selected")
     elif known_mailboxes is not None and e["mailbox"].lower() not in {m.lower() for m in known_mailboxes}:
@@ -882,13 +890,14 @@ def entry_to_rule(e: dict, index: int, known_actions: dict[str, Any],
 
 
 def build_ruleset(entries: list[dict], known_actions: dict[str, Any], fingerprint: str = "",
-                  label: str = "row", offset: int = 2, known_mailboxes: list[str] | None = None) -> RuleSet:
+                  label: str = "row", offset: int = 2, known_mailboxes: list[str] | None = None,
+                  regexes: dict[str, dict] | None = None) -> RuleSet:
     rules, errors, entry_errors = [], [], {}
     for i, e in enumerate(entries):
         idx = i + offset
         if not e["active"]:
             continue
-        rule, problems = entry_to_rule(e, idx, known_actions, known_mailboxes)
+        rule, problems = entry_to_rule(e, idx, known_actions, known_mailboxes, regexes)
         if problems:
             entry_errors[e["id"]] = problems
             errors.append(f"Rule '{e['name'] or idx}' ({label} {idx}): " + "; ".join(problems))
@@ -951,12 +960,14 @@ def read_entries(path: Path) -> list[dict]:
 
 def load_rules(path: Path, known_actions: dict[str, Any], known_mailboxes: list[str] | None = None) -> RuleSet:
     """Load rules. Invalid rules are skipped and reported in `errors`."""
-    raw = path.read_bytes() if path.exists() else b""
-    fingerprint = hashlib.sha256(raw).hexdigest()[:16]
+    from . import search_regexes as sr
+    lib = sr.library_path(path)
+    raw = (path.read_bytes() if path.exists() else b"") + (lib.read_bytes() if lib.exists() else b"")
+    fingerprint = hashlib.sha256(raw).hexdigest()[:16]      # a changed library regex counts as changed rules
     is_json = path.suffix.lower() == ".json"
     return build_ruleset(read_entries(path), known_actions, fingerprint,
                          label="position" if is_json else "row", offset=1 if is_json else 2,
-                         known_mailboxes=known_mailboxes)
+                         known_mailboxes=known_mailboxes, regexes=sr.index(sr.load(lib)))
 
 
 # =========================================================== saving / export

@@ -2,6 +2,19 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 3.25.0 – 2026-12-13
+**Regex library**
+- New page *Mail-Rules → Regex library* (administrators): search regexes with name, description and who may use them
+  (all users or chosen users), with the sample test of the rule form, *Duplicate* and the list of rules using a regex.
+- Rule form: *Search regex* is now a choice – none, a library regex (pattern shown read-only, description below) or,
+  for administrators, an own regex for this rule (*save in the library …* opens a new library entry with it).
+- Only administrators write search regexes: other users choose from the library regexes available to them; an own
+  regex set by an administrator stays unchanged when they save the rule; imports by them drop own regexes and library
+  regexes not available to them (with a notice).
+- A library regex applies with its current pattern to all its rules from the next run; a regex still in use cannot
+  be deleted. Stored in `search_regexes.json` (part of the backup); rules keep the reference in `search_regex_id`.
+- Fix: the display time of the Message Router action (default 0) no longer shows up under *not used* in every rule.
+
 ## 3.24.0 – 2026-12-12
 - Rules list: new filter row **Actions** – one checkbox per action used in the rules (with the number of rules).
   Ticked actions show only the rules that have *any* of them, or – switchable – *all* of them; *clear* removes the

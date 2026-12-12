@@ -22,11 +22,12 @@
     {% set on_exec = ep.startswith('executor') %}
     {% if is_admin %}<a href="{{ url_for('dashboard') }}" class="{{ 'active' if ep == 'dashboard' }}">Dashboard</a>{% endif %}
     <div class="nav-group">
-      <button type="button" class="nav-parent {{ 'active' if on_rules or on_msgs or on_inbox }}" aria-haspopup="true" aria-expanded="false">Mail-Rules <span class="caret">▾</span></button>
+      <button type="button" class="nav-parent {{ 'active' if on_rules or on_msgs or on_inbox or ep.startswith('regex') }}" aria-haspopup="true" aria-expanded="false">Mail-Rules <span class="caret">▾</span></button>
       <div class="nav-menu">
         <a href="{{ url_for('rules_list') }}" class="{{ 'active' if on_rules }}">Rules</a>
         <a href="{{ url_for('messages') }}" class="{{ 'active' if on_msgs }}">Processed mails</a>
         <a href="{{ url_for('inbox') }}" class="{{ 'active' if on_inbox }}">Inbox check</a>
+        {% if is_admin %}<a href="{{ url_for('regex_list') }}" class="{{ 'active' if ep.startswith('regex') }}">Regex library</a>{% endif %}
       </div>
     </div>
     {% if is_admin %}<a href="{{ url_for('cleanup_page') }}" class="{{ 'active' if ep.startswith('cleanup') }}">Clean-up</a>{% endif %}

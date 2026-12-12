@@ -32,6 +32,7 @@ from .. import recipients as rc
 from .. import reminder_templates as rt
 from .. import reminders as rm
 from .. import rule_history as rh
+from .. import search_regexes as srx
 from ..config import Config, ConfigError
 from ..templating import DEFAULT_OPEN_MODE, OPEN_MODES, resolve_open_link
 from ..users import FILE_NAME as USERS_FILE
@@ -153,7 +154,7 @@ def backup_files(config_path: Path, rules_file: Path) -> dict[str, Path]:
     data_dir = Path(config_path).parent
     base = Path(rules_file).parent
     files = {"settings.json": Config.settings_path(config_path), Path(rules_file).name: Path(rules_file)}
-    for name in (rh.FILE_NAME, rm.FILE_NAME, rt.FILE_NAME, cu_store.FILE_NAME, rc.FILE_NAME, fc.FILE_NAME):
+    for name in (rh.FILE_NAME, rm.FILE_NAME, rt.FILE_NAME, cu_store.FILE_NAME, rc.FILE_NAME, fc.FILE_NAME, srx.FILE_NAME):
         files[name] = base / name
     files[USERS_FILE] = data_dir / USERS_FILE
     files[acc.FILE_NAME] = data_dir / acc.FILE_NAME

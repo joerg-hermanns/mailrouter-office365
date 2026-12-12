@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% block title %}{{ 'New regex' if is_new else r.name }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>{{ 'New regex' if is_new else 'Edit regex' }}</h1>
+  <a class="btn ghost" href="{{ url_for('regex_list') }}">← Back</a>
+</div>
+
+{% if problems %}
+<div class="flash err"><strong>Please check:</strong><ul>{% for p in problems %}<li>{{ p }}</li>{% endfor %}</ul></div>
+{% endif %}
+
+<form method="post" id="regexform">
+  <input type="hidden" name="_csrf" value="{{ csrf }}">
+  <section class="card">
+    <h2>Regex</h2>
+    <div class="grid cols2">
+      <label>Name <input name="name" value="{{ r.name }}" required maxlength="200" placeholder="Ticket number">
+        <small>Shown in the rule form.</small></label>
+      <label>Description <small class="muted">(optional)</small>
+        <input name="description" value="{{ r.description }}" maxlength="2000" placeholder="what it finds and which placeholders it fills">
+        <small>Shown below the choice in the rule form.</small></label>
+    </div>
+    <div class="search-regex">
+      <label>Pattern
+        <textarea name="pattern" class="mono regex-field" rows="4" maxlength="{{ pattern_max }}" required
+                  autocomplete="off" spellcheck="false" placeholder="e.g. Ticket[ #]+(?P&lt;ticket&gt;\d+)  or  Order (\d+) from (\S+)">{{ r.pattern }}</textarea>
+        <small class="muted regex-count"><span id="regex-count">0</span> / {{ pattern_max }} characters – line breaks only help reading, they are removed when saving (use <code>\n</code> for a line break in the mail)</small></label>
+      <small class="muted">Not case-sensitive. Named groups <code>(?P&lt;name&gt;…)</code> become the placeholder
+        <code>{regex-name}</code>; in addition <code>{searchregex1}</code> … <code>{searchregex{{ search_max }}}</code>.
+        Where it searches (body, subject or both) is chosen in each rule.</small>
+      <details class="regex-test">
+        <summary>Try it on a sample text</summary>
+        <div class="drop-zone" id="regex-drop" data-url="{{ url_for('rules_regex_file') }}" tabindex="0" role="button" aria-label="Load a mail file">
+          <input type="file" id="regex-file" accept=".eml,.msg,.txt,message/rfc822,application/vnd.ms-outlook,text/plain" hidden>
+          <strong>Drag a mail file here</strong> or <span class="link">choose one</span>
+          <small class="muted">– .eml, Outlook .msg or plain text; fills subject and text below (up to 30 MB)</small>
+          <div id="regex-drop-info" class="small" aria-live="polite"></div>
+        </div>
+        <label>Search in
+          <select class="regex-where">{% for k, v in search_regex_in.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></label>
+        <input id="regex-sample-subject" placeholder="subject of the mail (used with Subject / Subject + body)">
+        <textarea id="regex-sample" rows="4" placeholder="paste the text of a mail here"></textarea>
+        <div class="btns"><button type="button" class="btn small" id="regex-test-btn" data-url="{{ url_for('rules_regex_test') }}">Test</button></div>
+        <div id="regex-test-out" class="small" aria-live="polite"></div>
+      </details>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Who may use it</h2>
+    {% for k, v in visibility.items() %}
+      <label class="radio"><input type="radio" name="visibility" value="{{ k }}" {{ 'checked' if r.visibility == k }}> {{ v|capitalize }}</label>
+    {% endfor %}
+    <div id="tpl-users" class="mt {{ '' if r.visibility == 'users' else 'hidden' }}">
+      <div class="filter-row"><input type="search" id="tpl-user-search" placeholder="Find user …" autocomplete="off" style="max-width:320px"></div>
+      <div class="mbx-checks" id="tpl-user-list">
+        {% for u in usernames %}
+          <label class="check" data-user="{{ u|lower }}"><input type="checkbox" name="users" value="{{ u }}" {{ 'checked' if u in r.users }}> {{ u }}</label>
+        {% else %}<p class="muted">There are no users yet.</p>{% endfor %}
+      </div>
+      <p class="muted small">None ticked = only administrators may use this regex.</p>
+    </div>
+    <p class="muted small">Administrators can always use every regex. A regex that is already set in a rule stays there
+      even if the user who edits the rule may not pick it.</p>
+  </section>
+
+  {% if not is_new %}
+  <section class="card" id="linked">
+    <h2>Used by {{ linked|length }} rule{{ '' if linked|length == 1 else 's' }}</h2>
+    {% if linked %}
+    <table class="table compact">
+      <thead><tr><th class="fit">No.</th><th>Rule</th><th>Mailbox</th></tr></thead>
+      {% for e in linked %}<tr class="{{ 'inactive' if not e.active }}"><td class="num fit">{{ e.priority }}</td>
+        <td><a href="{{ url_for('rule_edit', rule_id=e.id) }}">{{ e.name }}</a>{% if not e.active %} <span class="pill muted">disabled</span>{% endif %}</td>
+        <td class="small">{{ e.mailbox or '–' }}</td></tr>{% endfor %}
+    </table>
+    {% else %}<p class="muted">No rule uses this regex yet.</p>{% endif %}
+  </section>
+  {% endif %}
+
+  <div class="form-actions">
+    <a class="btn ghost" href="{{ url_for('regex_list') }}">Cancel</a>
+    <button class="btn primary">Save</button>
+  </div>
+</form>
+{% endblock %}
+{% block scripts %}<script>MR.visibilityUsers(); MR.regexTest(); MR.regexFile();</script>{% endblock %}

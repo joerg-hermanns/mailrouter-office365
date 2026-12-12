@@ -601,7 +601,7 @@ def test_menu_structure_per_role(app):
     admin = login(app, "admin", "secret")
     nav = re.search(r"<nav>(.*?)</nav>", admin.get("/reminders").get_data(as_text=True), re.S).group(1)
     labels = re.findall(r'>([A-Z][A-Za-z -]+?)(?: <span class="caret">|</a>)', nav)
-    assert labels == ["Dashboard", "Mail-Rules", "Rules", "Processed mails", "Inbox check", "Clean-up",
+    assert labels == ["Dashboard", "Mail-Rules", "Rules", "Processed mails", "Inbox check", "Regex library", "Clean-up",
                       "Mail-Reminders", "Reminders", "Templates", "Customers", "Mail recipients", "App-Settings",
                       "Settings", "Logs", "Users", "Access", "Executors"]
     # the group of the current page is highlighted

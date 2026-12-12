@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}Regex library{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Regex library</h1>
+  <div class="actions"><a class="btn primary" href="{{ url_for('regex_edit') }}">+ New regex</a></div>
+</div>
+<p class="muted">Search regexes rules can use to take values out of a mail (placeholders <code>{regex-name}</code>,
+  <code>{searchregex1}</code> …). Only administrators keep this list and write regexes; in the rule form every user can
+  pick the regexes that are available to them. A changed regex applies to all rules that use it from the next run; a
+  regex that is still used cannot be deleted.
+  {% if own %}<br>{{ own }} rule{{ '' if own == 1 else 's' }} use{{ 's' if own == 1 }} an own regex typed into the rule – in the rule form an administrator can save it in the library.{% endif %}</p>
+
+<div class="card rule-filter" id="rule-filter" data-noun="regex|regexes" data-key="mailrouter.regexes.mailboxes">
+  <div class="filter-row">
+    <input type="search" id="rule-search" placeholder="Search name, pattern, description, user …" autocomplete="off">
+    <select id="rule-state">
+      <option value="">all regexes</option>
+      <option value="tag:all">for all users</option>
+      <option value="tag:users">only for chosen users</option>
+      <option value="tag:used">used in rules</option>
+      <option value="tag:unused">not used</option>
+    </select>
+    <span class="muted small" id="rule-count">{{ items|length }} regexes</span>
+  </div>
+</div>
+
+<section class="card flush rule-group" data-mailbox="">
+  <div class="group-head"><h2>Regexes <span class="muted group-count">{{ items|length }} regex{{ '' if items|length == 1 else 'es' }}</span></h2></div>
+  {% if items %}
+  <table class="table">
+    <thead><tr><th>Name</th><th>Pattern</th><th class="fit">Available for</th><th class="fit">Rules</th><th class="right fit"></th></tr></thead>
+    <tbody>
+    {% for r in items %}{% set n = usage.get(r.id, 0) %}
+      <tr class="rule-row" data-search="{{ [r.name, r.pattern, r.description, r.users|join(' ')]|select|join(' ')|lower }}"
+          data-state="active" data-error="" data-tags="{{ r.visibility }} {{ 'used' if n else 'unused' }}">
+        <td class="main"><a href="{{ url_for('regex_edit', regex_id=r.id) }}"><strong>{{ r.name }}</strong></a>
+          {% if r.description %}<div class="muted small">{{ r.description|truncate(160) }}</div>{% endif %}</td>
+        <td><code class="regex-cell">{{ r.pattern|truncate(120) }}</code></td>
+        <td class="fit small">{% if r.visibility == 'all' %}<span class="pill ok">all users</span>
+          {% elif r.users %}<span class="pill warn">{{ r.users|length }} user{{ '' if r.users|length == 1 else 's' }}</span><div class="muted">{{ r.users|join(', ') }}</div>
+          {% else %}<span class="pill muted">administrators only</span>{% endif %}</td>
+        <td class="fit">{{ n or '–' }}</td>
+        <td class="right fit">
+          <div class="actions row-actions">
+            <a class="btn small" href="{{ url_for('regex_edit', regex_id=r.id) }}">Edit</a>
+            <a class="btn small ghost" href="{{ url_for('regex_edit', copy=r.id) }}" title="Duplicate">⧉</a>
+            {% if not n %}
+            <form method="post" action="{{ url_for('regex_delete', regex_id=r.id) }}" data-confirm="Delete “{{ r.name }}”?">
+              <input type="hidden" name="_csrf" value="{{ csrf }}"><button class="btn small danger" title="Delete">✕</button></form>
+            {% endif %}
+          </div>
+        </td>
+      </tr>
+    {% endfor %}
+      <tr class="filter-empty hidden"><td colspan="5" class="empty">No regex matches the filter.</td></tr>
+    </tbody>
+  </table>
+  {% else %}
+    <p class="muted" style="padding:0 16px 14px">No regexes yet. <a href="{{ url_for('regex_edit') }}">Add the first one</a>.</p>
+  {% endif %}
+</section>
+<div class="card hidden" id="no-mailbox-selected"></div>
+{% endblock %}
+{% block scripts %}<script>MR.ruleFilter();</script>{% endblock %}

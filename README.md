@@ -267,6 +267,15 @@ The rule form only shows the fields the selected actions need, and folder names 
 - **Placeholders** in subject and message: `{subject} {sender} {sender_name} {received} {preview} {body} {rule} {mailbox} {inbox_tab} {link} {appinstance}` (`{appinstance}` = name of the application, see Settings).
 - **Maximum length:** every placeholder – in rules and reminders – takes an optional maximum length after a colon: `{body:512}` inserts at most 512 characters; a longer value is cut and ends with “…”.
 - **Search regex** (optional, per rule, up to 4,096 characters in a multi-line field – line breaks typed there only help reading and are removed when saving; use `\n` to match a line break): a regular expression searched in the mail text (not case-sensitive) – *Search regex in* chooses **Body** (default), **Subject** or **Subject + body** (subject, a line break, then the body; `\A` or `(?m)^` mark the start of the subject line); what it finds fills `{searchregex1}` … `{searchregex9}` for Teams, mail, forward, reply and webhook. Without groups each match is one value, with groups `( … )` the groups are the values (those of the first match, then of the next one …). Example: `Order (\d+) from (\S+)` on “Order 4711 from ACME” → `{searchregex1}` = 4711, `{searchregex2}` = ACME. Named groups `(?P<name> … )` additionally fill their own placeholder `{regex-name}` (value of the first match), e.g. `Order (?P<order>\d+)` → `{regex-order}`; for the executor they are also sent as `{param:regex-name}`. Placeholders without a value stay empty; `.` does not cross line breaks (use `[\s\S]` for that). *Try it on a sample text* in the rule form shows the result.
+- **Regex library** (*Mail-Rules → Regex library*, administrators only): search regexes with a name, a description and
+  who may use them – *all users* or *only chosen users* (administrators always). In the rule form, *Search regex*
+  offers *none*, the library regexes available to the user and – for administrators – an *own regex* typed into the
+  rule (*save in the library …* turns it into a library entry). **Only administrators write search regexes:** other
+  users choose from the library; an own regex an administrator put into a rule stays unchanged when they save it, and
+  rules they import lose own regexes and library regexes not available to them. A rule refers to a library regex by
+  its id, so a changed regex applies to all its rules from the next run; a regex that is still used cannot be deleted
+  (its page lists the rules). *Search regex in* stays a setting of the rule. The library is stored in
+  `search_regexes.json` next to the rules file and is part of the backup.
 
   **Named groups** make longer patterns readable: every `(?P<name> … )` becomes the placeholder `{regex-name}` – the
   prefix `regex-` means a group name can never clash with a built-in placeholder such as `{subject}` or `{link}`.

@@ -44,6 +44,41 @@ const MR = (() => {
     update();
     regexTest();
     regexFile();
+    regexChoice();
+  }
+
+  /* Rule form (3.25): search regex from the library, an own regex (administrators) or none. A library regex shows its
+     pattern read-only; switching back to "own" restores what was typed. */
+  function regexChoice() {
+    const sel = document.getElementById('regex-choice');
+    if (!sel) return;
+    const field = document.querySelector('.regex-field');
+    const wrap = document.getElementById('regex-pattern-wrap');
+    const desc = document.getElementById('regex-description');
+    const toLib = document.getElementById('regex-to-library');
+    const admin = !field.hasAttribute('readonly');
+    let own = field.dataset.own || '';
+    const update = () => {
+      const opt = sel.selectedOptions[0];
+      const v = sel.value;
+      wrap.classList.toggle('hidden', !v);
+      if (v === '_own') {
+        field.value = own;
+        field.readOnly = !admin;
+      } else if (v) {
+        field.value = opt.dataset.pattern || '';
+        field.readOnly = true;
+      }
+      desc.textContent = v && v !== '_own' ? (opt.dataset.description || '') : '';
+      if (toLib) toLib.parentElement.classList.toggle('hidden', v !== '_own');
+      field.dispatchEvent(new Event('input'));
+    };
+    field.addEventListener('input', () => { if (sel.value === '_own' && admin) own = field.value; });
+    sel.addEventListener('change', update);
+    if (toLib) toLib.addEventListener('click', () => {
+      toLib.href = `${toLib.dataset.base}?pattern=${encodeURIComponent(field.value.replace(/[\r\n]+/g, ''))}`;
+    });
+    update();
   }
 
   /* Rule form: the settings of the chosen actions as tabs – one per action (its own recipients / subject / message
@@ -62,7 +97,10 @@ const MR = (() => {
     let active = null;
     const filled = (el) => {
       const inp = el.querySelector('input:not([type=hidden]),textarea');
-      return inp && (inp.type === 'checkbox' ? inp.checked : inp.value.trim() !== '');
+      if (!inp) return false;
+      if (inp.type === 'checkbox') return inp.checked;
+      if (inp.type === 'number') return !['', '0'].includes(inp.value.trim());     // 0 = default (display time)
+      return inp.value.trim() !== '';
     };
     const note = (el, text) => {
       let n = el.querySelector(':scope > .shared-note');
@@ -124,7 +162,7 @@ const MR = (() => {
   function regexTest() {
     const btn = document.getElementById('regex-test-btn');
     if (!btn) return;
-    const field = document.querySelector('[name=search_regex]');
+    const field = document.querySelector('.regex-field');
     const count = document.getElementById('regex-count');
     const grow = () => {                      // the field grows with the pattern (up to ~12 lines), count shown below
       field.style.height = 'auto';
@@ -135,10 +173,10 @@ const MR = (() => {
     setTimeout(grow, 0);
     const out = document.getElementById('regex-test-out');
     btn.addEventListener('click', async () => {
-      const pattern = document.querySelector('[name=search_regex]').value;
+      const pattern = field.value;
       const text = document.getElementById('regex-sample').value;
       const subject = document.getElementById('regex-sample-subject').value;
-      const where = document.querySelector('select[name=search_regex_in]').value;
+      const where = document.querySelector('select.regex-where').value;
       out.textContent = '…';
       try {
         const r = await post(btn.dataset.url, { pattern, text, subject, where });
@@ -173,7 +211,7 @@ const MR = (() => {
         const body = { 'text/plain': 'text part', 'text/html': 'HTML part as text', none: 'no text found' }[r.source] || r.source;
         info.innerHTML = `<span class="pill ok">loaded</span> ${esc(r.name)} – ${what}, ${body}`
           + (r.sender ? `, from ${esc(r.sender)}` : '') + (r.truncated ? ' <span class="muted">(text cut at 100,000 characters)</span>' : '');
-        if (document.querySelector('[name=search_regex]').value.trim()) document.getElementById('regex-test-btn').click();
+        if (document.querySelector('.regex-field').value.trim()) document.getElementById('regex-test-btn').click();
       } catch (e) { info.textContent = 'Reading the file failed: ' + e; }
     };
     zone.addEventListener('click', (e) => { if (e.target !== input) input.click(); });
@@ -1282,7 +1320,7 @@ const MR = (() => {
   dashIdle();
 
   return { senderDetails, pollStatus, ruleForm, folderPickers, loadFolders, ruleTest, logViewer, settingsPage,
-           ruleFilter, reminderForm, templateForm, visibilityUsers, conditionEditor, executorsPage, executorForm };
+           ruleFilter, regexTest, regexFile, reminderForm, templateForm, visibilityUsers, conditionEditor, executorsPage, executorForm };
 })();
 
 /* clickable placeholders: insert "{name}" etc. at the cursor position of the field they belong to */

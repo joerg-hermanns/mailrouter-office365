@@ -50,6 +50,7 @@ from .. import monitoring as mon
 from .. import dashboard as dash
 from .. import system_checks as sc
 from .. import messagerouter as mr
+from .. import search_regexes as srx
 from ..users import (ADMIN, FILE_NAME as USERS_FILE, POWERUSER, ROLE_HINTS, ROLES, THEMES, UserStore,
                      validate_password, validate_username)
 from .logs import LEVELS, read_entries as read_log_entries
@@ -215,7 +216,38 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
 
     def ruleset(entries=None):
         entries = load_entries() if entries is None else entries
-        return build_ruleset(entries, get_actions(), label="position", offset=1, known_mailboxes=mailbox_addresses())
+        return build_ruleset(entries, get_actions(), label="position", offset=1, known_mailboxes=mailbox_addresses(),
+                             regexes=regex_index())
+
+    # ------------------------------------------------- search regex library (3.25)
+    def regexes_file() -> Path:
+        return srx.library_path(rules_path())
+
+    def regex_index() -> dict[str, dict]:
+        return srx.index(srx.load(regexes_file()))
+
+    def usable_regexes() -> list[dict]:
+        me = current_user()["username"]
+        return [r for r in srx.load(regexes_file()) if srx.usable_by(r, me, is_admin())]
+
+    def guard_regex(entry: dict, existing: dict | None) -> dict:
+        """Only administrators write search regexes: other users choose a library regex available to them or none;
+        an own regex an administrator put into the rule stays as it is."""
+        choice = entry.get("search_regex_id") or ""
+        old_id = (existing or {}).get("search_regex_id") or ""
+        old_own = "" if old_id else (existing or {}).get("search_regex") or ""
+        if choice == "_own":
+            entry["search_regex_id"] = ""
+            if not is_admin():
+                entry["search_regex"] = old_own
+        elif choice:
+            if not is_admin() and choice != old_id and choice not in {r["id"] for r in usable_regexes()}:
+                entry["search_regex_id"], entry["search_regex"] = old_id, old_own    # not allowed: unchanged
+            else:
+                entry["search_regex"] = ""              # the pattern comes from the library
+        else:
+            entry["search_regex"] = ""
+        return entry
 
     def check_password(user: str, pw: str) -> bool:
         ok_user = hmac.compare_digest(user.encode(), web_user.encode())
@@ -741,6 +773,9 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
             # the shared fields before 3.20 (scripts posting the old form) – copied into the chosen actions
             **{k: form.get(k) for k in ("recipients", "subject", "message") if form.get(k)},
             "search_regex": form.get("search_regex", ""),
+            # "" = none, "_own" = the pattern typed into the rule (administrators), else the id of a library regex;
+            # without the field (scripts, older forms) a typed pattern counts as own regex
+            "search_regex_id": form.get("search_regex_id", "_own" if form.get("search_regex") else ""),
             "search_regex_in": form.get("search_regex_in", "body"),
             "teams_webhook": form.get("teams_webhook", ""),
             "webhook_url": form.get("webhook_url", ""),
@@ -787,7 +822,8 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                                teams_names=sorted((c.teams_webhooks if c else {}).keys()),
                                webhook_names=sorted((c.webhooks if c else {}).keys()),
                                executor_names=sorted((c.executors if c else {}).keys()),
-                               mr_ready=_mr_settings()["enabled"] and bool(_mr_settings()["server"]))
+                               mr_ready=_mr_settings()["enabled"] and bool(_mr_settings()["server"]),
+                               regex_lib=regex_index(), usable_regexes=usable_regexes())
 
     @app.route("/rules/new", methods=["GET", "POST"])
     @app.route("/rules/<rule_id>", methods=["GET", "POST"])
@@ -818,11 +854,11 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
 
             if (existing and not can_edit(existing["mailbox"])) or not can_write():
                 abort(403)
-            entry = _form_to_entry(request.form, rule_id)
+            entry = guard_regex(_form_to_entry(request.form, rule_id), existing)
             if entry["mailbox"] and not can_edit(entry["mailbox"]):
                 abort(403)
             check = build_ruleset([{**entry, "active": True}], get_actions(), offset=1,
-                                  known_mailboxes=mailbox_addresses())
+                                  known_mailboxes=mailbox_addresses(), regexes=regex_index())
             problems = check.entry_errors.get(entry["id"], [])
             if not entry["name"]:
                 problems.insert(0, "rule name missing")
@@ -1000,6 +1036,16 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         if foreign:
             flash(f"{len(foreign)} rule(s) skipped – they belong to a mailbox you may not change"
                   f" or have none: {', '.join(e['name'] for e in foreign[:10])}", "warn")
+        if not is_admin():                     # only administrators write search regexes (3.25)
+            usable = {r["id"] for r in usable_regexes()}
+            stripped = [e for e in imported if (e.get("search_regex") and not e.get("search_regex_id"))
+                        or (e.get("search_regex_id") and e["search_regex_id"] not in usable)]
+            for e in stripped:
+                e["search_regex"] = e["search_regex_id"] = ""
+            if stripped:
+                flash(f"Search regex removed from {len(stripped)} rule(s) – only administrators write search regexes "
+                      f"and you may only use regexes from the library that are available to you: "
+                      f"{', '.join(e['name'] for e in stripped[:10])}", "warn")
         with rules_lock:
             before = load_entries()
             if mode != "replace":
@@ -2502,6 +2548,85 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         log.info("Reminder template '%s' deleted by %s", t["name"], me)
         flash(f"Template “{t['name']}” deleted.", "ok")
         return redirect(url_for("tpl_list"))
+
+    # ------------------------------------------------- search regex library pages (3.25)
+    def regex_users(regex_id: str) -> list[dict]:
+        return sorted((e for e in load_entries() if e.get("search_regex_id") == regex_id),
+                      key=lambda e: (e["mailbox"], e["priority"] if isinstance(e["priority"], int) else 0))
+
+    def _regex_form(r: dict, is_new: bool, problems: list[str] | None = None):
+        return render_template("regex_form.html", r=r, is_new=is_new, problems=problems or [],
+                               usernames=all_usernames(), visibility=srx.VISIBILITY, pattern_max=srx.PATTERN_MAX,
+                               linked=[] if is_new else regex_users(r["id"]),
+                               search_regex_in=SEARCH_REGEX_IN_LABELS, search_max=SEARCH_MAX), \
+            (400 if problems else 200)
+
+    @app.route("/rules/regexes")
+    @admin_required
+    def regex_list():
+        usage: dict[str, int] = defaultdict(int)
+        own = 0
+        for e in load_entries():
+            if e.get("search_regex_id"):
+                usage[e["search_regex_id"]] += 1
+            elif e.get("search_regex"):
+                own += 1
+        return render_template("regexes.html", items=srx.load(regexes_file()), usage=usage, own=own,
+                               visibility=srx.VISIBILITY)
+
+    @app.route("/rules/regexes/new", methods=["GET", "POST"])
+    @app.route("/rules/regexes/<regex_id>", methods=["GET", "POST"])
+    @admin_required
+    def regex_edit(regex_id: str | None = None):
+        items = srx.load(regexes_file())
+        existing = next((x for x in items if x["id"] == regex_id), None) if regex_id else None
+        if regex_id and existing is None:
+            abort(404)
+        if request.method == "GET":
+            if existing:
+                return _regex_form(existing, False)
+            src = next((x for x in items if x["id"] == request.args.get("copy")), None)   # "Duplicate"
+            r = srx.normalize({"name": (src["name"] + " (copy)") if src else request.args.get("name", ""),
+                              "pattern": src["pattern"] if src else request.args.get("pattern", ""),
+                              "description": src["description"] if src else "",
+                              "visibility": src["visibility"] if src else "all", "users": src["users"] if src else []})
+            return _regex_form(r, True)
+        f = request.form
+        r = srx.normalize({"id": regex_id or None, "name": f.get("name"), "pattern": f.get("pattern"),
+                          "description": f.get("description"), "visibility": f.get("visibility"),
+                          "users": f.getlist("users")})
+        if regex_id:
+            r["id"] = regex_id
+        problems = srx.validate(r, items)
+        if problems:
+            return _regex_form(r, existing is None, problems)
+        saved = srx.upsert(regexes_file(), r)
+        n = len(regex_users(saved["id"]))
+        log.info("Search regex '%s' %s by %s (%s%s)%s", saved["name"], "changed" if existing else "created",
+                 current_user()["username"], srx.VISIBILITY[saved["visibility"]],
+                 f": {', '.join(saved['users'])}" if saved["users"] else "",
+                 f" – pattern changed: {existing['pattern']!r} → {saved['pattern']!r}"
+                 if existing and existing["pattern"] != saved["pattern"] else "")
+        flash(f"Regex “{saved['name']}” saved." + (f" It applies to its {n} rule{'' if n == 1 else 's'} from the "
+                                                    f"next run." if existing and n else ""), "ok")
+        return redirect(url_for("regex_list"))
+
+    @app.post("/rules/regexes/<regex_id>/delete")
+    @admin_required
+    def regex_delete(regex_id: str):
+        r = next((x for x in srx.load(regexes_file()) if x["id"] == regex_id), None)
+        if r is None:
+            abort(404)
+        used = regex_users(regex_id)
+        if used:
+            flash(f"Regex “{r['name']}” is used by {len(used)} rule{'' if len(used) == 1 else 's'} and cannot be "
+                  f"deleted – choose another search regex there first: "
+                  f"{', '.join(e['name'] for e in used[:10])}" + (" …" if len(used) > 10 else ""), "err")
+            return redirect(url_for("regex_edit", regex_id=regex_id, _anchor="linked"))
+        srx.delete(regexes_file(), regex_id)
+        log.info("Search regex '%s' deleted by %s", r["name"], current_user()["username"])
+        flash(f"Regex “{r['name']}” deleted.", "ok")
+        return redirect(url_for("regex_list"))
 
     # ------------------------------------------------------- mail recipients
     def recipients_file() -> Path:
