@@ -226,8 +226,7 @@ input.inline-num { width: 80px; display: inline-block; padding: 3px 6px; margin:
 .table td.main { min-width: 320px; }
 .table td.cond { min-width: 260px; }
 .table td.target { white-space: nowrap; }
-/* forms (2.21): one column in reading order, never wider than is comfortable to read */
-.rule-form, .form-main { max-width: 940px; }
+/* forms (2.21): one column in reading order; since 3.20.1 they use the full width of the window */
 .actions.row-actions { flex-wrap: nowrap; justify-content: flex-end; }
 /* wrapper that can disable a whole form (read-only users) without changing the layout */
 .login-card details form { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
@@ -268,10 +267,10 @@ fieldset.plain { display: contents; border: 0; margin: 0; padding: 0; min-width:
 .mbx-checks label.check { margin-top: 6px; }
 
 /* ---- form layout (2.21): section navigation, sticky save bar, collapsible extras, tabs, label-left rows ---- */
-.form-layout { display: grid; grid-template-columns: minmax(0, 940px); gap: 28px; align-items: start; }
+.form-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px; align-items: start; }
 .form-nav { display: none; }
 @media (min-width: 1200px) {
-  .form-layout { grid-template-columns: 190px minmax(0, 940px); }
+  .form-layout { grid-template-columns: 190px minmax(0, 1fr); }
   .form-nav { display: flex; flex-direction: column; gap: 2px; position: sticky; top: 80px; padding-top: 4px; }
 }
 .form-nav a { padding: 6px 12px; border-left: 2px solid var(--line); color: var(--muted); font-size: 13px; }
@@ -331,7 +330,6 @@ details.more[open] > summary { margin-bottom: 12px; }
   .form-rows input[type=number], .form-rows input[type=time] { max-width: 180px; }
   .form-rows .inline-field input[type=number] { max-width: 80px; }
 }
-[data-tabs] > section, [data-tabs] > form { max-width: 940px; }
 @media (min-width: 900px) {
   .form-rows > label.check { margin-left: 248px; }
   /* on/off switches that head a group of fields (notifications) stay at the left, with a line above */
@@ -339,8 +337,7 @@ details.more[open] > summary { margin-bottom: 12px; }
     margin-top: 6px; padding-top: 12px; border-top: 1px solid var(--line); }
 }
 
-/* template page: reminders based on the template – as wide as the form above (2.22) */
-#linked { max-width: 940px; }
+/* template page: reminders based on the template (2.22) */
 #linked .group-head form { margin: 0; }
 .tpl-linked { margin: 0 0 10px; }
 

@@ -2,6 +2,10 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 3.20.1 – 2026-12-12
+- Rule, reminder, template, cleanup and settings forms use the full width of the browser window instead of at most
+  940 px; the section navigation on the left stays.
+
 ## 3.20.0 – 2026-12-11
 **Recipients, subject and message per action**
 - Every action has its own fields instead of one shared value: `send_mail` (recipients, subject, message), `forward`
