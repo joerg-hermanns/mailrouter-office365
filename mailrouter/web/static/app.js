@@ -1247,6 +1247,23 @@ const MR = (() => {
   wordingForm();
   ruleNumber();
 
+  /* dashboard: "rules without hits" for 30 / 60 / 90 days */
+  function dashIdle() {
+    const btns = document.querySelectorAll('[data-idle]');
+    const rows = document.querySelectorAll('#idle-table tr[data-days]');
+    const empty = document.getElementById('idle-empty');
+    if (!btns.length) return;
+    const apply = (days) => {
+      let shown = 0;
+      rows.forEach(r => { const on = Number(r.dataset.days) >= days; r.hidden = !on; if (on) shown++; });
+      btns.forEach(b => { const cur = Number(b.dataset.idle) === days; b.classList.toggle('primary', cur); b.classList.toggle('ghost', !cur); });
+      if (empty) empty.hidden = shown > 0;
+    };
+    btns.forEach(b => b.addEventListener('click', () => apply(Number(b.dataset.idle))));
+    apply(Number(btns[0].dataset.idle));
+  }
+  dashIdle();
+
   return { senderDetails, pollStatus, ruleForm, folderPickers, loadFolders, ruleTest, logViewer, settingsPage,
            ruleFilter, reminderForm, templateForm, visibilityUsers, conditionEditor, executorsPage, executorForm };
 })();

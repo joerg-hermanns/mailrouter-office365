@@ -138,6 +138,64 @@ class StateStore:
         self.conn.commit()
         return cur.rowcount
 
+    def rule_hits_by_day(self, days: int = 14) -> dict[str, dict[str, int]]:
+        """{rule_id: {day: hits}} for the last `days` days (dashboard: small trend per rule)."""
+        from datetime import timedelta
+        start = (datetime.now().astimezone().date() - timedelta(days=days - 1)).isoformat()
+        out: dict[str, dict[str, int]] = {}
+        for rid, day, hits in self.conn.execute("SELECT rule_id, day, hits FROM rule_stats WHERE day >= ?", (start,)):
+            out.setdefault(rid, {})[day] = hits
+        return out
+
+    def hits_between(self, first_day: str, last_day: str) -> tuple[int, int]:
+        """(hits, failed) of all rules from first_day to last_day (inclusive, local dates)."""
+        hits, failed = self.conn.execute("SELECT SUM(hits), SUM(failed) FROM rule_stats WHERE day >= ? AND day <= ?",
+                                         (first_day, last_day)).fetchone()
+        return hits or 0, failed or 0
+
+    # ------------------------------------------------------------ dashboard
+    def counts_between(self, start_iso: str, end_iso: str) -> dict[str, int]:
+        return dict(self.conn.execute("SELECT status, COUNT(*) FROM messages WHERE updated_at >= ? AND updated_at < ? "
+                                      "GROUP BY status", (start_iso, end_iso)).fetchall())
+
+    def no_match_senders(self, since_iso: str, limit: int = 10) -> list[dict]:
+        """The senders whose mails most often matched no rule (per mailbox), with the latest subject."""
+        rows = self.conn.execute("""
+            SELECT lower(sender) AS s, lower(COALESCE(mailbox, '')) AS m, COUNT(*), MAX(updated_at), MAX(sender_name),
+                   (SELECT subject FROM messages x WHERE x.status = ? AND lower(x.sender) = lower(messages.sender)
+                    AND lower(COALESCE(x.mailbox, '')) = lower(COALESCE(messages.mailbox, ''))
+                    ORDER BY x.updated_at DESC LIMIT 1)
+            FROM messages WHERE status = ? AND updated_at >= ? AND COALESCE(sender, '') <> ''
+            GROUP BY s, m ORDER BY 3 DESC, 4 DESC LIMIT ?""", (NO_MATCH, NO_MATCH, since_iso, limit)).fetchall()
+        return [{"sender": s, "mailbox": m, "count": n, "last": last, "sender_name": name or "", "subject": subj or ""}
+                for s, m, n, last, name, subj in rows]
+
+    def mailbox_activity(self, since_iso: str) -> dict[str, dict]:
+        """{mailbox: {"done", "failed", "no_match", "total" (since since_iso), "last" (latest entry at all)}}"""
+        out: dict[str, dict] = {}
+        for m, done, failed, nomatch, total, last in self.conn.execute(f"""
+                SELECT lower(COALESCE(mailbox, '')),
+                       SUM(CASE WHEN updated_at >= ? AND status IN ('{DONE}', '{DELETED}') THEN 1 ELSE 0 END),
+                       SUM(CASE WHEN updated_at >= ? AND status IN ('{FAILED_MOVED}', '{ACTION_FAILED}', '{ERROR}')
+                           THEN 1 ELSE 0 END),
+                       SUM(CASE WHEN updated_at >= ? AND status = '{NO_MATCH}' THEN 1 ELSE 0 END),
+                       SUM(CASE WHEN updated_at >= ? THEN 1 ELSE 0 END), MAX(updated_at)
+                FROM messages GROUP BY 1""", (since_iso,) * 4):
+            out[m] = {"done": done or 0, "failed": failed or 0, "no_match": nomatch or 0, "total": total or 0,
+                      "last": last}
+        return out
+
+    def processed_times(self, since_iso: str) -> list[str]:
+        """updated_at of the mails processed since since_iso (heat map: when do the mails come in)."""
+        return [r[0] for r in self.conn.execute(
+            f"SELECT updated_at FROM messages WHERE updated_at >= ? AND status IN "
+            f"('{DONE}', '{DELETED}', '{FAILED_MOVED}', '{NO_MATCH}')", (since_iso,))]
+
+    def action_counts(self, since: float) -> dict[str, int]:
+        """{action: n} run since the given time (time.time()) – kept at most 7 days (rate limit window)."""
+        return dict(self.conn.execute("SELECT action, COUNT(*) FROM action_log WHERE ts >= ? GROUP BY action",
+                                      (since,)).fetchall())
+
     def get(self, message_id: str) -> dict | None:
         row = self.conn.execute(f"SELECT {', '.join(KEYS)} FROM messages WHERE message_id = ?",
                                 (message_id,)).fetchone()

@@ -47,6 +47,7 @@ from .. import customers as cu_store
 from .. import recipients as rc
 from .. import status_report as sr
 from .. import monitoring as mon
+from .. import dashboard as dash
 from ..users import (ADMIN, FILE_NAME as USERS_FILE, POWERUSER, ROLE_HINTS, ROLES, THEMES, UserStore,
                      validate_password, validate_username)
 from .logs import LEVELS, read_entries as read_log_entries
@@ -552,8 +553,10 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         # reminders that need attention: overdue or due within 7 days, grouped by customer
         today = rm.today_local()
         due = []
+        reminder_entries: list[dict] = []
         try:
-            for e in rm.load(reminders_file())["entries"]:
+            reminder_entries = rm.load(reminders_file())["entries"]
+            for e in reminder_entries:
                 left = rm.days_left(e, today)
                 if e["active"] and left is not None and left <= 7:
                     due.append({"e": e, "left": left, "status": rm.status_text(left),
@@ -566,7 +569,9 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
             by_customer.setdefault(r["e"].get("customer") or "", []).append(r)
         reminder_groups = sorted(by_customer.items(), key=lambda kv: (kv[0] == "", kv[0].lower()))
         hits = s.rule_hits_per_day(14) if s else {}
+        stats = _dashboard_stats(s, rs, c, today, reminder_entries)
         return render_template("dashboard.html", **reprocess_ctx(url_for("dashboard")), status=status_dict(),
+                               **stats,
                                w=worker.status if worker else None, counts_24h=counts_24h, counts_all=counts_all,
                                recent_errors=recent_errors, rule_errors=rs.errors, active_rules=len(rs.rules), c=c,
                                reminder_groups=reminder_groups, overdue=sum(1 for r in due if r["left"] < 0),
@@ -574,6 +579,35 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                                hits_days=[((today - timedelta(days=13 - i)).isoformat(),
                                            hits.get((today - timedelta(days=13 - i)).isoformat(), 0))
                                           for i in range(14)])
+
+    def _dashboard_stats(s, rs, c, today, reminder_entries) -> dict:
+        """The statistics widgets (3.21); a widget whose data cannot be read is left out, never the dashboard."""
+        out: dict = {"idle_choices": dash.IDLE_CHOICES, "action_labels": {n: a.label for n, a in get_actions().items()},
+                     "timeline": dash.reminder_timeline(reminder_entries, today, rm.days_left, rm.escalated)}
+        if not s:
+            return out
+        try:
+            entries = load_entries()
+            now = datetime.now(timezone.utc)
+            iso = lambda d: d.isoformat(timespec="seconds")  # noqa: E731
+            stats30, stats7 = s.rule_stats(30), s.rule_stats(7)          # last_hit: over all kept days
+            out.update(
+                top_rules=dash.top_rules(entries, stats7, stats30, s.rule_hits_by_day(dash.TREND_DAYS), today),
+                problem_rules=dash.problem_rules(entries, stats30),
+                idle_rules=dash.idle_rules(entries, stats30),
+                results_24h=dash.results(s.counts(iso(now - timedelta(hours=24)))),
+                results_7d=dash.results(s.counts(iso(now - timedelta(days=7)))),
+                no_match_senders=s.no_match_senders(iso(now - timedelta(days=7))),
+                mailbox_rows=dash.mailboxes([m.address for m in c.active_mailboxes] if c else [],
+                                            s.mailbox_activity(iso(now - timedelta(days=7)))),
+                actions_24h=s.action_counts(time.time() - 86400),
+                actions_7d=s.action_counts(time.time() - 7 * 86400),
+                limited=dash.limited_rules(s, rs.rules),
+                week=dash.week_compare(s, today, now),
+                heat=dash.heatmap(s.processed_times(iso(now - timedelta(days=dash.HEATMAP_DAYS)))))
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Dashboard: statistics could not be read: %s", exc)
+        return out
 
     @app.route("/api/status")
     @admin_required
@@ -747,8 +781,10 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                 preselect = wanted if wanted in {b.lower() for b in boxes} \
                     else (boxes[0].lower() if len(boxes) == 1 else "")   # only one mailbox -> obvious choice
                 # rule numbers count per mailbox: the next free one of the chosen mailbox (the form follows a change)
+                sender = (request.args.get("sender") or "").strip()[:320]   # dashboard: "mails without a rule"
                 return _render_form(new_entry(priority=next_number(entries, preselect, *start_step(preselect)),
-                                              mailbox=preselect), True,
+                                              mailbox=preselect, senders=[sender] if sender else [],
+                                              name=(request.args.get("name") or "").strip()[:200]), True,
                                     next_numbers={b.lower(): next_number(entries, b, *start_step(b)) for b in boxes})
 
             if (existing and not can_edit(existing["mailbox"])) or not can_write():

@@ -57,6 +57,28 @@
   </div>
 </div>
 
+{% macro cmp(label, c, link=None) %}
+  <div class="card stat">
+    <div class="label">{{ label }}</div>
+    <div class="value">{{ c.now }} <span class="trend {{ c.cls }}" title="previous 7 days: {{ c.before }}">{{ c.arrow }}
+      {%- if c.pct is not none %} {{ '+' if c.diff > 0 }}{{ c.pct }} %{% elif c.diff %} +{{ c.diff }}{% endif %}</span></div>
+    <div class="sub">previous 7 days: {{ c.before }}{% if link %} · <a href="{{ link }}">show</a>{% endif %}</div>
+  </div>
+{% endmacro %}
+{% if week %}
+<h2 class="dash-title">This week <span class="muted small">last 7 days compared with the 7 days before</span></h2>
+<div class="grid cards4" id="dash-week">
+  {{ cmp('Rule hits', week.hits) }}
+  {{ cmp('Errors', week.failed, url_for('messages', status='failed_moved')) }}
+  {{ cmp('No matching rule', week.no_match, url_for('messages', status='no_match')) }}
+  <div class="card stat">
+    <div class="label">Actions run</div>
+    <div class="value">{{ week.actions }}</div>
+    <div class="sub">mails, forwards, replies, Teams, webhooks, executor calls</div>
+  </div>
+</div>
+{% endif %}
+
 {{ reprocess.banner() }}
 
 <section class="card flush" id="dash-reminders">
@@ -84,9 +106,35 @@
     </tbody>
   </table>
   {% endif %}
+  {% if timeline.count %}
+  <div class="timeline" role="img" aria-label="Reminders due in the next {{ timeline.days }} days">
+    <div class="tl-col overdue" title="{{ timeline.overdue|length }} overdue{% for i in timeline.overdue %}&#10;{{ i.e.name }} ({{ -i.left }} d){% endfor %}">
+      <div class="tl-bar"><span style="height: {{ (timeline.overdue|length / timeline.max * 100)|round(0) if timeline.max else 0 }}%"></span></div>
+      <small>late</small></div>
+    {% for slot in timeline.slots %}
+    <div class="tl-col{{ ' weekend' if slot.date.weekday() >= 5 }}{{ ' esc' if slot['items']|selectattr('escalated')|list }}"
+         title="{{ slot.date.strftime('%d.%m.') }}: {{ slot['items']|length }}{% for i in slot['items'] %}&#10;{{ i.e.name }}{{ ' (escalated)' if i.escalated }}{% endfor %}">
+      <div class="tl-bar"><span style="height: {{ (slot['items']|length / timeline.max * 100)|round(0) if timeline.max else 0 }}%"></span></div>
+      <small>{{ slot.date.strftime('%d') if loop.first or slot.date.day == 1 or slot.date.weekday() == 0 else '' }}</small></div>
+    {% endfor %}
+  </div>
+  <p class="muted small tl-legend">Next {{ timeline.days }} days: {{ timeline.count }} reminder(s) due · bars in orange contain escalated
+    reminders · day numbers mark Mondays · hover a bar for the names</p>
+  {% endif %}
 </section>
 
 {% set maxhits = hits_days|map(attribute=1)|max %}
+{% macro resultbar(title, parts) %}
+  {% set total = parts|sum(attribute='n') %}
+  <div class="result-row">
+    <div class="result-head"><strong>{{ title }}</strong> <span class="muted small">{{ total }} mail(s)</span></div>
+    <div class="stackbar" role="img" aria-label="{{ title }}: {% for p in parts %}{{ p.label }} {{ p.n }}{{ ', ' if not loop.last }}{% endfor %}">
+      {% for p in parts if p.n %}<span class="sb-{{ p.cls }}" style="width: {{ p.pct|round(2) }}%" title="{{ p.label }}: {{ p.n }}"></span>{% endfor %}
+      {% if not total %}<span class="sb-empty" style="width: 100%"></span>{% endif %}
+    </div>
+  </div>
+{% endmacro %}
+<div class="grid cols2">
 <section class="card">
   <h2>Rule hits – last 14 days <span class="muted small">{{ hits_days|map(attribute=1)|sum }} in total</span></h2>
   <div class="spark" role="img" aria-label="Rule hits per day, last 14 days">
@@ -97,6 +145,172 @@
     {% endfor %}
   </div>
 </section>
+{% if results_24h %}
+<section class="card" id="dash-results">
+  <h2>Results</h2>
+  {{ resultbar('Last 24 hours', results_24h) }}
+  {{ resultbar('Last 7 days', results_7d) }}
+  <div class="sb-legend small">
+    {% for p in results_7d %}<span><i class="sb-{{ p.cls }}"></i>{{ p.label }} <span class="muted">{{ results_24h[loop.index0].n }} / {{ p.n }}</span></span>{% endfor %}
+  </div>
+  <p class="muted small">Numbers: 24 hours / 7 days.</p>
+</section>
+{% endif %}
+</div>
+
+{% if top_rules is defined %}
+<div class="grid cols2">
+  <section class="card flush" id="dash-top">
+    <div class="group-head"><h2>Top rules <span class="muted small">most hits in the last 30 days</span></h2></div>
+    {% if top_rules %}
+    <table class="table compact">
+      <thead><tr><th>Rule</th><th class="fit num">7 d</th><th class="fit num">30 d</th><th class="fit">14 days</th></tr></thead>
+      <tbody>
+      {% for r in top_rules %}
+      <tr><td><a href="{{ url_for('rule_edit', rule_id=r.e.id) }}"><strong>{{ r.e.name }}</strong></a>
+            {% if not r.e.active %}<span class="pill muted">off</span>{% endif %}
+            <br><span class="muted small">{{ r.e.mailbox }}</span></td>
+          <td class="fit num">{{ r.hits7 }}</td>
+          <td class="fit num">{{ r.hits30 }}{% if r.failed30 %} <span class="err-text small" title="failed">({{ r.failed30 }} ✗)</span>{% endif %}</td>
+          <td class="fit"><div class="mini-spark" title="last 14 days: {{ r.trend|join(', ') }}">
+            {% for n in r.trend %}<span style="height: {{ (n / r.trend_max * 100)|round(0) if r.trend_max else 0 }}%"></span>{% endfor %}</div></td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}<p class="muted pad">No rule matched in the last 30 days.</p>{% endif %}
+  </section>
+
+  <section class="card flush" id="dash-problems">
+    <div class="group-head"><h2>Problem rules <span class="muted small">failed runs in the last 30 days</span></h2></div>
+    {% if problem_rules %}
+    <table class="table compact">
+      <thead><tr><th>Rule</th><th class="fit num">failed</th><th class="fit num">rate</th></tr></thead>
+      <tbody>
+      {% for r in problem_rules %}
+      <tr><td><a href="{{ url_for('rule_edit', rule_id=r.e.id) }}"><strong>{{ r.e.name }}</strong></a>
+            <br><span class="muted small">{{ r.e.mailbox }}</span></td>
+          <td class="fit num">{{ r.failed }} of {{ r.hits }}</td>
+          <td class="fit num"><span class="pill {{ 'err' if r.rate >= 20 else 'warn' }}">{{ r.rate }} %</span></td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    <p class="muted small pad"><a href="{{ url_for('messages', status='failed_moved') }}">Show the failed mails</a></p>
+    {% else %}<p class="muted pad">No rule failed in the last 30 days. 🎉</p>{% endif %}
+  </section>
+</div>
+
+<div class="grid cols2">
+  <section class="card flush" id="dash-nomatch">
+    <div class="group-head"><h2>Mails without a rule <span class="muted small">most frequent senders, last 7 days</span></h2>
+      <a class="btn small ghost" href="{{ url_for('messages', status='no_match') }}">All</a></div>
+    {% if no_match_senders %}
+    <table class="table compact">
+      <tbody>
+      {% for m in no_match_senders %}
+      <tr><td><strong>{{ m.sender_name or m.sender }}</strong>{% if m.sender_name %} <span class="muted small">{{ m.sender }}</span>{% endif %}
+            <br><span class="muted small" title="latest subject">{{ m.subject or '(no subject)' }}</span>
+            <br><span class="muted small">{{ m.mailbox }} · last {{ m.last|dt }}</span></td>
+          <td class="fit num"><a href="{{ url_for('messages', status='no_match', q=m.sender) }}" title="show these mails">{{ m.count }}×</a></td>
+          <td class="fit"><a class="btn small" href="{{ url_for('rule_edit', mailbox=m.mailbox, sender=m.sender, name=(m.sender_name or m.sender)) }}"
+                             title="new rule for this mailbox with this sender">+ Rule</a></td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}<p class="muted pad">Every mail of the last 7 days matched a rule.</p>{% endif %}
+  </section>
+
+  <section class="card flush" id="dash-idle">
+    <div class="group-head"><h2>Rules without hits <span class="muted small">active rules</span></h2>
+      <div class="seg small" role="group" aria-label="no hit for">
+        {% for d in idle_choices %}<button type="button" class="btn small {{ 'primary' if loop.first else 'ghost' }}" data-idle="{{ d }}">{{ d }} days</button>{% endfor %}
+      </div></div>
+    {% if idle_rules %}
+    <table class="table compact" id="idle-table">
+      <tbody>
+      {% for r in idle_rules %}
+      <tr data-days="{{ r.days if r.days is not none else 100000 }}">
+          <td><a href="{{ url_for('rule_edit', rule_id=r.e.id) }}"><strong>{{ r.e.name }}</strong></a>
+            <br><span class="muted small">{{ r.e.mailbox }}</span></td>
+          <td class="fit small muted">{% if r.days is none %}never matched{% else %}last hit {{ r.days }} days ago{% endif %}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+    <p class="muted small pad" id="idle-empty" {% if idle_rules %}hidden{% endif %}>Every active rule matched recently.</p>
+    <p class="muted small pad">Candidates for a clean-up – or a sign that a sender or subject changed. "never" includes rules
+      created recently; hits are kept 400 days.</p>
+  </section>
+</div>
+
+<div class="grid cols2">
+  <section class="card flush" id="dash-mailboxes">
+    <div class="group-head"><h2>Mailboxes <span class="muted small">last 7 days</span></h2></div>
+    <table class="table compact">
+      <thead><tr><th>Mailbox</th><th class="fit num">done</th><th class="fit num">no rule</th><th class="fit num">failed</th><th class="fit">last mail</th></tr></thead>
+      <tbody>
+      {% for m in mailbox_rows %}
+      <tr><td><a href="{{ url_for('messages', mailbox=m.mailbox) }}"><strong>{{ m.mailbox or '(none)' }}</strong></a>
+            {% if not m.configured %}<span class="pill muted" title="no longer configured or switched off">not active</span>{% endif %}</td>
+          <td class="fit num">{{ m.done }}</td><td class="fit num">{{ m.no_match }}</td>
+          <td class="fit num">{% if m.failed %}<span class="err-text">{{ m.failed }}</span>{% else %}0{% endif %}</td>
+          <td class="fit small">{% if m.last %}{{ m.last.strftime('%d.%m.%Y %H:%M') }}{% if m.configured and m.age_warn %} <span class="pill warn">quiet</span>{% endif %}{% else %}<span class="muted">–</span>{% endif %}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </section>
+
+  <section class="card flush" id="dash-actions">
+    <div class="group-head"><h2>Actions <span class="muted small">run, 24 hours / 7 days</span></h2></div>
+    <table class="table compact">
+      <thead><tr><th>Action</th><th class="fit num">24 h</th><th class="fit num">7 d</th></tr></thead>
+      <tbody>
+      {% for name in ['send_mail', 'forward', 'reply', 'teams', 'webhook', 'executor'] %}
+      <tr><td>{{ action_labels.get(name, name) }}</td>
+          <td class="fit num">{{ actions_24h.get(name, 0) }}</td><td class="fit num">{{ actions_7d.get(name, 0) }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    <h3 class="pad">At the rate limit now</h3>
+    {% if limited %}
+    <table class="table compact">
+      <tbody>
+      {% for l in limited %}
+      <tr><td><a href="{{ url_for('rule_edit', rule_id=l.rule.id) }}"><strong>{{ l.rule.name }}</strong></a></td>
+          <td class="small">{{ action_labels.get(l.action, l.action) }}</td>
+          <td class="fit"><span class="pill warn">⏸ {{ l.used }} / {{ l.max }} in {{ l.minutes }} min</span></td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}<p class="muted small pad">No rule is held back by its limit.</p>{% endif %}
+    {% if w and w.executors %}
+    <h3 class="pad">Executors</h3>
+    <table class="table compact">
+      <tbody>
+      {% for x in w.executors %}
+      <tr><td><strong>{{ x.name }}</strong>{% if x.version %} <span class="muted small">{{ x.version }}</span>{% endif %}</td>
+          <td class="fit">{% if x.down %}<span class="pill err" title="{{ x.last_error }}">down</span>
+            {% elif x.failures %}<span class="pill warn" title="{{ x.last_error }}">{{ x.failures }} check(s) failed</span>
+            {% elif x.last_ok %}<span class="pill ok">reachable</span>{% else %}<span class="pill muted">not checked yet</span>{% endif %}</td>
+          <td class="fit small muted">{% if x.last_checked %}checked {{ x.last_checked.astimezone().strftime('%H:%M:%S') }}{% endif %}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+  </section>
+</div>
+
+<section class="card" id="dash-heat">
+  <h2>When the mails come in <span class="muted small">processed mails per weekday and hour, last {{ heat.days }} days · {{ heat.total }} in total</span></h2>
+  <div class="heat" role="img" aria-label="Mails per weekday and hour">
+    <span></span>{% for h in range(24) %}<small class="heat-h">{{ '%02d'|format(h) if h % 3 == 0 else '' }}</small>{% endfor %}<span></span>
+    {% for row in heat.rows %}
+      <small class="heat-d">{{ row.day }}</small>
+      {% for n in row.cells %}<span class="heat-c" style="--a: {{ (n / heat.max)|round(3) if heat.max else 0 }}" title="{{ row.day }} {{ '%02d'|format(loop.index0) }}:00–{{ '%02d'|format(loop.index0) }}:59: {{ n }}"></span>{% endfor %}
+      <small class="heat-s muted">{{ row.sum }}</small>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
 
 {% if rule_errors %}
 <div class="card warn-box">

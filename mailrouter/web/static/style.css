@@ -396,3 +396,44 @@ details.more[open] > summary { margin-bottom: 12px; }
 .act-tab-badge { font-size: .8em; }
 .act-tab-panel { padding-top: 14px; }
 .shared-note { display: block; margin-top: .2rem; }
+
+/* ---- dashboard widgets (3.21) ---- */
+.card.flush > .group-head { display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 14px 16px 10px; flex-wrap: wrap; }
+.card.flush > .group-head h2 { margin: 0; font-size: 16px; }
+.card.flush .pad { padding: 0 16px; margin: 10px 0 14px; }
+.card.flush h3.pad { margin: 16px 0 6px; font-size: 14px; }
+.dash-title { font-size: 16px; margin: 4px 0 10px; }
+.stat .value .trend { font-size: 14px; font-weight: 600; margin-left: 6px; }
+#dash-top .num, #dash-problems .num, #dash-nomatch .num, #dash-mailboxes .num, #dash-actions .num { color: var(--text); }
+/* stacked bar: share of the results */
+.result-row { margin: 10px 0 14px; }
+.result-head { margin-bottom: 6px; }
+.stackbar { display: flex; height: 22px; border-radius: 6px; overflow: hidden; background: var(--line); }
+.stackbar span { display: block; height: 100%; min-width: 3px; }
+.sb-ok { background: var(--ok); } .sb-del { background: color-mix(in srgb, var(--ok) 45%, var(--card)); }
+.sb-muted { background: color-mix(in srgb, var(--muted) 45%, var(--card)); } .sb-loop { background: var(--primary); }
+.sb-err { background: var(--err); } .sb-empty { background: var(--line); }
+.sb-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 4px; }
+.sb-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+/* 14-day trend per rule */
+.mini-spark { display: flex; align-items: flex-end; gap: 2px; height: 22px; width: 98px; }
+.mini-spark span { flex: 1; min-height: 1px; background: var(--primary); border-radius: 1px; opacity: .8; }
+/* segmented 30 / 60 / 90 days */
+.seg { display: inline-flex; gap: 4px; }
+/* reminder timeline: overdue + next 30 days */
+.timeline { display: flex; align-items: flex-end; gap: 3px; height: 70px; padding: 6px 16px 0; }
+.tl-col { flex: 1; display: flex; flex-direction: column; align-items: center; height: 100%; min-width: 0; }
+.tl-bar { flex: 1; width: 100%; display: flex; align-items: flex-end; border-bottom: 1px solid var(--line); }
+.tl-bar span { display: block; width: 100%; background: var(--primary); border-radius: 2px 2px 0 0; }
+.tl-col.esc .tl-bar span { background: var(--warn); }
+.tl-col.overdue { flex: 1.6; margin-right: 6px; } .tl-col.overdue .tl-bar span { background: var(--err); }
+.tl-col.weekend .tl-bar { background: color-mix(in srgb, var(--muted) 4%, transparent); }
+.tl-col small { color: var(--muted); font-size: 10.5px; height: 15px; margin-top: 2px; }
+.tl-legend { padding: 0 16px; margin: 4px 0 14px; }
+/* heat map: weekday x hour */
+.heat { display: grid; grid-template-columns: 34px repeat(24, minmax(0, 1fr)) 44px; gap: 3px; align-items: center; }
+.heat-c { display: block; height: 22px; border-radius: 3px;
+  background: color-mix(in srgb, var(--primary) calc(var(--a) * 100%), color-mix(in srgb, var(--muted) 10%, transparent)); }
+.heat-h, .heat-d, .heat-s { font-size: 11px; color: var(--muted); }
+.heat-s { text-align: right; }

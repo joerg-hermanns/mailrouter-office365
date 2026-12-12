@@ -2,6 +2,23 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 3.21.0 – 2026-12-12
+**Dashboard: statistics widgets**
+- *This week*: rule hits, errors, mails without a rule and actions run in the last 7 days, compared with the 7 days
+  before (arrow and percentage).
+- *Results*: stacked bar of moved / deleted / no rule / loop ignored / failed for 24 hours and 7 days.
+- *Top rules*: the 10 rules with the most hits in 30 days, with 7-day count, failures and a 14-day trend.
+- *Problem rules*: rules with failed runs in 30 days, highest error rate first.
+- *Mails without a rule*: the most frequent senders of the last 7 days per mailbox with the latest subject;
+  **+ Rule** opens a new rule for that mailbox with the sender filled in (`/rules/new?sender=…&name=…`).
+- *Rules without hits*: active rules without a hit for 30 / 60 / 90 days (switchable) or never.
+- *Mailboxes*: done / no rule / failed in 7 days and the last processed mail; marked *quiet* after 48 hours without
+  any mail.
+- *Actions*: mails sent, forwards, replies, Teams posts, webhooks and executor calls in 24 hours / 7 days, the rules
+  held back by their rate limit right now, and the state of every executor.
+- *When the mails come in*: heat map of the processed mails per weekday and hour (last 28 days).
+- *Reminders*: a timeline of the next 30 days below the list (overdue in red, escalated in orange).
+
 ## 3.20.1 – 2026-12-12
 - Rule, reminder, template, cleanup and settings forms use the full width of the browser window instead of at most
   940 px; the section navigation on the left stays.

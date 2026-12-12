@@ -717,3 +717,48 @@ def test_search_regex_in_rule_form_and_test(client, tmp_path):
     assert 'value="subject+body" selected' in client.get(f"/rules/{e['id']}").get_data(as_text=True)
     t = client.post("/rules/regex-test", data={"_csrf": client.csrf, "pattern": "(", "text": "x"}).get_json()
     assert t["error"].startswith("Invalid regular expression")
+
+
+def test_dashboard_statistics(client, app, tmp_path, caplog):
+    """3.21: top / problem / idle rules, mails without a rule (+ Rule), mailboxes, actions, week, heat map."""
+    import time as _time
+    from datetime import datetime, timedelta, timezone
+    from mailrouter import state as st
+    r = client.post("/rules/new", data={"_csrf": client.csrf, "name": "Invoices", "mailbox": "box@x.de",
+                                        "senders": "billing@x.de", "actions": ["send_mail"],
+                                        "send_mail_recipients": "a@x.de", "target_folder": "Inbox/Done",
+                                        "active": "on", "priority": "10", "force": "1"})
+    assert r.status_code == 302
+    client.post("/rules/new", data={"_csrf": client.csrf, "name": "Old stuff", "mailbox": "box@x.de",
+                                    "senders": "old@x.de", "actions": ["move"], "target_folder": "Inbox/Old",
+                                    "active": "on", "priority": "20", "force": "1"})
+    rid = {e["name"]: e["id"] for e in read_entries(tmp_path / "rules.json")}
+    s = st.StateStore(tmp_path / "mailrouter_state.sqlite")
+    for i in range(5):
+        s.record_hit(rid["Invoices"], failed=(i == 0))
+    s.record_hit(rid["Old stuff"], when=datetime.now(timezone.utc) - timedelta(days=45))
+    s.record_action(rid["Invoices"], "send_mail")
+    s.set("m1", st.NO_MATCH, mailbox="box@x.de", sender="Spam@Example.com", sender_name="Spammer", subject="Buy now")
+    s.set("m2", st.NO_MATCH, mailbox="box@x.de", sender="spam@example.com", subject="Buy again")
+    s.set("m3", st.DONE, mailbox="box@x.de", sender="billing@x.de", rule="Invoices")
+    s.set("m4", st.FAILED_MOVED, mailbox="box@x.de", sender="billing@x.de", rule="Invoices", error="boom")
+    assert s.action_counts(_time.time() - 60) == {"send_mail": 1}
+    assert s.no_match_senders("2000-01-01")[0] | {"last": None} == {
+        "sender": "spam@example.com", "mailbox": "box@x.de", "count": 2, "last": None, "sender_name": "Spammer",
+        "subject": "Buy again"}
+
+    html = client.get("/").get_data(as_text=True)
+    assert "statistics could not be read" not in caplog.text
+    for widget in ("dash-week", "dash-results", "dash-top", "dash-problems", "dash-nomatch", "dash-idle",
+                   "dash-mailboxes", "dash-actions", "dash-heat"):
+        assert f'id="{widget}"' in html, widget
+    top = html.split('id="dash-top"')[1].split("</section>")[0]
+    assert "Invoices" in top and "(1 ✗)" in top
+    assert "20 %" in html.split('id="dash-problems"')[1].split("</section>")[0]
+    idle = html.split('id="dash-idle"')[1].split("</section>")[0]
+    assert "Old stuff" in idle and "last hit 45 days ago" in idle and "Invoices" not in idle
+    nomatch = html.split('id="dash-nomatch"')[1].split("</section>")[0]
+    assert "2×" in nomatch, nomatch
+    assert "sender=spam@example.com" in nomatch
+    form = client.get("/rules/new?mailbox=box@x.de&sender=spam@example.com&name=Spammer").get_data(as_text=True)
+    assert "spam@example.com" in form and 'value="Spammer"' in form
