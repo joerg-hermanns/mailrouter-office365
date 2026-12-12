@@ -57,6 +57,17 @@
   </div>
 </div>
 
+{% if system and system.secret.level in ('warn', 'err') %}
+<div class="card warn-box" id="dash-secret-warning">
+  <h3>{% if system.secret.level == 'err' %}The client secret of the app registration expired on {{ system.secret.expires.strftime('%d.%m.%Y') }}
+    – MailRouter can no longer access the mailboxes{% else %}The client secret of the app registration expires in
+    {{ system.secret.days_left }} day(s) ({{ system.secret.expires.strftime('%d.%m.%Y') }}){% endif %}</h3>
+  <p class="small">Create a new secret in Entra ID (App registrations → MailRouter → Certificates &amp; secrets), put it into
+    <code>config.yaml</code> / the environment variable and restart MailRouter.
+    {% if system.secret.source == 'settings' %}Then enter the new expiry date in
+    <a href="{{ url_for('settings') }}#monitoring">Settings → Monitoring</a>.{% endif %}</p>
+</div>
+{% endif %}
 {% macro cmp(label, c, link=None) %}
   <div class="card stat">
     <div class="label">{{ label }}</div>
@@ -310,6 +321,69 @@
     {% endfor %}
   </div>
 </section>
+{% endif %}
+
+{% if runs or system %}
+<div class="grid cols2">
+  {% if runs %}
+  <section class="card" id="dash-runs">
+    <h2>Runs &amp; Microsoft Graph <span class="muted small">last 24 hours</span></h2>
+    <div class="kpis">
+      <div><span class="muted small">Runs</span><strong>{{ runs.runs }}</strong></div>
+      <div><span class="muted small">Average</span><strong>{{ '%.1f'|format(runs.avg) }} s</strong></div>
+      <div><span class="muted small">Longest</span><strong>{{ '%.1f'|format(runs.max) }} s</strong></div>
+      <div><span class="muted small">Throttled (HTTP 429)</span><strong class="{{ 'err-text' if runs.throttled }}">{{ runs.throttled }}</strong></div>
+      <div><span class="muted small">Failed runs</span><strong class="{{ 'err-text' if runs.errors }}">{{ runs.errors }}</strong></div>
+    </div>
+    <div class="spark small-spark" role="img" aria-label="Longest run per hour, last 24 hours">
+      {% for b in runs.buckets %}
+        <div class="spark-bar{{ ' throttled' if b.throttled }}{{ ' failed' if b.errors }}"
+             title="{{ b.start.strftime('%H:00') }}: {{ b.runs }} run(s), longest {{ '%.1f'|format(b.max) }} s{% if b.throttled %}, {{ b.throttled }}× throttled{% endif %}{% if b.errors %}, {{ b.errors }} failed{% endif %}">
+          <span style="height: {{ (b.max / runs.peak * 100)|round(0) if runs.peak else 0 }}%"></span>
+          <small>{{ b.start.strftime('%H') if b.start.hour % 3 == 0 else '' }}</small></div>
+      {% endfor %}
+    </div>
+    <p class="muted small">Bars: longest run per hour (dry runs not counted) · orange: Graph throttled MailRouter (HTTP 429,
+      it waits and retries) · red: a run failed. 7 days: {{ runs.runs_7d }} runs, {{ runs.throttled_7d }}× throttled.</p>
+  </section>
+  {% endif %}
+  {% if system %}
+  <section class="card" id="dash-system">
+    <h2>System</h2>
+    <table class="table compact sysinfo">
+      <tr><td class="muted">Version</td>
+          <td>{{ system.release.current }}
+            {% if not system.release.enabled %}<span class="muted small">· update check off</span>
+            {% elif system.release.newer %}<span class="pill warn">{{ system.release.latest }} available</span>
+              <a href="{{ system.release.url }}" target="_blank" rel="noopener noreferrer" class="small">release notes</a>
+            {% elif system.release.latest %}<span class="pill ok">up to date</span>
+            {% elif system.release.error %}<span class="muted small" title="{{ system.release.error }}">· update check failed</span>
+            {% else %}<span class="muted small">· not checked yet</span>{% endif %}</td></tr>
+      <tr><td class="muted">Client secret</td>
+          <td>{% set sec = system.secret %}
+            {% if sec.expires %}expires {{ sec.expires.strftime('%d.%m.%Y') }}
+              <span class="pill {{ 'err' if sec.level == 'err' else 'warn' if sec.level == 'warn' else 'ok' }}">
+                {% if sec.days_left < 0 %}expired{% else %}{{ sec.days_left }} days{% endif %}</span>
+              <span class="muted small">{{ 'from Entra ID' if sec.source == 'Entra ID' else 'date from the settings' }}{% if sec.name %} · {{ sec.name }}{% endif %}</span>
+            {% else %}<span class="muted">unknown</span>
+              <span class="muted small">– <a href="{{ url_for('settings') }}#monitoring">enter the date</a>{% if sec.error %} or grant Application.Read.All{% endif %}</span>{% endif %}</td></tr>
+      <tr><td class="muted">Processing history</td>
+          <td>{{ '%.1f'|format(system.db.size_bytes / 1048576) }} MB · {{ system.db.count }} entries
+            {% if system.db.oldest %}<span class="muted small">· oldest {{ system.db.oldest|dt }}</span>{% endif %}</td></tr>
+      <tr><td class="muted">Last clean-up</td>
+          <td>{% if system.last_cleanup %}{{ system.last_cleanup|dt }}{% else %}<span class="muted">not yet</span>{% endif %}
+            {% if system.retention %}<span class="muted small">· entries are kept {{ system.retention }} days</span>{% endif %}</td></tr>
+      <tr><td class="muted">Rules file copies</td>
+          <td>{% if system.rule_backups.count %}{{ system.rule_backups.count }}, latest {{ system.rule_backups.last.strftime('%d.%m.%Y %H:%M') }}
+            {% else %}<span class="muted">none yet</span>{% endif %}
+            <span class="muted small">· automatic, one per change (backups/)</span></td></tr>
+      <tr><td class="muted">Last backup downloaded</td>
+          <td>{% if system.last_backup %}{{ system.last_backup|dt }}{% else %}<span class="muted">never</span>{% endif %}
+            · <a href="{{ url_for('settings_backup') }}">⬇ download now</a></td></tr>
+    </table>
+  </section>
+  {% endif %}
+</div>
 {% endif %}
 
 {% if rule_errors %}

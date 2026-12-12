@@ -14,8 +14,9 @@ from . import reminders as rm
 from . import notify as nt
 from . import recipients as rc
 from . import status_report as sr
+from . import system_checks as sc
 from .config import Config, ConfigError
-from .graph import GraphClient
+from .graph import GraphClient, throttle_count
 from .processor import Processor, RunStats
 from .state import StateStore
 
@@ -68,6 +69,9 @@ class Worker:
         self.pusher = mon.Pusher()
         self.exec_watch = mon.ExecutorWatch()
         self._exec_wake = threading.Event()
+        self._checks_busy = False
+        self._checks_force = False
+        self._checks_not_before = time.monotonic() + 60   # not right at the start (startup, tests)
 
     # -------------------------------------------------------------- control
     def start(self) -> None:
@@ -104,6 +108,28 @@ class Worker:
                 log.warning("Executor check failed: %s", exc)
             self._exec_wake.wait(timeout=self.monitoring_settings()["exec_check_interval"])
             self._exec_wake.clear()
+
+    def recheck_system(self) -> None:
+        """Run the daily system checks (client secret, update) at the next loop – after the settings changed."""
+        self._checks_force = True
+        self._wake.set()
+
+    def _system_checks_if_due(self) -> None:
+        if self._checks_busy or (not self._checks_force and (time.monotonic() < self._checks_not_before
+                                                             or not sc.due(self.store))):
+            return
+        self._checks_busy, self._checks_force = True, False
+
+        def work():
+            try:
+                store = StateStore(self.config.state_db)          # own connection for this thread
+                sc.run(store, self.graph, self.config, self.monitoring_settings())
+                mon.clear_cache()
+            except Exception as exc:  # noqa: BLE001 – must never end anything
+                log.warning("System checks failed: %s", exc)
+            finally:
+                self._checks_busy = False
+        threading.Thread(target=work, name="system-checks", daemon=True).start()
 
     def set_paused(self, paused: bool) -> None:
         self.status.paused = paused
@@ -266,6 +292,7 @@ class Worker:
     # ------------------------------------------------------------------ run
     def run_now(self, dry_run: bool = False, trigger: str = "manual", preview_full: list[str] | None = None) -> RunRecord:
         rec = RunRecord(started=_now(), dry_run=dry_run, trigger=trigger)
+        throttled_before, t0 = throttle_count(), time.monotonic()
         with self._lock:
             self.status.busy = True
             try:
@@ -286,6 +313,14 @@ class Worker:
                 rec.finished = _now()
         self.status.last = rec
         self.status.history = ([rec] + self.status.history)[:20]
+        try:                                                    # dashboard: duration and Graph throttling per run
+            self.store.record_run(rec.started.timestamp(), time.monotonic() - t0,
+                                  checked=rec.stats.checked if rec.stats else 0,
+                                  failed=rec.stats.failed if rec.stats else 0,
+                                  throttled=throttle_count() - throttled_before, error=bool(rec.error),
+                                  dry_run=dry_run)
+        except Exception as exc:  # noqa: BLE001
+            log.debug("Run log not written: %s", exc)
         return rec
 
     def _loop(self) -> None:
@@ -308,6 +343,7 @@ class Worker:
                 self.run_now(trigger="schedule")
                 next_at = time.monotonic() + self.config.poll_interval_seconds
             self._push_if_due()                  # also while paused – PRTG should see that
+            self._system_checks_if_due()
             if self.status.paused:
                 self.status.next_run = None
             else:

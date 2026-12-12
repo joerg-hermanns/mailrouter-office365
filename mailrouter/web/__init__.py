@@ -48,6 +48,7 @@ from .. import recipients as rc
 from .. import status_report as sr
 from .. import monitoring as mon
 from .. import dashboard as dash
+from .. import system_checks as sc
 from ..users import (ADMIN, FILE_NAME as USERS_FILE, POWERUSER, ROLE_HINTS, ROLES, THEMES, UserStore,
                      validate_password, validate_username)
 from .logs import LEVELS, read_entries as read_log_entries
@@ -607,6 +608,19 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                 heat=dash.heatmap(s.processed_times(iso(now - timedelta(days=dash.HEATMAP_DAYS)))))
         except Exception as exc:  # noqa: BLE001
             log.warning("Dashboard: statistics could not be read: %s", exc)
+        try:                                                     # 3.22: runs, Graph throttling, system state
+            ms = mon.settings(Config.read_overrides(config_path)) if config_path.exists() else mon.settings({})
+            checks = sc.load(s)
+            out.update(
+                runs=dash.run_summary(s.runs_since(time.time() - 7 * 86400)),
+                system={"db": s.info(), "last_cleanup": s.get_meta("last_cleanup"),
+                        "retention": c.retention_days if c else None,
+                        "rule_backups": dash.rule_backups(c.rules_file) if c else {"count": 0, "last": None},
+                        "last_backup": s.get_meta("last_backup_download"),
+                        "secret": sc.secret_state(checks, ms), "release": sc.update_state(checks, __version__,
+                                                                                         ms["update_check"])})
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Dashboard: system state could not be read: %s", exc)
         return out
 
     @app.route("/api/status")
@@ -1440,6 +1454,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                                exec_min=mon.EXEC_CHECK_MIN, exec_max=mon.EXEC_CHECK_MAX,
                                fail_min=mon.EXEC_FAIL_MIN, fail_max=mon.EXEC_FAIL_MAX,
                                exec_health=worker.status.executors if worker else [],
+                               sys_secret=sc.secret_state(sc.load(store()) if store() else {}, mon.settings(overrides)),
                                push_state=worker.pusher if worker else None, access_active=access.active,
                                base_url=(os.environ.get("MAILROUTER_BASE_URL") or "").strip().rstrip("/")
                                or request.host_url.rstrip("/"))

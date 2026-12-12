@@ -437,3 +437,9 @@ details.more[open] > summary { margin-bottom: 12px; }
   background: color-mix(in srgb, var(--primary) calc(var(--a) * 100%), color-mix(in srgb, var(--muted) 10%, transparent)); }
 .heat-h, .heat-d, .heat-s { font-size: 11px; color: var(--muted); }
 .heat-s { text-align: right; }
+/* runs & Graph, system (3.22) */
+.kpis { display: flex; flex-wrap: wrap; gap: 10px 26px; margin: 4px 0 12px; }
+.kpis > div { display: flex; flex-direction: column; } .kpis strong { font-size: 20px; }
+.small-spark { height: 80px; gap: 3px; }
+.spark-bar.throttled span { background: var(--warn); } .spark-bar.failed span { background: var(--err); }
+.table.sysinfo td:first-child { width: 1%; white-space: nowrap; padding-right: 18px; }

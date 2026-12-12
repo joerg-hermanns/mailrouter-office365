@@ -76,3 +76,99 @@ def test_results_and_mailboxes():
     rows = dash.mailboxes(["A@x.de", "b@x.de"], {"a@x.de": {"done": 2, "last": old}, "gone@x.de": {"total": 1}})
     assert [(r["mailbox"], r["configured"], r["age_warn"]) for r in rows] == [
         ("A@x.de", True, True), ("b@x.de", True, False), ("gone@x.de", False, False)]
+
+
+# ------------------------------------------------------------------ 3.22: runs, system checks
+from mailrouter import system_checks as sc  # noqa: E402
+from mailrouter.graph import GraphClient, GraphError  # noqa: E402
+
+
+def test_run_summary(tmp_path):
+    s = st.StateStore(tmp_path / "s.sqlite")
+    now = (time.time() // 3600) * 3600 + 1800         # middle of an hour: both runs in the last bucket
+    s.record_run(now - 2, 2.5, checked=3, throttled=2)
+    s.record_run(now - 1, 0.5, error=True)
+    s.record_run(now - 30, 99.0, dry_run=True)                  # dry runs: not in the durations
+    s.record_run(now - 3 * 86400, 1.0, throttled=1)
+    s.record_run(now - 40 * 86400, 1.0)
+    assert s.purge_run_log(now) == 1
+    r = dash.run_summary(s.runs_since(now - 7 * 86400), now)
+    assert r["runs"] == 2 and r["max"] == 2.5 and r["avg"] == 1.5 and r["throttled"] == 2 and r["errors"] == 1
+    assert r["throttled_7d"] == 3 and r["runs_7d"] == 4
+    assert r["buckets"][-1]["runs"] == 2 and r["buckets"][-1]["throttled"] == 2 and r["peak"] == 2.5
+
+
+def test_parse_version_and_update_state():
+    assert sc.parse_version("v3.21.0") == (3, 21, 0) and sc.parse_version("x") == ()
+    assert sc.update_state({"update": {"latest": "3.22.1"}}, "3.22.0")["newer"]
+    assert not sc.update_state({"update": {"latest": "3.9.9"}}, "3.22.0")["newer"]
+    assert not sc.update_state({}, "3.22.0")["newer"]
+
+
+def test_check_update():
+    class Resp:
+        def __init__(self, code, data):
+            self.status_code, self._d = code, data
+
+        def json(self):
+            return self._d
+    seen = {}
+
+    class Http:
+        def __init__(self, resp):
+            self.resp = resp
+
+        def get(self, url, timeout, headers):
+            seen.update(url=url, headers=headers)
+            if isinstance(self.resp, Exception):
+                raise self.resp
+            return self.resp
+    assert sc.check_update(Http(Resp(200, {"tag_name": "v3.30.0", "html_url": "https://x/r"}))) == {
+        "latest": "3.30.0", "url": "https://x/r", "name": ""}
+    assert seen["url"] == sc.LATEST_API and seen["headers"]["User-Agent"] == "MailRouter"
+    assert "HTTP 403" in sc.check_update(Http(Resp(403, {})))["error"]
+    assert "not reachable" in sc.check_update(Http(OSError("down")))["error"]
+
+
+def test_secret_expiry_from_graph():
+    g = GraphClient.__new__(GraphClient)
+    calls = []
+    g.request = lambda method, url, params=None, **k: calls.append((url, params)) or {"value": [{
+        "displayName": "MailRouter", "passwordCredentials": [
+            {"hint": "abc", "endDateTime": "2027-05-01T10:00:00Z", "displayName": "current"},
+            {"hint": "zzz", "endDateTime": "2026-01-01T10:00:00Z", "displayName": "old"}]}]}
+    r = g.secret_expiry("cid", "abcdef")
+    assert r == {"expires": "2027-05-01T10:00:00Z", "name": "current", "matched": True, "app": "MailRouter"}
+    assert calls[0][1]["$filter"] == "appId eq 'cid'"
+    assert g.secret_expiry("cid", "nomatch")["name"] == "old"            # no hint matches: the one expiring first
+
+    def forbidden(*a, **k):
+        raise GraphError("403 Authorization_RequestDenied", 403)
+    g.secret_expiry = forbidden
+    assert sc.check_secret(g, "cid", "x")["forbidden"]
+
+
+def test_secret_state_levels():
+    today = date(2026, 12, 12)
+    assert sc.secret_state({}, {}, today)["level"] == "unknown"
+    st_ = sc.secret_state({}, {"secret_expires": "2027-01-01", "secret_warn_days": 30}, today)
+    assert (st_["level"], st_["days_left"], st_["source"]) == ("warn", 20, "settings")
+    assert sc.secret_state({}, {"secret_expires": "2026-12-01"}, today)["level"] == "err"
+    graph = sc.secret_state({"secret": {"expires": "2028-01-01T00:00:00Z", "name": "n"}},
+                            {"secret_expires": "2026-12-01"}, today)
+    assert graph["level"] == "ok" and graph["source"] == "Entra ID"     # Entra ID wins over the entered date
+
+
+def test_system_checks_run_and_due(tmp_path):
+    s = st.StateStore(tmp_path / "s.sqlite")
+    assert sc.due(s)
+    cfg = SimpleNamespace(client_id="cid", client_secret="abc")
+    graph = SimpleNamespace(secret_expiry=lambda cid, sec: {"expires": "2027-01-01T00:00:00Z", "name": "", "matched": True})
+
+    class Http:
+        def get(self, *a, **k):
+            return SimpleNamespace(status_code=200, json=lambda: {"tag_name": "9.0.0"})
+    r = sc.run(s, graph, cfg, {"update_check": True}, http=Http())
+    assert r["secret"]["expires"] and r["update"]["latest"] == "9.0.0" and not sc.due(s)
+    assert sc.load(s)["update"]["latest"] == "9.0.0"
+    assert "update" not in sc.run(s, graph, cfg, {"update_check": False}, http=Http())

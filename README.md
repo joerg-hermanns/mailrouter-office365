@@ -130,6 +130,10 @@ When you add a mailbox later, extend the scope (`Set-ManagementScope "MailRouter
 
 **Simpler, but broad:** Microsoft Graph → *Application permissions* `Mail.ReadWrite` and `Mail.Send` with admin consent. The app can then read **all** mailboxes.
 
+**Optional – expiry of the client secret:** with the additional application permission `Application.Read.All` (admin
+consent) MailRouter reads once a day when its client secret expires and warns in time (dashboard, PRTG). Without it,
+enter the date under *Settings → Monitoring → 4 · Client secret & updates*.
+
 Then check under **Settings → Test connection**.
 
 ### Single sign-on with Entra ID
@@ -178,7 +182,7 @@ Menu: **Dashboard** · **Mail-Rules** (Rules, Processed mails, Inbox check) · *
 
 | Page | What you do there |
 |---|---|
-| **Dashboard** | Service state, numbers of the last 24 h, *this week* compared with the week before, reminders overdue / due within 7 days (grouped by customer) plus a 30-day timeline, rule hits per day (14 days), results as a stacked bar (24 h / 7 days), top rules (30 days, with trend), problem rules (error rate), mails without a rule by sender with **+ Rule** (new rule with that sender), active rules without hits for 30 / 60 / 90 days, activity per mailbox (*quiet* after 48 h without mail), actions per type, rules at their rate limit, executor state, a heat map of the mails per weekday and hour (28 days), last run with details, recent errors. Buttons *Run now*, *Dry run* (changes nothing), *Reload folders*, *Reprocess inbox …* and *Pause*. |
+| **Dashboard** | Service state, numbers of the last 24 h, *this week* compared with the week before, reminders overdue / due within 7 days (grouped by customer) plus a 30-day timeline, rule hits per day (14 days), results as a stacked bar (24 h / 7 days), top rules (30 days, with trend), problem rules (error rate), mails without a rule by sender with **+ Rule** (new rule with that sender), active rules without hits for 30 / 60 / 90 days, activity per mailbox (*quiet* after 48 h without mail), actions per type, rules at their rate limit, executor state, a heat map of the mails per weekday and hour (28 days), runs of the last 24 h (duration, Graph throttling HTTP 429, failed runs), system state (version and update, client secret expiry, size of the processing history, last clean-up, copies of the rules file, last backup downloaded), last run with details, recent errors. Buttons *Run now*, *Dry run* (changes nothing), *Reload folders*, *Reprocess inbox …* and *Pause*. |
 | **Mail-Rules → Rules** | Rules grouped by mailbox, with a mailbox selection (remembered in the browser), search and a filter for active / disabled / faulty rules and rules without hits. Per rule the hits of the last 30 days, failed ones and the last hit. Create, edit, duplicate, enable/disable and delete rules – each for exactly one mailbox, with the target folders of that mailbox to choose from. Export/import as JSON (the export contains the selected mailboxes). Test a sample mail against the rules of a mailbox; **▶ Simulate** on the newest real mails; **History** of all changes with restore. |
 | **Mail-Rules → Processed mails** | All processed mails with state, rule, folder and error text, with filters and search. **Process again** moves a mail from the error folder back to the inbox. |
 | **Mail-Rules → Inbox check** | The newest mails currently in the source folder – Focused *and* Other – and how MailRouter sees each of them (processed, not yet processed, ignored because received before the start date, …). |
@@ -503,6 +507,13 @@ e.g. `Error: executor 'fileserver' not reachable (3× in a row since 14:05): …
 *not reachable since …*). Inactive executors are not checked; changes to executors are checked right away. A check waits at most 10 s for the
 connection and 20 s for the answer (independent of the command timeout), so with the defaults the error shows
 after about 3 minutes.
+
+**Client secret & updates** (*Monitoring → 4*): once a day MailRouter asks Entra ID when the client secret of its app
+registration expires (needs `Application.Read.All`; Graph only shows the first three characters of a secret, by which
+the one in use is found). Without that permission enter the expiry date. Within the warning time (default 30 days,
+1–180) the dashboard shows a banner and PRTG a **warning** (“client secret expires in N day(s)”), after the date an
+**error**. The same daily check reads the latest release from the public GitHub release list (an anonymous request,
+nothing about the installation is sent; can be switched off) – the dashboard then shows *X available*.
 
 PRTG takes the channel limits over when it creates a channel; change them in PRTG afterwards if needed. For other tools there is `/api/health?token=…` – plain JSON with `status` ok / warning / error and all figures, HTTP 503 on error (e.g. Uptime Kuma). `/healthz` (no token, only `ok`) stays for the Docker health check.
 

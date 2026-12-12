@@ -762,3 +762,34 @@ def test_dashboard_statistics(client, app, tmp_path, caplog):
     assert "sender=spam@example.com" in nomatch
     form = client.get("/rules/new?mailbox=box@x.de&sender=spam@example.com&name=Spammer").get_data(as_text=True)
     assert "spam@example.com" in form and 'value="Spammer"' in form
+
+
+def test_dashboard_runs_and_system(client, app, tmp_path):
+    """3.22: runs / Graph throttling, system state, client secret warning, settings for secret + update check."""
+    import time as _time
+    from datetime import date, timedelta
+    from mailrouter import state as st
+    s = st.StateStore(tmp_path / "mailrouter_state.sqlite")
+    s.record_run(_time.time() - 30, 3.25, checked=4, throttled=2)
+    html = client.get("/").get_data(as_text=True)
+    runs = html.split('id="dash-runs"')[1].split("</section>")[0]
+    assert "3.2 s" in runs and "spark-bar throttled" in runs
+    system = html.split('id="dash-system"')[1].split("</section>")[0]
+    assert "not checked yet" in system, system[:900]
+    assert "enter the date" in system and "never" in system
+    assert 'id="dash-secret-warning"' not in html
+
+    soon = (date.today() + timedelta(days=5)).isoformat()
+    r = client.post("/settings/monitoring", data={"_csrf": client.csrf, "op": "system", "secret_expires": soon,
+                                                   "secret_warn_days": "14"}, follow_redirects=True)
+    assert "Client secret and update check saved" in r.get_data(as_text=True)
+    ov = json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))["monitoring"]
+    assert ov["secret_expires"] == soon and ov["secret_warn_days"] == 14 and ov["update_check"] is False
+    html = client.get("/").get_data(as_text=True)
+    assert 'id="dash-secret-warning"' in html and "expires in" in html and "update check off" in html
+    assert "days left" in client.get("/settings").get_data(as_text=True)
+    r = client.post("/settings/monitoring", data={"_csrf": client.csrf, "op": "system", "secret_expires": "soon",
+                                                   "secret_warn_days": "14"}, follow_redirects=True)
+    assert "enter the expiry date as a date" in r.get_data(as_text=True)
+    client.get("/settings/backup.zip")
+    assert s.get_meta("last_backup_download")

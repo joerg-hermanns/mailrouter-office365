@@ -82,6 +82,12 @@ class StateStore:
         self.conn.execute("CREATE TABLE IF NOT EXISTS action_log (rule_id TEXT NOT NULL, action TEXT NOT NULL, "
                           "ts REAL NOT NULL)")
         self.conn.execute("CREATE INDEX IF NOT EXISTS ix_action_log ON action_log(rule_id, action, ts)")
+        # one row per run: duration, mails, Graph throttling (HTTP 429) – dashboard, kept RUN_LOG_DAYS days
+        self.conn.execute("CREATE TABLE IF NOT EXISTS run_log (ts REAL NOT NULL, duration REAL NOT NULL, "
+                          "checked INTEGER NOT NULL DEFAULT 0, failed INTEGER NOT NULL DEFAULT 0, "
+                          "throttled INTEGER NOT NULL DEFAULT 0, error INTEGER NOT NULL DEFAULT 0, "
+                          "dry_run INTEGER NOT NULL DEFAULT 0)")
+        self.conn.execute("CREATE INDEX IF NOT EXISTS ix_run_log ON run_log(ts)")
         self.conn.commit()
 
     # ------------------------------------------------------------ rate limits
@@ -152,6 +158,28 @@ class StateStore:
         hits, failed = self.conn.execute("SELECT SUM(hits), SUM(failed) FROM rule_stats WHERE day >= ? AND day <= ?",
                                          (first_day, last_day)).fetchone()
         return hits or 0, failed or 0
+
+    # ------------------------------------------------------------ run log
+    RUN_LOG_DAYS = 30
+
+    def record_run(self, ts: float, duration: float, checked: int = 0, failed: int = 0, throttled: int = 0,
+                   error: bool = False, dry_run: bool = False) -> None:
+        self.conn.execute("INSERT INTO run_log (ts, duration, checked, failed, throttled, error, dry_run) "
+                          "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                          (ts, duration, checked, failed, throttled, 1 if error else 0, 1 if dry_run else 0))
+        self.conn.commit()
+
+    def runs_since(self, since: float) -> list[dict]:
+        keys = ("ts", "duration", "checked", "failed", "throttled", "error", "dry_run")
+        return [dict(zip(keys, r)) for r in self.conn.execute(
+            f"SELECT {', '.join(keys)} FROM run_log WHERE ts >= ? ORDER BY ts", (since,))]
+
+    def purge_run_log(self, now: float | None = None) -> int:
+        import time
+        cur = self.conn.execute("DELETE FROM run_log WHERE ts < ?",
+                                ((now or time.time()) - self.RUN_LOG_DAYS * 86400,))
+        self.conn.commit()
+        return cur.rowcount
 
     # ------------------------------------------------------------ dashboard
     def counts_between(self, start_iso: str, end_iso: str) -> dict[str, int]:

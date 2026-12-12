@@ -44,6 +44,11 @@ class DemoGraph:
         for i, (addr, name, subj, body, _tab) in enumerate(SAMPLES[3:6]):
             self._add(addr, name, subj, body, "other", datetime.now(timezone.utc) - timedelta(days=10 + i))
 
+    def secret_expiry(self, client_id, client_secret):
+        """Dashboard (3.22): the demo secret expires in 21 days – shows the warning banner."""
+        end = (datetime.now(timezone.utc) + timedelta(days=21)).isoformat(timespec="seconds")
+        return {"expires": end, "name": "MailRouter demo", "matched": True, "app": "MailRouter"}
+
     def _add(self, addr, name, subj, body, tab, received):
         self.n += 1
         mid = f"demo-{self.mailbox.split('@')[0]}-{self.n}"

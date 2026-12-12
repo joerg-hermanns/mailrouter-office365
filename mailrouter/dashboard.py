@@ -185,3 +185,38 @@ def reminder_timeline(entries: list[dict], today: date, days_left, escalated, da
     peak = max([len(s["items"]) for s in slots] + [len(overdue)])
     return {"slots": slots, "overdue": sorted(overdue, key=lambda i: i["left"]), "max": peak,
             "count": len(overdue) + sum(len(s["items"]) for s in slots), "days": days}
+
+
+def run_summary(runs: list[dict], now: float | None = None) -> dict:
+    """Runs of the last 24 hours (one bucket per hour: count, longest run, Graph throttling) and of 7 days.
+    runs = StateStore.runs_since(now - 7 days); dry runs are left out of the durations."""
+    now = now or time.time()
+    day = [r for r in runs if r["ts"] >= now - 86400 and not r["dry_run"]]
+    hour0 = datetime.fromtimestamp(now).astimezone().replace(minute=0, second=0, microsecond=0)
+    buckets = [{"start": hour0 - timedelta(hours=23 - i), "runs": 0, "max": 0.0, "throttled": 0, "errors": 0}
+               for i in range(24)]
+    first = buckets[0]["start"].timestamp()
+    for r in day:
+        i = int((r["ts"] - first) // 3600)
+        if 0 <= i < 24:
+            b = buckets[i]
+            b["runs"] += 1
+            b["max"] = max(b["max"], r["duration"])
+            b["throttled"] += r["throttled"]
+            b["errors"] += r["error"]
+    durations = [r["duration"] for r in day]
+    peak = max((b["max"] for b in buckets), default=0.0)
+    return {"buckets": buckets, "peak": peak, "runs": len(day),
+            "avg": (sum(durations) / len(durations)) if durations else 0.0, "max": max(durations, default=0.0),
+            "throttled": sum(r["throttled"] for r in day), "errors": sum(r["error"] for r in day),
+            "throttled_7d": sum(r["throttled"] for r in runs), "runs_7d": len(runs)}
+
+
+def rule_backups(rules_file) -> dict:
+    """The automatic copies of the rules file (backups/<name>-*.json, one per change, the last 20 kept)."""
+    try:
+        files = sorted(rules_file.parent.joinpath("backups").glob(f"{rules_file.stem}-*.json"))
+    except Exception:  # noqa: BLE001
+        files = []
+    last = datetime.fromtimestamp(files[-1].stat().st_mtime).astimezone() if files else None
+    return {"count": len(files), "last": last}

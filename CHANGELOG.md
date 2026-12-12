@@ -2,6 +2,21 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 3.22.0 – 2026-12-12
+**Dashboard: runs, system state, client secret expiry, update notice**
+- *Runs & Microsoft Graph*: runs of the last 24 hours with average and longest duration, Graph throttling (HTTP 429,
+  counted per run) and failed runs; bar per hour (orange = throttled, red = failed). Stored per run in the state
+  database (table `run_log`, 30 days).
+- *System*: version and update state, expiry of the client secret, size and age of the processing history, last
+  history clean-up, automatic copies of the rules file, last backup downloaded (with download link).
+- **Client secret expiry:** read once a day from Entra ID (optional permission `Application.Read.All`; the secret in use
+  is found by its first characters) or entered under *Settings → Monitoring → 4 · Client secret & updates*. Banner on
+  the dashboard and PRTG warning within the warning time (default 30 days), error after the date.
+- **Update notice:** once a day the latest release is read from the public GitHub release list (anonymous; can be
+  switched off in the same place).
+- Both checks run in their own thread, the first time one minute after the start, then every 24 hours; saving the
+  settings runs them again right away.
+
 ## 3.21.0 – 2026-12-12
 **Dashboard: statistics widgets**
 - *This week*: rule hits, errors, mails without a rule and actions run in the last 7 days, compared with the 7 days

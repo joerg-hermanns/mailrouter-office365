@@ -5,6 +5,7 @@ import copy
 import html
 import logging
 import re
+import threading
 import time
 from typing import Any, Iterator
 
@@ -65,6 +66,22 @@ def has_loop_header(msg: dict) -> str | None:
     return None
 
 
+# HTTP 429 answers of Graph (throttling) since the start – the worker stores the increase per run (dashboard 3.22)
+_throttle_lock = threading.Lock()
+_throttled = 0
+
+
+def _note_throttle() -> None:
+    global _throttled
+    with _throttle_lock:
+        _throttled += 1
+
+
+def throttle_count() -> int:
+    with _throttle_lock:
+        return _throttled
+
+
 class GraphError(Exception):
     def __init__(self, message: str, status: int | None = None):
         super().__init__(message)
@@ -83,6 +100,22 @@ class GraphClient:
             client_credential=client_secret,
         )
         self._folder_cache: dict[str, str] = {}
+
+    def secret_expiry(self, client_id: str, client_secret: str) -> dict:
+        """When the client secret of this app registration expires: {"expires": iso, "name": description,
+        "matched": bool}. Needs the application permission Application.Read.All (raises GraphError 403 otherwise).
+        Graph only shows the first characters of a secret ("hint") – the one in use is found by them; without a match
+        the secret expiring first is reported."""
+        data = self.request("GET", "/applications", params={"$filter": f"appId eq '{client_id}'",
+                                                            "$select": "displayName,passwordCredentials"}) or {}
+        apps = data.get("value") or []
+        creds = [c for a in apps for c in (a.get("passwordCredentials") or []) if c.get("endDateTime")]
+        if not creds:
+            return {"expires": None, "name": "", "matched": False, "app": apps[0].get("displayName", "") if apps else ""}
+        mine = [c for c in creds if c.get("hint") and client_secret.startswith(c["hint"])]
+        c = min(mine or creds, key=lambda c: c["endDateTime"])
+        return {"expires": c["endDateTime"], "name": c.get("displayName") or "", "matched": bool(mine),
+                "app": apps[0].get("displayName", "")}
 
     def for_mailbox(self, mailbox: str) -> "GraphClient":
         """Client for another mailbox – shares token cache and HTTP session, has its own folder cache."""
@@ -120,6 +153,8 @@ class GraphClient:
                     raise GraphError(f"{method} {url}: {exc}") from exc
                 time.sleep(min(2 ** attempt, 30))
                 continue
+            if resp.status_code == 429:
+                _note_throttle()
             if resp.status_code in (429, 500, 502, 503, 504) and attempt < max_retries:
                 wait = int(resp.headers.get("Retry-After", min(2 ** attempt, 30)))
                 log.warning("Graph %s (%s), retrying in %ss", resp.status_code, url, wait)
@@ -282,6 +317,8 @@ class GraphClient:
                     raise GraphError(f"GET {url}: {exc}") from exc
                 time.sleep(min(2 ** attempt, 30))
                 continue
+            if resp.status_code == 429:
+                _note_throttle()
             if resp.status_code in (429, 500, 502, 503, 504) and attempt < max_retries:
                 time.sleep(int(resp.headers.get("Retry-After", min(2 ** attempt, 30))))
                 continue
@@ -433,6 +470,8 @@ class GraphClient:
                     if status < 300 or status == 404:
                         deleted += 1
                     elif status in (429, 500, 502, 503, 504) and attempt < 4:
+                        if status == 429:
+                            _note_throttle()
                         retry[rid] = todo[rid]
                         hdr = {k.lower(): v for k, v in (r.get("headers") or {}).items()}
                         try:

@@ -32,7 +32,9 @@ HEALTH_TEXT = {OK: "OK", WARNING: "Warning", ERROR: "Error"}
 EXEC_CHECK_MIN, EXEC_CHECK_MAX, EXEC_CHECK_DEFAULT = 30, 3600, 60
 EXEC_FAIL_MIN, EXEC_FAIL_MAX, EXEC_FAIL_DEFAULT = 1, 20, 3
 DEFAULTS = {"token": "", "push_enabled": False, "push_url": "", "push_interval": PUSH_DEFAULT, "push_verify_tls": True,
-            "exec_check_interval": EXEC_CHECK_DEFAULT, "exec_fail_threshold": EXEC_FAIL_DEFAULT}
+            "exec_check_interval": EXEC_CHECK_DEFAULT, "exec_fail_threshold": EXEC_FAIL_DEFAULT,
+            # 3.22: expiry of the client secret (if Entra ID cannot be asked), warning lead time, GitHub update check
+            "secret_expires": "", "secret_warn_days": 30, "update_check": True}
 
 _cache: dict[str, tuple[float, "Metrics"]] = {}
 _cache_lock = threading.Lock()
@@ -52,6 +54,12 @@ def settings(overrides: dict) -> dict:
             s[key] = min(hi, max(lo, int(s[key])))
         except (TypeError, ValueError):
             s[key] = default
+    try:
+        s["secret_warn_days"] = min(180, max(1, int(s["secret_warn_days"])))
+    except (TypeError, ValueError):
+        s["secret_warn_days"] = 30
+    s["secret_expires"] = str(s["secret_expires"] or "").strip()
+    s["update_check"] = bool(s["update_check"])
     s["push_enabled"], s["push_verify_tls"] = bool(s["push_enabled"]), bool(s["push_verify_tls"])
     s["token"], s["push_url"] = str(s["token"] or ""), str(s["push_url"] or "").strip()
     return s
@@ -154,6 +162,7 @@ class Metrics:
     executors_active: int = 0
     executors_down: int = 0
     db_size_mb: float = 0.0
+    secret_days_left: int = -1            # days until the client secret expires, -1 = unknown
     version: str = ""
     instance: str = ""
     collected: str = ""
@@ -259,6 +268,22 @@ def _collect(config, store, status, config_error, now: datetime) -> Metrics:
         elif h.failures:                      # below the error threshold: already a warning, so PRTG shows it
             m.warnings.append(f"executor '{h.name}' did not answer {h.failures} check(s) in a row: "
                               f"{h.last_error[:150]}")
+
+    # client secret of the app registration (daily check of the worker or the date from the settings)
+    if store is not None:
+        try:
+            from . import system_checks as sc
+            sec = sc.secret_state(sc.load(store), settings(config.read_overrides(config.settings_file)
+                                                            if getattr(config, "settings_file", None) else {}),
+                                  now.date())
+            if sec["days_left"] is not None:
+                m.secret_days_left = max(0, sec["days_left"])
+                if sec["level"] == "err":
+                    m.problems.append(f"client secret expired on {sec['expires']:%d.%m.%Y} – Graph access stops")
+                elif sec["level"] == "warn":
+                    m.warnings.append(f"client secret expires in {sec['days_left']} day(s) ({sec['expires']:%d.%m.%Y})")
+        except Exception as exc:
+            log.debug("monitoring: client secret expiry not available: %s", exc)
 
     # verdict
     poll = int(getattr(config, "poll_interval_seconds", 300) or 300)

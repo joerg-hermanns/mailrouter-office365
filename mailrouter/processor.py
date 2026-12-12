@@ -182,6 +182,7 @@ class Processor:
         try:
             self.store.purge_rule_stats()
             self.store.purge_action_log(time.time() - LIMIT_MINUTES_MAX * 60)
+            self.store.purge_run_log()
         except Exception as exc:
             log.warning("Old rule statistics could not be removed: %s", exc)
         # never look at mails again that were received before the cutoff – their history may be gone now

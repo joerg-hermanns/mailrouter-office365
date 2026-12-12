@@ -445,6 +445,12 @@ def register(app, h: SimpleNamespace) -> None:
                     manifest["files"].append(name)
             z.writestr("manifest.json", json.dumps(manifest, indent=2))
         log.info("Backup downloaded by %s (%d files)", h.current_user()["username"], len(manifest["files"]))
+        try:                                                   # dashboard: "last backup downloaded"
+            s = h.store()
+            if s:
+                s.set_meta("last_backup_download", datetime.now(timezone.utc).isoformat(timespec="seconds"))
+        except Exception as exc:  # noqa: BLE001
+            log.debug("Backup time not stored: %s", exc)
         buf.seek(0)
         return send_file(buf, mimetype="application/zip", as_attachment=True,
                          download_name=f"mailrouter-backup-{datetime.now():%Y%m%d-%H%M}.zip")
@@ -580,6 +586,23 @@ def register(app, h: SimpleNamespace) -> None:
                 except Exception as exc:
                     flash(f"Sending to PRTG failed: {exc}", "err")
             return redirect(url_for("settings") + "#monitoring")
+        elif op == "system":
+            expires = f.get("secret_expires", "").strip()
+            if expires:
+                try:
+                    date.fromisoformat(expires)
+                except ValueError:
+                    flash("Client secret: enter the expiry date as a date.", "err")
+                    return redirect(url_for("settings") + "#monitoring")
+            try:
+                warn = int(f.get("secret_warn_days") or 30)
+            except ValueError:
+                warn = -1
+            if not 1 <= warn <= 180:
+                flash("Client secret: warn 1–180 days before it expires.", "err")
+                return redirect(url_for("settings") + "#monitoring")
+            s.update(secret_expires=expires, secret_warn_days=warn, update_check=f.get("update_check") == "on")
+            flash("Client secret and update check saved.", "ok")
         elif op == "executors":
             try:
                 interval, threshold = int(f.get("exec_check_interval") or 0), int(f.get("exec_fail_threshold") or 0)
@@ -619,4 +642,6 @@ def register(app, h: SimpleNamespace) -> None:
         log.info("Monitoring settings changed by %s (%s)", h.current_user()["username"], op)
         if op == "executors" and h.worker:
             h.worker.recheck_executors()
+        if op == "system" and h.worker:
+            h.worker.recheck_system()
         return redirect(url_for("settings") + "#monitoring")

@@ -398,6 +398,32 @@
     {% endif %}
     <div class="form-actions"><button class="btn primary small" name="op" value="executors">Save</button></div>
   </form>
+  <form method="post" action="{{ url_for('settings_monitoring') }}" class="mt" id="system-checks">
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+    <h3>4 · Client secret &amp; updates</h3>
+    <p class="muted small">Once a day MailRouter asks Entra ID when the client secret of its app registration expires
+      (needs the application permission <code>Application.Read.All</code>). Without that permission enter the date
+      here. Before it expires the dashboard and PRTG warn (<em>Health</em> = 1), after it an error (2). The update check
+      reads the public release list on GitHub once a day – nothing about this installation is sent.</p>
+    {% if sys_secret %}
+    <p class="small">Current state:
+      {% if sys_secret.expires %}expires on <strong>{{ sys_secret.expires.strftime('%d.%m.%Y') }}</strong>
+        ({{ 'from Entra ID' if sys_secret.source == 'Entra ID' else 'entered here' }})
+        <span class="pill {{ 'err' if sys_secret.level == 'err' else 'warn' if sys_secret.level == 'warn' else 'ok' }}">
+          {% if sys_secret.days_left < 0 %}expired{% else %}{{ sys_secret.days_left }} days left{% endif %}</span>
+      {% else %}<span class="muted">unknown</span>{% endif %}
+      {% if sys_secret.error %}<br><span class="muted">Entra ID: {{ sys_secret.error }}</span>{% endif %}</p>
+    {% endif %}
+    <div class="grid cols2">
+      <label>Client secret expires on
+        <input type="date" name="secret_expires" value="{{ mon.secret_expires }}" style="max-width: 200px">
+        <small>Only used if Entra ID cannot be asked.</small></label>
+      <label>Warn
+        <span class="inline-field"><input type="number" name="secret_warn_days" min="1" max="180" value="{{ mon.secret_warn_days }}" class="inline-num"> days before</span></label>
+    </div>
+    <label class="check"><input type="checkbox" name="update_check" {{ 'checked' if mon.update_check }}> Check GitHub for a newer MailRouter version (daily)</label>
+    <div class="form-actions"><button class="btn primary small" name="op" value="system">Save</button></div>
+  </form>
 </section>
 
 <section class="card" id="backup-card" data-tab="backup">

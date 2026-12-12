@@ -511,3 +511,24 @@ def test_executor_check_settings(app, tmp_path):
                                                "exec_fail_threshold": "3"}, follow_redirects=True)
     assert "Executor check: every" in bad.get_data(as_text=True)
     assert 'name="exec_fail_threshold"' in c.get("/settings").get_data(as_text=True)
+
+
+def test_metrics_client_secret_expiry(tmp_path):
+    """3.22: a client secret expiring soon is a warning, an expired one an error (PRTG)."""
+    import json as _json
+    from mailrouter import system_checks as sc
+    from mailrouter.config import Config
+    from mailrouter.worker import RunRecord, WorkerStatus
+    cfg = Config(tenant_id="t", client_id="c", client_secret="s", mailbox="box@x.de", rules_file=tmp_path / "r.json",
+                 state_db=tmp_path / "s.sqlite", log_file=None, poll_interval_seconds=60,
+                 settings_file=tmp_path / "settings.json")
+    store = st.StateStore(cfg.state_db)
+    now = datetime.now().astimezone()
+    status = WorkerStatus(running=True, last=RunRecord(started=now, finished=now))
+    soon = (now + timedelta(days=10)).date().isoformat()
+    (tmp_path / "settings.json").write_text(_json.dumps({"monitoring": {"secret_expires": soon}}), encoding="utf-8")
+    m = mon.collect(cfg, store, status, now=now, use_cache=False)
+    assert m.health == mon.WARNING and m.secret_days_left == 10 and "client secret expires in 10 day(s)" in m.text
+    store.set_meta(sc.META_KEY, _json.dumps({"secret": {"expires": (now - timedelta(days=1)).isoformat()}}))
+    m = mon.collect(cfg, store, status, now=now, use_cache=False)
+    assert m.health == mon.ERROR and "client secret expired" in m.text
