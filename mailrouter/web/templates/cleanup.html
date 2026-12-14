@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_icons.html" as icons %}
 {% block title %}Clean-up{% endblock %}
 {% block head %}{% if busy %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
 {% block content %}
@@ -40,20 +41,9 @@
 
 {% if groups %}
 <div class="card rule-filter" id="rule-filter" data-key="mailrouter.cleanup.mailboxes" data-noun="folder|folders">
-  {% if groups|length > 1 %}
-  <div class="filter-row">
-    <span class="muted small filter-label">Mailboxes</span>
-    <div class="chips" id="mbx-chips">
-      {% for grp in groups %}
-      <label class="chip-toggle {{ 'orphan' if not grp.configured }}" title="{{ grp.entries|length }} folder(s)">
-        <input type="checkbox" value="{{ grp.mailbox }}" checked> {{ grp.mailbox }} <span class="muted">{{ grp.entries|length }}</span></label>
-      {% endfor %}
-    </div>
-    <span class="filter-links small"><a href="#" data-mbx="all">all</a> · <a href="#" data-mbx="none">none</a></span>
-  </div>
-  {% endif %}
-  <div class="filter-row">
-    <input type="search" id="rule-search" placeholder="Search folder, age, last result …" autocomplete="off">
+  <div class="filter-line">
+    <label class="search-box">{{ icons.icon('search', 16) }}<input type="search" id="rule-search" aria-label="Search"
+      placeholder="Search folder, age, last result …" autocomplete="off"></label>
     <select id="rule-state">
       <option value="">all folders</option>
       <option value="active">active only</option>
@@ -64,8 +54,22 @@
       <option value="tag:subfolders">with subfolders</option>
       <option value="tag:deleted">deleted mails in the last run</option>
     </select>
-    <span class="muted small" id="rule-count">{{ entries|length }} folders</span>
+    {% if groups|length > 1 %}
+    <details class="menu-more filter-drop">
+      <summary class="btn">Mailboxes <span class="drop-count" id="mbx-count"></span>{{ icons.icon('chevron', 14) }}</summary>
+      <div class="menu-pop">
+        <div class="chips stacked" id="mbx-chips">
+          {% for grp in groups %}
+          <label class="chip-toggle {{ 'orphan' if not grp.configured }}" title="{{ grp.entries|length }} folder(s)">
+            <input type="checkbox" value="{{ grp.mailbox }}" checked> <span class="grow">{{ grp.mailbox }}</span> <span class="muted">{{ grp.entries|length }}</span></label>
+          {% endfor %}
+        </div>
+        <div class="drop-foot small"><a href="#" data-mbx="all">all</a> · <a href="#" data-mbx="none">none</a></div>
+      </div>
+    </details>
+    {% endif %}
   </div>
+  <div class="filter-status"><span id="filter-chips" class="filter-chips"></span><span class="muted small" id="rule-count">{{ entries|length }} folders</span></div>
 </div>
 {% else %}
 <div class="card"><p class="empty">No mailbox configured yet – add one under <a href="{{ url_for('settings') }}">Settings</a>.</p></div>
@@ -89,7 +93,7 @@
     {% endif %}
   </div>
   {% if grp.entries %}
-<table class="table">
+<table data-rowmenu class="table">
   <thead><tr><th class="fit" title="Running number – the folders of a mailbox are cleaned up in this order">No.</th><th>Folder</th><th class="fit">Older than</th><th class="fit">How</th><th>Last result</th><th class="right fit"></th></tr></thead>
   <tbody>
   {% for e in grp.entries %}
@@ -121,7 +125,7 @@
                 data-confirm="Delete mails older than {{ e.days }} days in “{{ e.folder }}” ({{ e.mailbox }}) now?">
             <input type="hidden" name="_csrf" value="{{ csrf }}"><button class="btn small danger" {{ 'disabled' if busy }} title="Run now for this folder">🗑</button></form>
           <form method="post" action="{{ url_for('cleanup_op', entry_id=e.id, op='toggle') }}">
-            <input type="hidden" name="_csrf" value="{{ csrf }}"><button class="btn small">{{ 'Off' if e.active else 'On' }}</button></form>
+            <input type="hidden" name="_csrf" value="{{ csrf }}"><button class="btn small">{{ 'Disable' if e.active else 'Enable' }}</button></form>
           <form method="post" action="{{ url_for('cleanup_op', entry_id=e.id, op='delete') }}"
                 data-confirm="Remove this entry? No mails are deleted by this.">
             <input type="hidden" name="_csrf" value="{{ csrf }}"><button class="btn small danger" title="Remove entry">✕</button></form>

@@ -29,8 +29,8 @@
       <small class="muted">Not case-sensitive. Named groups <code>(?P&lt;name&gt;…)</code> become the placeholder
         <code>{regex-name}</code> – only named groups give placeholders.
         Where it searches (body, subject or both) is chosen in each rule.</small>
-      <details class="regex-test">
-        <summary>Try it on a sample text</summary>
+      <div class="regex-test">
+        <div class="regex-test-head">Try it on a sample text</div>
         <div class="drop-zone" id="regex-drop" data-url="{{ url_for('rules_regex_file') }}" tabindex="0" role="button" aria-label="Load a mail file">
           <input type="file" id="regex-file" accept=".eml,.msg,.txt,message/rfc822,application/vnd.ms-outlook,text/plain" hidden>
           <strong>Drag a mail file here</strong> or <span class="link">choose one</span>
@@ -43,7 +43,7 @@
         <textarea id="regex-sample" rows="4" placeholder="paste the text of a mail here"></textarea>
         <div class="btns"><button type="button" class="btn small" id="regex-test-btn" data-url="{{ url_for('rules_regex_test') }}">Test</button></div>
         <div id="regex-test-out" class="small" aria-live="polite"></div>
-      </details>
+      </div>
     </div>
   </section>
 
@@ -79,7 +79,8 @@
   </section>
   {% endif %}
 
-  <div class="form-actions">
+  <div class="form-actions sticky-bar">
+    <span class="dirty-note"></span>
     <a class="btn ghost" href="{{ url_for('regex_list') }}">Cancel</a>
     <button class="btn primary">Save</button>
   </div>

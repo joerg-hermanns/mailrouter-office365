@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_icons.html" as icons %}
 {% block title %}Regex library{% endblock %}
 {% block content %}
 <div class="page-head">
@@ -12,8 +13,9 @@
   {% if own %}<br>{{ own }} rule{{ '' if own == 1 else 's' }} use{{ 's' if own == 1 }} an own regex typed into the rule – in the rule form an administrator can save it in the library.{% endif %}</p>
 
 <div class="card rule-filter" id="rule-filter" data-noun="regex|regexes" data-key="mailrouter.regexes.mailboxes">
-  <div class="filter-row">
-    <input type="search" id="rule-search" placeholder="Search name, pattern, description, user …" autocomplete="off">
+  <div class="filter-line">
+    <label class="search-box">{{ icons.icon('search', 16) }}<input type="search" id="rule-search" aria-label="Search"
+      placeholder="Search name, pattern, description, user …" autocomplete="off"></label>
     <select id="rule-state">
       <option value="">all regexes</option>
       <option value="tag:all">for all users</option>
@@ -21,14 +23,14 @@
       <option value="tag:used">used in rules</option>
       <option value="tag:unused">not used</option>
     </select>
-    <span class="muted small" id="rule-count">{{ items|length }} regexes</span>
   </div>
+  <div class="filter-status"><span id="filter-chips" class="filter-chips"></span><span class="muted small" id="rule-count">{{ items|length }} regexes</span></div>
 </div>
 
 <section class="card flush rule-group" data-mailbox="">
   <div class="group-head"><h2>Regexes <span class="muted group-count">{{ items|length }} regex{{ '' if items|length == 1 else 'es' }}</span></h2></div>
   {% if items %}
-  <table class="table">
+  <table data-rowmenu class="table">
     <thead><tr><th>Name</th><th>Pattern</th><th class="fit">Available for</th><th class="fit">Rules</th><th class="right fit"></th></tr></thead>
     <tbody>
     {% for r in items %}{% set n = usage.get(r.id, 0) %}

@@ -1163,10 +1163,10 @@ const MR = (() => {
     const nav = layout.querySelector('.step-nav');
     const steps = [...layout.querySelectorAll('.form-main [data-nav][id]')];
     if (!nav || !steps.length) return;
-    const KEY = 'mailrouter.ruleform.allSections';
+    const form = layout.querySelector('form.rule-form') || layout.querySelector('form');
+    const KEY = `mailrouter.${form && form.id ? form.id : 'form'}.allSections`;
     let all = false;
     try { all = localStorage.getItem(KEY) === '1'; } catch (e) { /* ignore */ }
-    const form = document.getElementById('ruleform');
     const val = (sel) => { const el = form && form.querySelector(sel); return el ? el.value.trim() : ''; };
     const lines = (sel) => val(sel).split('\n').map((x) => x.trim()).filter(Boolean).length;
     const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -1179,6 +1179,13 @@ const MR = (() => {
       'folders-card': () => (form.querySelector('input[name=actions][value=delete]:checked') ? 'delete the mail' : val('[name=target_folder]') || 'no target folder yet'),
       advanced: () => (val('[name=extra]') ? 'Extra JSON set' : 'nothing set'),
       history: () => { const c = document.querySelector('#history .group-count'); return c ? c.textContent.trim() : ''; },
+      // reminder form
+      'reminder-main': () => { const m = form.querySelector('[name=mailbox]'); return val('[name=name]') || (m && m.value) || ''; },
+      due: () => { const t = form.querySelector('[name=target]'); return t && t.value ? t.value.split('-').reverse().join('.') : 'no date yet'; },
+      message: () => { const t = form.querySelector('[name=template_id]'); return t && t.value ? t.selectedOptions[0].textContent.trim() : ''; },
+      schedule: () => '',
+      escalation: () => (val('[name=escalate_after]') && val('[name=escalate_after]') !== '0' ? `after ${val('[name=escalate_after]')} days` : 'off'),
+      done: () => '',
     };
     let cur = steps.findIndex((el) => `#${el.id}` === location.hash);
     if (cur < 0) cur = 0;
@@ -1248,10 +1255,8 @@ const MR = (() => {
 
   /* Rule form (3.30): long help texts below a field fold away behind a small "ⓘ" next to its name */
   function hintToggles() {
-    const root = document.getElementById('ruleform');
-    if (!root) return;
     const CONTROLS = 'input, select, textarea, .inline-field, details, .chips';
-    root.querySelectorAll('label > small, .search-regex > small').forEach((sm, i) => {
+    document.querySelectorAll('main label > small, .search-regex > small').forEach((sm, i) => {
       const text = sm.textContent.replace(/\s+/g, ' ').trim();
       if (text.length < 100 || sm.querySelector('[data-rx-list], a') || sm.matches('.regex-count, .fp-status, #regex-description, #regex-choice-hint, .shared-note')) return;
       const btn = document.createElement('button');
@@ -1458,6 +1463,92 @@ const MR = (() => {
 
   /* 3.29: side menu – ☰ opens it on small screens (backdrop, Escape or a link closes it); "⋯" and user menus
      (<details class="menu-more">) close on a click outside, on Escape and when another one opens */
+  /* 3.31: list rows – the buttons of a row (except the main one) go into a ⋯ menu; rows with a state get a dot.
+     Opt-in per table with data-rowmenu; the forms are moved as they are, so confirmations keep working. */
+  const MORE_SVG = '<svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg>';
+  function rowMenus() {
+    document.querySelectorAll('table[data-rowmenu]').forEach((table) => {
+      table.querySelectorAll('tbody > tr').forEach((tr) => {
+        if (tr.dataset.state && tr.cells.length > 1 && !tr.querySelector('.state-dot')) {
+          const dot = document.createElement('span');
+          const cls = tr.dataset.error ? 'err' : (tr.dataset.state === 'active' ? 'ok' : 'off');
+          dot.className = `state-dot ${cls}`;
+          dot.title = { err: 'has problems', ok: 'active', off: 'disabled' }[cls];
+          tr.cells[0].prepend(dot);
+        }
+        const cell = tr.querySelector(':scope > td.right.fit');
+        if (!cell || cell.querySelector('details.menu-more')) return;
+        const holder = cell.children.length === 1 && cell.firstElementChild.matches('div, span') ? cell.firstElementChild : cell;
+        const items = [...holder.children].filter((el) => el.matches('form, a, button'));
+        const ctl = (el) => (el.matches('form') ? el.querySelector('button, [type=submit]') : el);
+        const keep = items.filter((el) => { const c = ctl(el); return c && c.classList.contains('primary'); });
+        const move = items.filter((el) => !keep.includes(el) && ctl(el));
+        if (!move.length) return;
+        cell.classList.add('row-actions');
+        const det = document.createElement('details');
+        det.className = 'menu-more row-menu';
+        const name = (tr.querySelector('td a strong, td strong') || {}).textContent || '';
+        det.innerHTML = `<summary class="icon-btn small" aria-label="Actions${name ? ' for ' + esc(name.trim()) : ''}" title="More actions">${MORE_SVG}</summary><div class="menu-pop right fixed"></div>`;
+        const pop = det.querySelector('.menu-pop');
+        move.forEach((el) => {
+          const c = ctl(el);
+          const text = c.textContent.replace(/\s+/g, ' ').trim();
+          if (!/[A-Za-zÄÖÜäöü]{2}/.test(text) && c.title) c.textContent = `${text} ${c.title}`.trim();
+          const danger = c.classList.contains('danger');
+          c.classList.remove('btn', 'small', 'ghost', 'danger');
+          c.classList.add('menu-item');
+          if (danger) c.classList.add('danger');
+          if (danger && pop.children.length && !pop.querySelector('hr')) pop.appendChild(document.createElement('hr'));
+          if (el.matches('form')) el.classList.remove('inline');
+          pop.appendChild(el);
+        });
+        holder.appendChild(det);
+      });
+    });
+  }
+
+  /* 3.31: every dialog gets a ✕ in the corner and closes on a click beside it */
+  function dialogs() {
+    document.querySelectorAll('dialog').forEach((d) => {
+      if (!d.querySelector('.dlg-x')) {
+        const x = document.createElement('button');
+        x.type = 'button';
+        x.className = 'icon-btn small dlg-x';
+        x.setAttribute('aria-label', 'Close');
+        x.textContent = '✕';
+        x.addEventListener('click', () => d.close());
+        d.prepend(x);
+      }
+      d.addEventListener('mousedown', (ev) => {
+        if (ev.target !== d) return;
+        const r = d.getBoundingClientRect();
+        const inside = ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom;
+        if (!inside) d.close();
+      });
+    });
+  }
+
+  /* 3.31: short confirmations ("Rule saved.") as a note at the bottom right that fades away; warnings stay on the page */
+  function toasts() {
+    const msgs = [...document.querySelectorAll('.flash.ok[data-flash]')];
+    if (!msgs.length) return;
+    const box = document.createElement('div');
+    box.className = 'toasts';
+    box.setAttribute('role', 'status');
+    document.body.appendChild(box);
+    msgs.forEach((m, i) => {
+      const x = document.createElement('button');
+      x.type = 'button'; x.setAttribute('aria-label', 'Close'); x.textContent = '×';
+      const gone = () => { m.classList.add('out'); setTimeout(() => m.remove(), 300); };
+      x.addEventListener('click', gone);
+      m.appendChild(x);
+      box.appendChild(m);
+      let t = setTimeout(gone, 6000 + i * 800);
+      m.addEventListener('mouseenter', () => clearTimeout(t));
+      m.addEventListener('mouseleave', () => { t = setTimeout(gone, 2500); });
+    });
+  }
+
   function navMenus() {
     const toggle = document.getElementById('nav-toggle');
     const setNav = (open) => {
@@ -1610,7 +1701,10 @@ const MR = (() => {
       + (!r.stdout && !r.stderr && r.status !== 'started' ? '<div class="mt muted">No output.</div>' : '');
   }
 
+  rowMenus();
   navMenus();
+  dialogs();
+  toasts();
   wordingForm();
   ruleNumber();
 

@@ -80,7 +80,7 @@
     <div class="flash err"><strong>Configuration error – the background service is not running:</strong> {{ config_error }}</div>
   {% endif %}
   {% with msgs = get_flashed_messages(with_categories=true) %}
-    {% for cat, msg in msgs %}<div class="flash {{ cat }}">{{ msg }}</div>{% endfor %}
+    {% for cat, msg in msgs %}<div class="flash {{ cat }}" data-flash>{{ msg }}</div>{% endfor %}
   {% endwith %}
   {% block content %}{% endblock %}
 </main>

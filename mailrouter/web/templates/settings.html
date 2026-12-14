@@ -1,12 +1,13 @@
 {% extends "base.html" %}
+{% import "_icons.html" as icons %}
 {% block title %}Settings{% endblock %}
 {% block content %}
 <div class="page-head"><h1>Settings</h1></div>
 
 {% if c %}
-<div data-tabs>
+<div data-tabs class="side-tabs">
 <nav class="tabs" aria-label="Settings sections">
-  <a href="#connection">General</a><a href="#processing">Processing</a><a href="#notifications">Notifications</a><a href="#reminders">Reminder defaults</a><a href="#monitoring">Monitoring</a><a href="#messagerouter">Message Router</a><a href="#backup">Backup</a>
+  <a href="#connection">{{ icons.icon('settings', 18) }}General</a><a href="#processing">{{ icons.icon('rules', 18) }}Processing</a><a href="#notifications">{{ icons.icon('chat', 18) }}Notifications</a><a href="#reminders">{{ icons.icon('reminders', 18) }}Reminder defaults</a><a href="#monitoring">{{ icons.icon('dashboard', 18) }}Monitoring</a><a href="#messagerouter">{{ icons.icon('mail', 18) }}Message Router</a><a href="#backup">{{ icons.icon('folder', 18) }}Backup</a>
 </nav>
 
 <form method="post" action="{{ url_for('settings_branding') }}" enctype="multipart/form-data" data-tab="connection">

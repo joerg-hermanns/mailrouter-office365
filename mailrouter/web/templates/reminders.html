@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_icons.html" as icons %}
 {% block title %}Reminders{% endblock %}
 {% block content %}
 <div class="page-head">
@@ -21,20 +22,9 @@
   <div class="card"><p class="muted">No mailbox is assigned to your user – ask an administrator.</p></div>
 {% else %}
 <div class="card rule-filter" id="rule-filter" data-key="mailrouter.reminders.mailboxes" data-noun="reminder|reminders">
-  {% if groups|length > 1 %}
-  <div class="filter-row">
-    <span class="muted small filter-label">Mailboxes</span>
-    <div class="chips" id="mbx-chips">
-      {% for grp in groups %}
-      <label class="chip-toggle {{ 'orphan' if not grp.configured }}" title="{{ grp.rows|length }} reminder(s)">
-        <input type="checkbox" value="{{ grp.mailbox }}" checked> {{ grp.mailbox }} <span class="muted">{{ grp.rows|length }}</span></label>
-      {% endfor %}
-    </div>
-    <span class="filter-links small"><a href="#" data-mbx="all">all</a> · <a href="#" data-mbx="none">none</a></span>
-  </div>
-  {% endif %}
-  <div class="filter-row">
-    <input type="search" id="rule-search" placeholder="Search name, customer, recipient, text, due date …" autocomplete="off">
+  <div class="filter-line">
+    <label class="search-box">{{ icons.icon('search', 16) }}<input type="search" id="rule-search" aria-label="Search"
+      placeholder="Search name, customer, recipient, text, due date …" autocomplete="off"></label>
     <select id="rule-state">
       <option value="">all reminders</option>
       <option value="tag:overdue">overdue</option>
@@ -51,8 +41,22 @@
       {% for c in customers %}<option value="{{ c.key }}">{{ c.name }} ({{ c.count }})</option>{% endfor %}
       {% if without_customer %}<option value="-">without customer ({{ without_customer }})</option>{% endif %}
     </select>
-    <span class="muted small" id="rule-count">{{ total }} reminders</span>
+    {% if groups|length > 1 %}
+    <details class="menu-more filter-drop">
+      <summary class="btn">Mailboxes <span class="drop-count" id="mbx-count"></span>{{ icons.icon('chevron', 14) }}</summary>
+      <div class="menu-pop">
+        <div class="chips stacked" id="mbx-chips">
+          {% for grp in groups %}
+          <label class="chip-toggle {{ 'orphan' if not grp.configured }}" title="{{ grp.rows|length }} reminder(s)">
+            <input type="checkbox" value="{{ grp.mailbox }}" checked> <span class="grow">{{ grp.mailbox }}</span> <span class="muted">{{ grp.rows|length }}</span></label>
+          {% endfor %}
+        </div>
+        <div class="drop-foot small"><a href="#" data-mbx="all">all</a> · <a href="#" data-mbx="none">none</a></div>
+      </div>
+    </details>
+    {% endif %}
   </div>
+  <div class="filter-status"><span id="filter-chips" class="filter-chips"></span><span class="muted small" id="rule-count">{{ total }} reminders</span></div>
 </div>
 {% endif %}
 
@@ -65,7 +69,7 @@
       <a class="btn small ghost" href="{{ url_for('reminder_edit', mailbox=grp.mailbox) }}">+ Reminder for this mailbox</a>{% endif %}
   </div>
   {% if grp.rows %}
-  <table class="table">
+  <table data-rowmenu class="table">
     <thead><tr><th>Reminder</th><th class="fit">Due</th><th class="fit">Time span</th><th>Recipients</th>
       <th class="fit">Next mail</th><th class="fit">Last mail</th><th class="right fit"></th></tr></thead>
     <tbody>
@@ -118,7 +122,7 @@
                   data-confirm="Send this reminder now to {{ r.targets|map(attribute=1)|join(', ') or 'nobody (no active recipient)' }}? Every recipient gets an own mail.">
               <input type="hidden" name="_csrf" value="{{ csrf }}"><button class="btn small" title="Send the reminder mail now">✉</button></form>
             <form method="post" action="{{ url_for('reminder_op', entry_id=e.id, op='toggle') }}">
-              <input type="hidden" name="_csrf" value="{{ csrf }}"><button class="btn small">{{ 'Off' if e.active else 'On' }}</button></form>
+              <input type="hidden" name="_csrf" value="{{ csrf }}"><button class="btn small">{{ 'Disable' if e.active else 'Enable' }}</button></form>
             <form method="post" action="{{ url_for('reminder_op', entry_id=e.id, op='delete') }}"
                   data-confirm="Delete the reminder “{{ e.name }}”?">
               <input type="hidden" name="_csrf" value="{{ csrf }}"><button class="btn small danger" title="Delete">✕</button></form>

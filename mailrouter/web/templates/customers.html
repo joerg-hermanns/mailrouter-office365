@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_icons.html" as icons %}
 {% block title %}Customers{% endblock %}
 {% block content %}
 <div class="page-head"><h1>Customers</h1></div>
@@ -25,8 +26,9 @@
 </section>
 
 <div class="card rule-filter" id="rule-filter" data-noun="customer|customers">
-  <div class="filter-row">
-    <input type="search" id="rule-search" placeholder="Search name or note …" autocomplete="off">
+  <div class="filter-line">
+    <label class="search-box">{{ icons.icon('search', 16) }}<input type="search" id="rule-search" aria-label="Search"
+      placeholder="Search name or note …" autocomplete="off"></label>
     <select id="rule-state">
       <option value="">all customers</option>
       <option value="tag:used">used in reminders</option>
@@ -34,14 +36,14 @@
       <option value="tag:all">for all users</option>
       <option value="tag:users">only for chosen users</option>
     </select>
-    <span class="muted small" id="rule-count">{{ customers|length }} customers</span>
   </div>
+  <div class="filter-status"><span id="filter-chips" class="filter-chips"></span><span class="muted small" id="rule-count">{{ customers|length }} customers</span></div>
 </div>
 
 <section class="card flush rule-group" data-mailbox="">
   <div class="group-head"><h2>Customer list <span class="muted group-count">{{ customers|length }} customer{{ '' if customers|length == 1 else 's' }}</span></h2></div>
   {% if customers %}
-  <table class="table">
+  <table data-rowmenu class="table">
     <thead><tr><th>Name</th><th>Note</th><th class="fit">Available for</th><th class="fit">Reminders</th><th class="right fit"></th></tr></thead>
     <tbody>
     {% for c in customers %}{% set n = usage.get(c.name|lower, 0) %}

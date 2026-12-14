@@ -32,34 +32,44 @@
   </div>
 </div>
 
-<div class="grid cards4">
-  <div class="card stat">
-    <div class="label">Service</div>
-    <div class="value" id="st-state">
+{# 3.31: one status line and three tiles; the 7-day comparison is inside each tile #}
+<div class="card status-band" id="dash-status">
+  <span class="sb-state">Service <span id="st-state">
       {% if not status.running %}<span class="pill err">stopped</span>
       {% elif status.busy %}<span class="pill warn">running …</span>
       {% elif status.paused %}<span class="pill warn">paused</span>
-      {% else %}<span class="pill ok">active</span>{% endif %}
-    </div>
-    <div class="sub">Next run: <span id="st-next">{{ status.next_run or '–' }}</span></div>
-    {% if c %}<div class="sub">{{ c.active_mailboxes|length }} {{ 'mailbox' if c.active_mailboxes|length == 1 else 'mailboxes' }}, every {{ c.poll_interval_seconds }} s:
-      {% for m in c.active_mailboxes %}<br><strong>{{ m.address }}</strong>{% endfor %}</div>{% endif %}
-  </div>
+      {% else %}<span class="pill ok">active</span>{% endif %}</span></span>
+  <span class="sb-item">Next run <strong id="st-next">{{ status.next_run or '–' }}</strong></span>
+  {% if c %}<span class="sb-item">every <strong>{{ c.poll_interval_seconds }} s</strong></span>
+  <span class="sb-mbx" title="active mailboxes">{% for m in c.active_mailboxes %}<span class="tag">{{ m.address }}</span>{% endfor %}</span>{% endif %}
+</div>
+
+{% macro trend(c, link=None) %}{% if c %}
+    <div class="week"><span>7 days:</span> <strong>{{ c.now }}</strong>
+      <span class="trend {{ c.cls }}" title="previous 7 days: {{ c.before }}">{{ c.arrow }}
+      {%- if c.pct is not none %} {{ '+' if c.diff > 0 }}{{ c.pct }} %{% elif c.diff %} +{{ c.diff }}{% endif %}</span>
+      <span>· before {{ c.before }}</span>{% if link %} · <a href="{{ link }}">show</a>{% endif %}</div>{% endif %}
+{% endmacro %}
+{% set err24 = counts_24h.get('failed_moved', 0) + counts_24h.get('action_failed', 0) %}
+<div class="grid cards3" id="dash-week">
   <div class="card stat">
-    <div class="label">Done (24 h)</div>
+    <div class="label">Processed (24 h)</div>
     <div class="value ok-text">{{ counts_24h.get('done', 0) + counts_24h.get('deleted', 0) }}</div>
-    <div class="sub">of which deleted {{ counts_24h.get('deleted', 0) }} · total {{ counts_all.get('done', 0) + counts_all.get('deleted', 0) }}</div>
+    <div class="sub">of which deleted {{ counts_24h.get('deleted', 0) }} · total {{ counts_all.get('done', 0) + counts_all.get('deleted', 0) }}{% if week %} · {{ week.actions }} actions in 7 days{% endif %}</div>
+    {{ trend(week.hits if week else None) }}
   </div>
   <div class="card stat">
     <div class="label">Errors (24 h)</div>
-    <div class="value {{ 'err-text' if counts_24h.get('failed_moved', 0) }}">{{ counts_24h.get('failed_moved', 0) + counts_24h.get('action_failed', 0) }}</div>
+    <div class="value {{ 'err-text' if err24 }}">{{ err24 }}</div>
     <div class="sub">total {{ counts_all.get('failed_moved', 0) + counts_all.get('action_failed', 0) }}
       · <a href="{{ url_for('messages', status='failed_moved') }}">show</a></div>
+    {{ trend(week.failed if week else None) }}
   </div>
   <div class="card stat">
     <div class="label">No matching rule (24 h)</div>
     <div class="value">{{ counts_24h.get('no_match', 0) }}</div>
     <div class="sub">{{ active_rules }} active rules · <a href="{{ url_for('rules_list') }}">Rules</a></div>
+    {{ trend(week.no_match if week else None, url_for('messages', status='no_match')) }}
   </div>
 </div>
 
@@ -74,28 +84,6 @@
     <a href="{{ url_for('settings') }}#monitoring">Settings → Monitoring</a>.{% endif %}</p>
 </div>
 {% endif %}
-{% macro cmp(label, c, link=None) %}
-  <div class="card stat">
-    <div class="label">{{ label }}</div>
-    <div class="value">{{ c.now }} <span class="trend {{ c.cls }}" title="previous 7 days: {{ c.before }}">{{ c.arrow }}
-      {%- if c.pct is not none %} {{ '+' if c.diff > 0 }}{{ c.pct }} %{% elif c.diff %} +{{ c.diff }}{% endif %}</span></div>
-    <div class="sub">previous 7 days: {{ c.before }}{% if link %} · <a href="{{ link }}">show</a>{% endif %}</div>
-  </div>
-{% endmacro %}
-{% if week %}
-<h2 class="dash-title">This week <span class="muted small">last 7 days compared with the 7 days before</span></h2>
-<div class="grid cards4" id="dash-week">
-  {{ cmp('Rule hits', week.hits) }}
-  {{ cmp('Errors', week.failed, url_for('messages', status='failed_moved')) }}
-  {{ cmp('No matching rule', week.no_match, url_for('messages', status='no_match')) }}
-  <div class="card stat">
-    <div class="label">Actions run</div>
-    <div class="value">{{ week.actions }}</div>
-    <div class="sub">mails, forwards, replies, Teams, webhooks, executor calls</div>
-  </div>
-</div>
-{% endif %}
-
 {{ reprocess.banner() }}
 
 <section class="card flush" id="dash-reminders">

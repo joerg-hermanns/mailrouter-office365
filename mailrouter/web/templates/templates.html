@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_icons.html" as icons %}
 {% block title %}Reminder templates{% endblock %}
 {% block content %}
 <div class="page-head">
@@ -14,8 +15,9 @@
   is still used by a reminder cannot be deleted.</p>
 
 <div class="card rule-filter" id="rule-filter" data-noun="template|templates">
-  <div class="filter-row">
-    <input type="search" id="rule-search" placeholder="Search name, text, owner …" autocomplete="off">
+  <div class="filter-line">
+    <label class="search-box">{{ icons.icon('search', 16) }}<input type="search" id="rule-search" aria-label="Search"
+      placeholder="Search name, text, owner …" autocomplete="off"></label>
     <select id="rule-state">
       <option value="">all templates</option>
       <option value="tag:mine">my templates</option>
@@ -26,14 +28,14 @@
       <option value="tag:markdown">Markdown</option>
       <option value="tag:text">plain text</option>
     </select>
-    <span class="muted small" id="rule-count">{{ rows|length }} templates</span>
   </div>
+  <div class="filter-status"><span id="filter-chips" class="filter-chips"></span><span class="muted small" id="rule-count">{{ rows|length }} templates</span></div>
 </div>
 
 <section class="card flush rule-group" data-mailbox="">
   <div class="group-head"><h2>Templates <span class="muted group-count">{{ rows|length }} template{{ '' if rows|length == 1 else 's' }}</span></h2></div>
   {% if rows %}
-  <table class="table">
+  <table data-rowmenu class="table">
     <thead><tr><th>Name</th><th class="fit">Format</th><th class="fit">Available for</th><th class="fit">Owner</th>
       <th class="fit">Reminders</th><th>Subject / text</th><th class="right fit"></th></tr></thead>
     <tbody>

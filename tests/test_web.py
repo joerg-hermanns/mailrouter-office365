@@ -88,6 +88,12 @@ def test_create_edit_toggle_delete_rule(client, tmp_path):
     assert 'id="test-dialog"' in page and 'id="testform"' in page and 'id="filter-chips"' in page
     form_page = client.get(f"/rules/{e['id']}").get_data(as_text=True)
     assert "data-steps" in form_page and 'data-panel-for="teams"' in form_page and 'id="action-orphans"' in form_page
+    assert 'class="regex-test"' in form_page and "<summary>Try it on a sample text" not in form_page
+    # 3.31: settings menu on the left, dashboard status line, row menus on the other lists
+    assert 'class="side-tabs"' in client.get("/settings").get_data(as_text=True)
+    dash = client.get("/").get_data(as_text=True)
+    assert 'id="dash-status"' in dash and 'class="grid cards3" id="dash-week"' in dash
+    assert "data-rowmenu" in client.get("/users").get_data(as_text=True)
 
     client.post(f"/rules/{e['id']}", data={**form, "name": "Invoices new"})
     assert read_entries(tmp_path / "rules.json")[0]["name"] == "Invoices new"

@@ -2,6 +2,26 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 3.31.0 – 2026-12-14
+**New look, step 3: settings, dashboard and all other pages**
+- Settings: the sections (*General*, *Processing*, *Notifications*, *Reminder defaults*, *Monitoring*, *Message Router*,
+  *Backup*) are a menu with icons on the left instead of tabs above (on small screens they stay a row above).
+- Dashboard: one status line (service, next run, interval, mailboxes) and three tiles – *Processed*, *Errors*,
+  *No matching rule* – each with the last 7 days compared with the 7 days before inside the tile; the separate
+  *This week* row is gone (*Actions run* is in the first tile).
+- Reminders: the form shows one step at a time like the rule form (*Reminder*, *Due date*, *Message*, *Sending*,
+  *Escalation*, *Done*, *History*; *Show all sections* shows the long form). The list has the filter line with
+  *Mailboxes ▾* and removable filter chips, a state dot per row and a **⋯** menu (*Send now*, *Disable*, *Delete*);
+  *✓ Done* stays visible.
+- Clean-up, customers, mail recipients, templates, regex library, executors and users: same filter line and **⋯** menu
+  per row (*Preview*, *Run now*, *Disable*, *Remove* …). *Off* / *On* buttons are now called *Disable* / *Enable*.
+- All forms: long help texts behind a small **i**; the save bar stays at the bottom and shows *Unsaved changes*.
+- All dialogs (import, test a sample mail, reprocess, preview …): rounded with shadow, a ✕ in the corner, a click beside
+  the dialog closes it, buttons in a footer.
+- Confirmations (“… saved.”, “… disabled.”) appear for a few seconds at the bottom right instead of above the page;
+  warnings and errors stay on the page.
+- Rule form and regex library: *Try it on a sample text* is always shown (no longer folded).
+
 ## 3.30.0 – 2026-12-14
 **New look, step 2: rule form in steps, tidier rule list**
 - Rule form: one step at a time – *General*, *Condition*, *Search regex*, *Actions*, *Folders*, *Advanced*, *History* on
