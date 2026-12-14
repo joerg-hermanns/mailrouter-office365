@@ -284,7 +284,9 @@
         <select name="delete_mode">{% for k, v in delete_modes.items() %}<option value="{{ k }}" {{ 'selected' if e.delete_mode == k }}>{{ v }}</option>{% endfor %}</select>
         <small>“delete” replaces moving to the target folder and only happens after all other actions have succeeded.</small></label>
     </div>
-    <p class="small muted">Placeholders: {% for p in placeholders %}<code>{{ '{' ~ p ~ '}' }}</code> {% endfor %}
+    <p class="small muted">Placeholders (click inserts at the cursor of the last used text field):
+      {% for p in placeholders %}<button type="button" class="rx-chip rx-ins" data-ins="{{ '{' ~ p ~ '}' }}" data-kind="text"
+        title="Insert at the cursor of the last used text field">{{ '{' ~ p ~ '}' }}</button> {% endfor %}
       and <code>{regex-name}</code> for each
       named group <code>(?P&lt;name&gt;…)</code> of the search regex
       <span class="hidden" data-rx-list="placeholder">– this rule's search regex: <span class="rx-list"></span></span><br>

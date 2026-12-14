@@ -51,6 +51,7 @@ ol.cond-list { margin: 2px 0 0; padding-left: 20px; }
 .rx-chip { font: inherit; font-family: var(--mono); font-size: 12px; padding: 1px 8px; border-radius: 99px; cursor: pointer;
   border: 1px solid var(--primary); color: var(--primary); background: color-mix(in srgb, var(--primary) 8%, transparent); }
 .rx-chip:hover { background: color-mix(in srgb, var(--primary) 18%, transparent); }
+.rx-ins-miss { outline: 2px solid var(--warn, #d97706); }
 .ph-help { margin-top: 2px; }
 .sched-table { max-width: 620px; }
 .sched-table td { vertical-align: middle; }

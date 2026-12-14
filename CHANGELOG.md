@@ -2,6 +2,16 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 3.28.1 – 2026-12-14
+- Rules and reminders list: the filter (search text, state / tag, customer, actions and any / all) stays when a rule is
+  opened and you come back – kept for the browser tab, like the mailbox selection already was.
+
+## 3.28.0 – 2026-12-14
+- Rule form: the variables listed in the hints are clickable – a click inserts `{name}=` (keyword lists, on its own
+  line in the last used keywords field, or the visible one) or `{regex-name}` (placeholder line of the actions) at the
+  cursor of the last used text field. The built-in placeholders of that line (`{subject}`, `{sender}` …) are
+  clickable the same way. Without a text field to insert into, the button briefly flags it.
+
 ## 3.27.1 – 2026-12-14
 - Rule form: the keyword hint below the keywords field now lists all variables of the search regex (not only in the
   collapsed help), and its examples take the variables in turn (1st example the 1st variable, 2nd the 2nd …) instead

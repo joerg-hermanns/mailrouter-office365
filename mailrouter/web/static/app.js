@@ -107,8 +107,46 @@ const MR = (() => {
     document.querySelectorAll('[data-rx-list]').forEach((s) => {
       s.classList.toggle('hidden', !vars.length);
       const out = s.querySelector('.rx-list');
-      if (out) out.innerHTML = vars.map((v) => `<code>{${esc(s.dataset.rxList === 'placeholder' ? 'regex-' + v : v)}}</code>`).join(' ');
+      if (!out) return;
+      const kw = s.dataset.rxList !== 'placeholder';
+      out.innerHTML = vars.map((v) => {
+        const text = kw ? `{${v}}=` : `{regex-${v}}`;
+        const tip = kw ? 'Insert as a keyword at the cursor of the keywords field' : 'Insert at the cursor of the last used text field';
+        return `<button type="button" class="rx-chip rx-ins" data-ins="${esc(text)}" data-kind="${kw ? 'keyword' : 'text'}" title="${tip}">${esc(text)}</button>`;
+      }).join(' ');
     });
+  });
+
+  /* Rule form (3.28): clickable entries in the hints – inserted at the cursor of the last used text field (keywords
+     "{name}=" on their own line, placeholders "{regex-name}" / "{subject}" … anywhere). Without a last field a keyword
+     goes into the visible keywords field. */
+  const insertable = (el) => el && el.matches && el.matches('textarea, input:not([type]), input[type="text"], input[type="email"], input[type="search"], input[type="url"]')
+    && !el.readOnly && !el.disabled && !el.matches('.regex-field, #regex-sample, #regex-sample-subject');
+  const remember = (ev) => { if (insertable(ev.target) && ev.target.closest('form')) window.MR_LAST_FIELD = ev.target; };
+  ['focusin', 'input', 'click', 'keyup'].forEach((t) => document.addEventListener(t, remember));
+  document.addEventListener('mousedown', (ev) => { if (ev.target.closest && ev.target.closest('.rx-ins')) ev.preventDefault(); });
+  document.addEventListener('click', (ev) => {
+    const b = ev.target.closest && ev.target.closest('.rx-ins');
+    if (!b) return;
+    const keyword = b.dataset.kind === 'keyword';
+    let field = insertable(document.activeElement) ? document.activeElement : window.MR_LAST_FIELD;   // focus stays (mousedown)
+    const visible = (el) => el && el.isConnected && el.offsetParent !== null;
+    if (keyword && !(visible(field) && field.tagName === 'TEXTAREA' && (field.name || field.dataset.field) === 'keywords')) {
+      field = [...document.querySelectorAll('textarea[name="keywords"], textarea[data-field="keywords"]')].find(visible) || field;
+    }
+    if (!visible(field) || !insertable(field)) {
+      b.title = 'Click into a text field first – the value is inserted at its cursor';
+      b.classList.add('rx-ins-miss');
+      setTimeout(() => b.classList.remove('rx-ins-miss'), 900);
+      return;
+    }
+    const start = field.selectionStart ?? field.value.length;
+    const end = field.selectionEnd ?? start;
+    const before = field.value.slice(0, start);
+    const nl = keyword && field.tagName === 'TEXTAREA' && before && !before.endsWith('\n') ? '\n' : '';
+    field.focus();
+    field.setRangeText(nl + b.dataset.ins, start, end, 'end');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
   });
 
   /* Rule form (3.25): search regex from the library, an own regex (administrators) or none. A library regex shows its
@@ -559,6 +597,18 @@ const MR = (() => {
         chips.forEach((c) => { c.checked = saved.includes(c.value); });
       }
     } catch (e) { /* storage blocked – show all */ }
+    // 3.28.1: search, state, customer and action filter stay while the tab is open (open a rule, come back – still set)
+    const FKEY = KEY + '.filter';
+    try {
+      const f = JSON.parse(sessionStorage.getItem(FKEY) || 'null');
+      if (f) {
+        search.value = f.search || '';
+        if ([...state.options].some((o) => o.value === f.state)) state.value = f.state;
+        if (customer && [...customer.options].some((o) => o.value === f.customer)) customer.value = f.customer;
+        actChips.forEach((c) => { c.checked = (f.acts || []).includes(c.value); });
+        if (actMode && [...actMode.options].some((o) => o.value === f.actMode)) actMode.value = f.actMode;
+      }
+    } catch (e) { /* storage blocked – start unfiltered */ }
 
     const apply = () => {
       const selected = chips.length ? chips.filter((c) => c.checked).map((c) => c.value) : null;
@@ -617,6 +667,10 @@ const MR = (() => {
       if (chips.length) {
         try { localStorage.setItem(KEY, JSON.stringify(selected)); } catch (e) { /* ignore */ }
       }
+      try {
+        sessionStorage.setItem(FKEY, JSON.stringify({ search: search.value, state: state.value, customer: cust, acts,
+          actMode: actMode ? actMode.value : '' }));
+      } catch (e) { /* ignore */ }
     };
     chips.forEach((c) => c.addEventListener('change', apply));
     search.addEventListener('input', apply);
@@ -848,7 +902,7 @@ const MR = (() => {
       const grid = el('div', 'grid cols2');
       const ta = (label, key, ph) => {
         const l = el('label', null, esc(label));
-        const t = el('textarea'); t.rows = 3; t.placeholder = ph; t.value = (n[key] || []).join('\n');
+        const t = el('textarea'); t.rows = 3; t.placeholder = ph; t.dataset.field = key; t.value = (n[key] || []).join('\n');
         t.addEventListener('input', () => { n[key] = lines(t.value); sync(); });
         l.appendChild(t);
         return l;
