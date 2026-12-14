@@ -1,68 +1,79 @@
 {% extends "base.html" %}
+{% import "_icons.html" as icons %}
 {% block title %}Inbox check{% endblock %}
-{% block scripts %}<script>MR.senderDetails({{ (data.mailbox if data else '')|tojson }});</script>{% endblock %}
-{% block mainclass %}container wide{% endblock %}
+{% block scripts %}<script>MR.senderDetails({{ (data.mailbox if data else '')|tojson }}); MR.tableSearch();</script>{% endblock %}
+{% macro when(v) %}{% set t = v|dt %}<span class="when"><span>{{ t[:10] }}</span><span class="muted">{{ t[11:16] }}</span></span>{% endmacro %}
+{% macro avatar(address, name) %}{% set s = (name or address or '?')|trim %}<span class="mail-avatar" aria-hidden="true">{{ s[:1]|upper }}</span>{% endmacro %}
 {% block content %}
-<div class="page-head">
-  <h1>Inbox check</h1>
-  <form method="get" class="actions">
+<div class="page-head"><h1>Inbox check</h1></div>
+<p class="muted page-lead">The newest mails <strong>currently in the source folder</strong> – Focused and Other – and how MailRouter sees
+  each of them. Mails a rule moved or deleted are under <a href="{{ url_for('messages') }}">Processed mails</a>.</p>
+
+{# 3.31.1: mailbox, number and a quick search in one line #}
+<form method="get" class="card rule-filter">
+  <div class="filter-line">
+    <label class="search-box">{{ icons.icon('search', 16) }}<input type="search" id="inbox-search" data-table-search="#inbox-table" aria-label="Search"
+      placeholder="Search subject, sender, rule …" autocomplete="off"></label>
     {% if all_mailboxes|length > 1 %}
-    <select name="mailbox" onchange="this.form.submit()">
+    <select name="mailbox" aria-label="Mailbox" onchange="this.form.submit()">
       {% for m in all_mailboxes %}<option value="{{ m }}" {{ 'selected' if mailbox and mailbox|lower == m|lower }}>{{ m }}</option>{% endfor %}
     </select>
     {% endif %}
-    <select name="top" onchange="this.form.submit()">
+    <select name="top" aria-label="Number of mails" onchange="this.form.submit()">
       {% for n in (25, 50, 100, 200) %}<option value="{{ n }}" {{ 'selected' if request.args.get('top', '50')|int == n }}>newest {{ n }}</option>{% endfor %}
     </select>
-    <button class="btn">Refresh</button>
-  </form>
-</div>
-<p class="muted">Shows the newest mails <strong>currently in the source folder</strong> – both Focused and Other – and how MailRouter sees each of them.
-  Mails that were moved or deleted by a rule are no longer listed here (see <a href="{{ url_for('messages') }}">Processed mails</a>).</p>
+    <button class="btn">⟳ Refresh</button>
+  </div>
+  {% if data %}
+  <div class="filter-status">
+    {% for (tab, state), n in counts|dictsort %}
+      {% set lab = labels.get(state, (state, 'muted')) %}
+      <button type="button" class="filter-chip state-chip {{ lab[1] }}" data-table-filter="{{ TAB_LABELS.get(tab, '?') }} {{ lab[0] }}"
+              title="Show only these mails">{{ TAB_LABELS.get(tab, '?') }} · {{ lab[0] }} <strong>{{ n }}</strong></button>
+    {% endfor %}
+    <span class="muted small" id="inbox-count">{{ data.rows|length }} mails</span>
+  </div>
+  {% endif %}
+</form>
 
 {% if error %}<div class="flash err">{{ error }}</div>{% endif %}
 
 {% if data %}
-<div class="card">
-  <dl class="kv">
-    <dt>Mailbox</dt><dd>{{ data.mailbox }}</dd>
-    <dt>Source folder</dt><dd>{{ data.folder }}</dd>
-    <dt>Start date</dt><dd>{{ data.since|dt if data.since else 'not set yet (no run so far)' }}
-      <span class="muted small">– mails received earlier are ignored unless {% if is_admin %}you start <a href="{{ url_for('dashboard') }}">⟳ Reprocess inbox</a> on the dashboard{% else %}an administrator starts “Reprocess inbox”{% endif %}</span></dd>
-    {% if data.full_scan %}<dt>Full scan</dt><dd><span class="pill warn">in progress since {{ data.full_scan|dt }}</span></dd>{% endif %}
-  </dl>
-  <div class="chips">
-    {% for (tab, state), n in counts|dictsort %}
-      {% set lab = labels.get(state, (state, 'muted')) %}
-      <span class="pill {{ lab[1] }}">{{ TAB_LABELS.get(tab, '?') }} · {{ lab[0] }}: {{ n }}</span>
-    {% endfor %}
-  </div>
+<div class="card status-band small-band">
+  <span class="sb-item">Mailbox <strong>{{ data.mailbox }}</strong></span>
+  <span class="sb-item">Source folder <strong>{{ data.folder }}</strong></span>
+  <span class="sb-item" title="Mails received earlier are ignored unless {{ 'you start Reprocess inbox (dashboard, ⋯ menu)' if is_admin else 'an administrator starts Reprocess inbox' }}">Start date
+    <strong>{{ data.since|dt if data.since else 'not set yet (no run so far)' }}</strong></span>
+  {% if data.full_scan %}<span class="pill warn">full scan in progress since {{ data.full_scan|dt }}</span>{% endif %}
 </div>
 
 <div class="card flush">
-<table class="table">
-  <thead><tr><th class="fit">Received</th><th class="fit">Tab</th><th>Mail</th><th class="fit">MailRouter state</th><th>Rule</th><th class="fit"></th></tr></thead>
+<table class="table mail-table" id="inbox-table" data-rowmenu>
+  <thead><tr><th class="fit">Received</th><th>Mail</th><th class="fit">Tab</th><th class="fit">MailRouter state</th><th>Rule</th><th class="right fit"></th></tr></thead>
   <tbody>
   {% for r in data.rows %}
     {% set lab = labels.get(r.state, (r.state, 'muted')) %}
-    <tr>
-      <td class="fit small">{{ r.received|dt }}</td>
+    <tr data-filter-key="{{ TAB_LABELS.get(r.tab, '?') if r.tab else '?' }} {{ lab[0] }}">
+      <td class="fit small">{{ when(r.received) }}</td>
+      <td class="main"><div class="mail-cell">{{ avatar(r.sender, r.sender_name) }}<div class="mail-text">
+        <strong class="mail-subject">{{ r.subject or '(no subject)' }}</strong>
+        <span class="small mail-from {{ 'err-text' if not r.sender else 'muted' }}">{{ sender_label(r.sender, r.sender_name) }}
+          {% if r.sender and r.sender_source not in ('from', '') %}<span class="pill muted" title="Graph 'from' had no usable address">via {{ r.sender_source }}</span>{% endif %}</span>
+        {% if r.error %}<div class="err-text small">{{ r.error }}</div>{% endif %}</div></div></td>
       <td class="fit">{% if r.tab %}<span class="pill {{ 'ok' if r.tab == 'focused' else 'muted' }}">{{ TAB_LABELS.get(r.tab, r.tab) }}</span>{% else %}–{% endif %}</td>
-      <td class="main"><strong>{{ r.subject or '(no subject)' }}</strong><br>
-        <span class="small {{ 'err-text' if not r.sender else 'muted' }}">{{ sender_label(r.sender, r.sender_name) }}</span>
-        {% if r.sender and r.sender_source not in ('from', '') %}<span class="pill muted" title="Graph 'from' had no usable address">via {{ r.sender_source }}</span>{% endif %}
-        {% if r.error %}<div class="err-text small">{{ r.error }}</div>{% endif %}</td>
       <td class="fit"><span class="pill {{ lab[1] }}">{{ lab[0] }}</span></td>
-      <td class="small">
-        {% if r.rule %}{{ r.rule }}
-        {% elif r.would_match %}<span class="muted">would match:</span> {{ r.would_match }}
-        {% else %}<span class="muted">– no rule by sender/subject</span>{% endif %}
+      <td class="small route">
+        {% if r.rule %}<span class="route-rule">{{ r.rule }}</span>
+        {% elif r.would_match %}<span class="muted">would match:</span> <span class="route-rule">{{ r.would_match }}</span>
+        {% else %}<span class="muted">no rule by sender / subject</span>{% endif %}
       </td>
-      <td class="right fit"><button type="button" class="btn small ghost" data-sender-details="{{ r.id }}">Sender details</button></td>
+      <td class="right fit"><button type="button" class="icon-btn small" data-keep data-sender-details="{{ r.id }}" title="Sender details"
+        aria-label="Sender details">{{ icons.icon('info', 16) }}</button></td>
     </tr>
   {% else %}
     <tr><td colspan="6" class="empty">The source folder is empty.</td></tr>
   {% endfor %}
+    <tr class="filter-empty hidden"><td colspan="6" class="empty">No mail matches the search.</td></tr>
   </tbody>
 </table>
 </div>

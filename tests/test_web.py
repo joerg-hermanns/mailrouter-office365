@@ -265,6 +265,7 @@ def test_inbox_check_page(tmp_path, monkeypatch):
     assert "Newsletter" in html and "Hello" in html
     assert "Other" in html and "Focused" in html
     assert "Ignored – received before start date" in html and "Not processed yet" in html
+    assert 'id="inbox-table" data-rowmenu' in html and 'data-table-search="#inbox-table"' in html
 
 
 # ------------------------------------------------- mailbox is required per rule (v2.1)

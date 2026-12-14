@@ -2,6 +2,14 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 3.31.1 – 2026-12-14
+- *Processed mails* in the new look: search, state and mailbox in one filter line (state and mailbox apply at once),
+  the active filters as removable chips, rows with the sender's initial, date and time on two lines, rule and target
+  folder in one column. *Open ↗* stays in the row, *Link test* and *Process again* are in its **⋯** menu.
+- *Inbox check* in the new look: mailbox, number of mails and *Refresh* in the filter line, plus a quick search over the
+  listed mails; the counts per tab and state are chips that show only those mails when clicked (click again for all).
+  Mailbox, source folder and start date in one line; *Sender details* is the **i** button of each row.
+
 ## 3.31.0 – 2026-12-14
 **New look, step 3: settings, dashboard and all other pages**
 - Settings: the sections (*General*, *Processing*, *Notifications*, *Reminder defaults*, *Monitoring*, *Message Router*,

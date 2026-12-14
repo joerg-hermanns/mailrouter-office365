@@ -1481,7 +1481,7 @@ const MR = (() => {
         const holder = cell.children.length === 1 && cell.firstElementChild.matches('div, span') ? cell.firstElementChild : cell;
         const items = [...holder.children].filter((el) => el.matches('form, a, button'));
         const ctl = (el) => (el.matches('form') ? el.querySelector('button, [type=submit]') : el);
-        const keep = items.filter((el) => { const c = ctl(el); return c && c.classList.contains('primary'); });
+        const keep = items.filter((el) => { const c = ctl(el); return c && (c.classList.contains('primary') || el.hasAttribute('data-keep') || c.hasAttribute('data-keep')); });
         const move = items.filter((el) => !keep.includes(el) && ctl(el));
         if (!move.length) return;
         cell.classList.add('row-actions');
@@ -1504,6 +1504,36 @@ const MR = (() => {
         });
         holder.appendChild(det);
       });
+    });
+  }
+
+  /* 3.31.1: quick search in a table on the page (inbox check) – hides rows that don't contain all words;
+     the state chips above it filter by "tab state" (a second click shows all again) */
+  function tableSearch() {
+    document.querySelectorAll('input[data-table-search]').forEach((input) => {
+      const table = document.querySelector(input.dataset.tableSearch);
+      if (!table) return;
+      const rows = [...table.querySelectorAll('tbody > tr[data-filter-key]')];
+      const empty = table.querySelector('tr.filter-empty');
+      const count = document.getElementById('inbox-count');
+      const chips = [...document.querySelectorAll('[data-table-filter]')];
+      let key = '';
+      const apply = () => {
+        const words = input.value.toLowerCase().split(/\s+/).filter(Boolean);
+        let shown = 0;
+        rows.forEach((tr) => {
+          const text = tr.textContent.toLowerCase();
+          const ok = words.every((w) => text.includes(w)) && (!key || tr.dataset.filterKey === key);
+          tr.classList.toggle('hidden', !ok);
+          if (ok) shown += 1;
+        });
+        if (empty) empty.classList.toggle('hidden', shown > 0 || !rows.length);
+        if (count) count.textContent = shown === rows.length ? `${rows.length} mails` : `${shown} of ${rows.length} mails shown`;
+        chips.forEach((c) => c.classList.toggle('on', c.dataset.tableFilter === key));
+      };
+      input.addEventListener('input', apply);
+      input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') ev.preventDefault(); });
+      chips.forEach((c) => c.addEventListener('click', () => { key = key === c.dataset.tableFilter ? '' : c.dataset.tableFilter; apply(); }));
     });
   }
 
@@ -1726,7 +1756,7 @@ const MR = (() => {
   dashIdle();
 
   return { senderDetails, pollStatus, ruleForm, folderPickers, loadFolders, ruleTest, logViewer, settingsPage,
-           ruleFilter, regexTest, regexFile, reminderForm, templateForm, visibilityUsers, conditionEditor, executorsPage, executorForm };
+           ruleFilter, regexTest, regexFile, reminderForm, templateForm, visibilityUsers, conditionEditor, executorsPage, executorForm, tableSearch };
 })();
 
 /* clickable placeholders: insert "{name}" etc. at the cursor position of the field they belong to */

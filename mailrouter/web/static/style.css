@@ -628,3 +628,25 @@ dialog .actions.right, dialog .form-actions { border-top: 1px solid var(--line);
 /* empty states */
 .empty-state { text-align: center; padding: 28px 16px; color: var(--muted); }
 .empty-state .btn { margin-top: 10px; }
+
+/* 3.31.1: processed mails and inbox check */
+.when { display: flex; flex-direction: column; line-height: 1.35; white-space: nowrap; }
+.mail-cell { display: flex; gap: 12px; align-items: flex-start; min-width: 0; }
+.mail-avatar { flex: none; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; font-weight: 600; font-size: 13px;
+  background: color-mix(in srgb, var(--primary) 12%, transparent); color: var(--primary); }
+.mail-text { display: flex; flex-direction: column; min-width: 0; }
+.mail-subject { font-weight: 600; overflow-wrap: anywhere; }
+.mail-from { overflow-wrap: anywhere; }
+.mail-table td.route { min-width: 140px; }
+.route-rule { display: block; font-weight: 500; color: var(--text); }
+.route-target { display: block; overflow-wrap: anywhere; }
+.mail-table tbody tr:hover { background: color-mix(in srgb, var(--primary) 3%, transparent); }
+a.filter-chip, .filter-chip a { color: inherit; text-decoration: none; }
+.filter-chip a { width: 20px; height: 20px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 14px; }
+.filter-chip a:hover { background: color-mix(in srgb, var(--primary) 18%, transparent); }
+button.state-chip { border: 1px solid var(--line); background: var(--card); color: var(--text); padding: 3px 10px; cursor: pointer; font: inherit; font-size: 12.5px; gap: 6px; }
+button.state-chip.ok strong { color: var(--ok); } button.state-chip.warn strong { color: var(--warn); } button.state-chip.err strong { color: var(--err); }
+button.state-chip.on { border-color: var(--primary); background: color-mix(in srgb, var(--primary) 11%, transparent); color: var(--primary); }
+.status-band.small-band { padding: 10px 20px; }
+.pager { display: flex; align-items: center; justify-content: center; gap: 14px; margin: 6px 0 20px; }
+.pager [aria-disabled] { opacity: .45; pointer-events: none; }
