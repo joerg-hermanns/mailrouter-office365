@@ -1,28 +1,34 @@
 {% extends "base.html" %}
 {% import "_reprocess.html" as reprocess with context %}
+{% import "_icons.html" as icons %}
 {% block title %}Dashboard{% endblock %}
 {% block content %}
 <div class="page-head">
   <h1>Dashboard</h1>
   <div class="actions">
-    <form method="post" action="{{ url_for('run') }}">
-      <input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="dry_run" value="1">
-      <button class="btn" title="Read the mailboxes and show what would happen – no actions, nothing is moved">Dry run</button>
+    <form method="post" action="{{ url_for('pause') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      <input type="hidden" name="paused" value="{{ '0' if status.paused else '1' }}">
+      <button class="btn {{ 'primary' if status.paused else '' }}">{{ 'Resume' if status.paused else 'Pause' }}</button>
     </form>
     <form method="post" action="{{ url_for('run') }}">
       <input type="hidden" name="_csrf" value="{{ csrf }}">
       <button class="btn primary">Run now</button>
     </form>
-    <form method="post" action="{{ url_for('folders_refresh') }}">
-      <input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="next" value="{{ url_for('dashboard') }}">
-      <button class="btn ghost" title="Read the folders of all mailboxes again (e.g. after creating new folders in Outlook)">↻ Reload folders</button>
-    </form>
-    {{ reprocess.button() }}
-    <form method="post" action="{{ url_for('pause') }}">
-      <input type="hidden" name="_csrf" value="{{ csrf }}">
-      <input type="hidden" name="paused" value="{{ '0' if status.paused else '1' }}">
-      <button class="btn {{ 'primary' if status.paused else 'ghost' }}">{{ 'Resume' if status.paused else 'Pause' }}</button>
-    </form>
+    <details class="menu-more">
+      <summary class="icon-btn" aria-label="More actions" title="More actions">{{ icons.icon('more') }}</summary>
+      <div class="menu-pop right">
+        <form method="post" action="{{ url_for('run') }}">
+          <input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="dry_run" value="1">
+          <button class="btn" title="Read the mailboxes and show what would happen – no actions, nothing is moved">Dry run</button>
+        </form>
+        <form method="post" action="{{ url_for('folders_refresh') }}">
+          <input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="next" value="{{ url_for('dashboard') }}">
+          <button class="btn" title="Read the folders of all mailboxes again (e.g. after creating new folders in Outlook)">↻ Reload folders</button>
+        </form>
+        {{ reprocess.button() }}
+      </div>
+    </details>
   </div>
 </div>
 

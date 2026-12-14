@@ -2,6 +2,19 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 3.29.0 – 2026-12-14
+**New look, step 1: side menu and slim top bar**
+- The menu is now a side menu on the left, grouped (Mail-Rules, Mail-Reminders, App-Settings) and with an icon per
+  page; the current page is highlighted. On small screens it is hidden and opens with ☰ (closes with a click beside
+  it or Escape).
+- Slim top bar: page title, state of the background service for administrators (*Active · next run …*, *Paused*,
+  *Service stopped* – a click opens the dashboard), appearance button and a user menu (*Change password*, *Log out*).
+- Fewer buttons in the page heads: on the rules page *Simulate* and *+ New rule* stay, *History*, *Export*, *Import*,
+  *Reload folders* and *Reprocess inbox* moved into a **⋯** menu; on the dashboard *Pause* and *Run now* stay, *Dry run*,
+  *Reload folders* and *Reprocess inbox* moved into **⋯**.
+- Small polish: rounder cards, larger page headings, more space around the content. The version is shown below the
+  name in the side menu (the footer is only on the login page now).
+
 ## 3.28.1 – 2026-12-14
 - Rules and reminders list: the filter (search text, state / tag, customer, actions and any / all) stays when a rule is
   opened and you come back – kept for the browser tab, like the mailbox selection already was.

@@ -596,22 +596,22 @@ def test_default_template_is_chosen_in_settings(app, tmp_path):
     assert pu.post("/settings/reminder-template", data={"_csrf": pu.csrf, "template_id": ""}).status_code == 403
 
 
-# --------------------------------------------------------------- top menu
+# --------------------------------------------------------------- side menu (top menu before 3.29)
 def test_menu_structure_per_role(app):
     admin = login(app, "admin", "secret")
     nav = re.search(r"<nav>(.*?)</nav>", admin.get("/reminders").get_data(as_text=True), re.S).group(1)
-    labels = re.findall(r'>([A-Z][A-Za-z -]+?)(?: <span class="caret">|</a>)', nav)
+    labels = re.findall(r'>([A-Z][A-Za-z -]+?)</(?:a|div)>', nav)
     assert labels == ["Dashboard", "Mail-Rules", "Rules", "Processed mails", "Inbox check", "Regex library", "Clean-up",
                       "Mail-Reminders", "Reminders", "Templates", "Customers", "Mail recipients", "App-Settings",
                       "Settings", "Logs", "Users", "Access", "Executors"]
     # the group of the current page is highlighted
     nav = re.search(r"<nav>(.*?)</nav>", admin.get("/messages").get_data(as_text=True), re.S).group(1)
-    assert 'class="nav-parent active"' in nav and nav.count("nav-parent active") == 1
+    assert nav.count("nav-section active") == 1 and nav.count("nav-item active") == 1   # 3.29: side menu
 
     make_user(admin, "ro", "readonly", ["a@x.de"])
     ro = login(app, "ro", "password1")
     nav = re.search(r"<nav>(.*?)</nav>", ro.get("/reminders").get_data(as_text=True), re.S).group(1)
-    labels = re.findall(r'>([A-Z][A-Za-z -]+?)(?: <span class="caret">|</a>)', nav)
+    labels = re.findall(r'>([A-Z][A-Za-z -]+?)</(?:a|div)>', nav)
     assert labels == ["Mail-Rules", "Rules", "Processed mails", "Inbox check", "Mail-Reminders", "Reminders",
                       "App-Settings", "Logs"]
 

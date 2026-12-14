@@ -10,61 +10,69 @@
   {% if favicon_v %}<link rel="icon" href="{{ url_for('branding_file', kind='favicon', v=favicon_v) }}">{% else %}
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%232563eb'/><path d='M7 10h18v12H7z' fill='none' stroke='white' stroke-width='2'/><path d='M7 10l9 7 9-7' fill='none' stroke='white' stroke-width='2'/></svg>">{% endif %}
 </head>
-<body>
+<body class="{{ 'with-sidebar' if user }}">
+{% import "_icons.html" as icons %}
+<div class="{{ 'shell' if user }}">
+{% if user %}
+{# 3.29: side menu instead of the top menu bar – grouped, with icons; on small screens it slides in (☰) #}
+<aside class="sidebar" id="sidebar" aria-label="Main menu">
+  <a class="brand" href="{{ url_for('dashboard') if is_admin else url_for('rules_list') }}">{% include "_brand_logo.html" %}
+    <span class="brand-text"><strong>{{ app_name }}</strong><small title="Build {{ build }}">MailRouter {{ version }}</small></span></a>
+  {% set ep = request.endpoint or '' %}
+  {% set on_rules, on_msgs, on_inbox = ep.startswith('rule'), ep.startswith('message'), ep == 'inbox' %}
+  {% set on_settings, on_logs = ep.startswith('settings'), ep.startswith('log') and ep != 'logout' %}
+  {% set on_users, on_access = ep.startswith('user'), ep.startswith('access') %}
+  {% set on_exec = ep.startswith('executor') %}
+  {% set on_rem, on_tpl, on_cust = ep.startswith('reminder'), ep.startswith('tpl'), ep.startswith('cust') %}
+  {% set on_rcpt = ep.startswith('rcpt') %}
+  <nav>
+    {% if is_admin %}<a href="{{ url_for('dashboard') }}" class="nav-item {{ 'active' if ep == 'dashboard' }}">{{ icons.icon('dashboard') }}Dashboard</a>{% endif %}
+    <div class="nav-section {{ 'active' if on_rules or on_msgs or on_inbox or ep.startswith('regex') }}">Mail-Rules</div>
+    <a href="{{ url_for('rules_list') }}" class="nav-item {{ 'active' if on_rules }}">{{ icons.icon('rules') }}Rules</a>
+    <a href="{{ url_for('messages') }}" class="nav-item {{ 'active' if on_msgs }}">{{ icons.icon('mails') }}Processed mails</a>
+    <a href="{{ url_for('inbox') }}" class="nav-item {{ 'active' if on_inbox }}">{{ icons.icon('inbox') }}Inbox check</a>
+    {% if is_admin %}<a href="{{ url_for('regex_list') }}" class="nav-item {{ 'active' if ep.startswith('regex') }}">{{ icons.icon('regex') }}Regex library</a>
+    <a href="{{ url_for('cleanup_page') }}" class="nav-item {{ 'active' if ep.startswith('cleanup') }}">{{ icons.icon('cleanup') }}Clean-up</a>{% endif %}
+    <div class="nav-section {{ 'active' if on_rem or on_tpl or on_cust or on_rcpt }}">Mail-Reminders</div>
+    <a href="{{ url_for('reminders_page') }}" class="nav-item {{ 'active' if on_rem }}">{{ icons.icon('reminders') }}Reminders</a>
+    {% if can_write %}<a href="{{ url_for('tpl_list') }}" class="nav-item {{ 'active' if on_tpl }}">{{ icons.icon('templates') }}Templates</a>{% endif %}
+    {% if is_admin %}<a href="{{ url_for('cust_list') }}" class="nav-item {{ 'active' if on_cust }}">{{ icons.icon('customers') }}Customers</a>
+    <a href="{{ url_for('rcpt_list') }}" class="nav-item {{ 'active' if on_rcpt }}">{{ icons.icon('recipients') }}Mail recipients</a>{% endif %}
+    <div class="nav-section {{ 'active' if on_settings or on_logs or on_users or on_access or on_exec }}">App-Settings</div>
+    {% if is_admin %}<a href="{{ url_for('settings') }}" class="nav-item {{ 'active' if on_settings }}">{{ icons.icon('settings') }}Settings</a>{% endif %}
+    <a href="{{ url_for('logs') }}" class="nav-item {{ 'active' if on_logs }}">{{ icons.icon('logs') }}Logs</a>
+    {% if is_admin %}<a href="{{ url_for('users_list') }}" class="nav-item {{ 'active' if on_users }}">{{ icons.icon('users') }}Users</a>
+    <a href="{{ url_for('access_page') }}" class="nav-item {{ 'active' if on_access }}">{{ icons.icon('access') }}Access</a>
+    <a href="{{ url_for('executors_list') }}" class="nav-item {{ 'active' if on_exec }}">{{ icons.icon('executors') }}Executors</a>{% endif %}
+  </nav>
+</aside>
+<div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+{% endif %}
+<div class="{{ 'shell-main' if user }}">
 {% if user %}
 <header class="topbar">
-  <div class="brand">{% include "_brand_logo.html" %} {{ app_name }}</div>
-  <nav>
-    {% set ep = request.endpoint or '' %}
-    {% set on_rules, on_msgs, on_inbox = ep.startswith('rule'), ep.startswith('message'), ep == 'inbox' %}
-    {% set on_settings, on_logs = ep.startswith('settings'), ep.startswith('log') and ep != 'logout' %}
-    {% set on_users, on_access = ep.startswith('user'), ep.startswith('access') %}
-    {% set on_exec = ep.startswith('executor') %}
-    {% if is_admin %}<a href="{{ url_for('dashboard') }}" class="{{ 'active' if ep == 'dashboard' }}">Dashboard</a>{% endif %}
-    <div class="nav-group">
-      <button type="button" class="nav-parent {{ 'active' if on_rules or on_msgs or on_inbox or ep.startswith('regex') }}" aria-haspopup="true" aria-expanded="false">Mail-Rules <span class="caret">▾</span></button>
-      <div class="nav-menu">
-        <a href="{{ url_for('rules_list') }}" class="{{ 'active' if on_rules }}">Rules</a>
-        <a href="{{ url_for('messages') }}" class="{{ 'active' if on_msgs }}">Processed mails</a>
-        <a href="{{ url_for('inbox') }}" class="{{ 'active' if on_inbox }}">Inbox check</a>
-        {% if is_admin %}<a href="{{ url_for('regex_list') }}" class="{{ 'active' if ep.startswith('regex') }}">Regex library</a>{% endif %}
-      </div>
-    </div>
-    {% if is_admin %}<a href="{{ url_for('cleanup_page') }}" class="{{ 'active' if ep.startswith('cleanup') }}">Clean-up</a>{% endif %}
-    {% set on_rem, on_tpl, on_cust = ep.startswith('reminder'), ep.startswith('tpl'), ep.startswith('cust') %}
-    {% set on_rcpt = ep.startswith('rcpt') %}
-    <div class="nav-group">
-      <button type="button" class="nav-parent {{ 'active' if on_rem or on_tpl or on_cust or on_rcpt }}" aria-haspopup="true" aria-expanded="false">Mail-Reminders <span class="caret">▾</span></button>
-      <div class="nav-menu">
-        <a href="{{ url_for('reminders_page') }}" class="{{ 'active' if on_rem }}">Reminders</a>
-        {% if can_write %}<a href="{{ url_for('tpl_list') }}" class="{{ 'active' if on_tpl }}">Templates</a>{% endif %}
-        {% if is_admin %}<a href="{{ url_for('cust_list') }}" class="{{ 'active' if on_cust }}">Customers</a>
-        <a href="{{ url_for('rcpt_list') }}" class="{{ 'active' if on_rcpt }}">Mail recipients</a>{% endif %}
-      </div>
-    </div>
-    <div class="nav-group">
-      <button type="button" class="nav-parent {{ 'active' if on_settings or on_logs or on_users or on_access or on_exec }}" aria-haspopup="true" aria-expanded="false">App-Settings <span class="caret">▾</span></button>
-      <div class="nav-menu">
-        {% if is_admin %}<a href="{{ url_for('settings') }}" class="{{ 'active' if on_settings }}">Settings</a>{% endif %}
-        <a href="{{ url_for('logs') }}" class="{{ 'active' if on_logs }}">Logs</a>
-        {% if is_admin %}<a href="{{ url_for('users_list') }}" class="{{ 'active' if on_users }}">Users</a>
-        <a href="{{ url_for('access_page') }}" class="{{ 'active' if on_access }}">Access</a>
-        <a href="{{ url_for('executors_list') }}" class="{{ 'active' if on_exec }}">Executors</a>{% endif %}
-      </div>
-    </div>
-  </nav>
+  <button type="button" class="icon-btn nav-toggle" id="nav-toggle" aria-label="Open the menu" aria-controls="sidebar" aria-expanded="false">{{ icons.icon('menu') }}</button>
+  <div class="topbar-title">{{ self.title() }}</div>
+  {% if svc %}
+  <a class="svc-pill {{ svc.cls }}" href="{{ url_for('dashboard') }}" title="Background service – open the dashboard"><span class="dot"></span>{{ svc.text }}</a>
+  {% endif %}
   {% set next_theme = {'auto': 'light', 'light': 'dark', 'dark': 'auto'}[theme] %}
   <form method="post" action="{{ url_for('set_theme') }}" id="theme-form" class="theme-form">
     <input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="theme" value="{{ next_theme }}">
     <input type="hidden" name="next" value="{{ request.full_path if request.method == 'GET' else request.path }}">
-    <button class="btn ghost small theme-btn" title="Appearance: {{ THEMES[theme] }} – click to switch (automatic → light → dark)">
-      <span class="t-auto">◐ Auto</span><span class="t-light">☀ Light</span><span class="t-dark">☾ Dark</span></button>
+    <button class="icon-btn theme-btn" title="Appearance: {{ THEMES[theme] }} – click to switch (automatic → light → dark)" aria-label="Switch appearance">
+      <span class="t-auto">{{ icons.icon('auto') }}</span><span class="t-light">{{ icons.icon('sun') }}</span><span class="t-dark">{{ icons.icon('moon') }}</span></button>
   </form>
-  <form method="post" action="{{ url_for('logout') }}" class="logout">
-    <input type="hidden" name="_csrf" value="{{ csrf }}">
-    <a class="muted" href="{{ url_for('account') }}" title="{{ ROLES.get(cu.role, cu.role) }} – change password">{{ user }}{% if not is_admin %} <span class="pill muted">{{ ROLES.get(cu.role, cu.role) }}</span>{% endif %}</a>
-    <button class="btn ghost small">Log out</button>
-  </form>
+  <details class="menu-more user-menu">
+    <summary class="user-btn" title="{{ ROLES.get(cu.role, cu.role) }}"><span class="avatar" aria-hidden="true">{{ (user or '?')[:1]|upper }}</span><span class="user-name">{{ user }}</span>{% if not is_admin %} <span class="pill muted">{{ ROLES.get(cu.role, cu.role) }}</span>{% endif %}{{ icons.icon('chevron', 14) }}</summary>
+    <div class="menu-pop right">
+      <a class="menu-item" href="{{ url_for('account') }}">Change password</a>
+      <form method="post" action="{{ url_for('logout') }}" class="logout">
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <button class="menu-item">Log out</button>
+      </form>
+    </div>
+  </details>
 </header>
 {% endif %}
 <main class="{% block mainclass %}container{% endblock %}">
@@ -76,7 +84,9 @@
   {% endwith %}
   {% block content %}{% endblock %}
 </main>
-<footer class="footer muted"><span title="Build {{ build }}">{{ app_name }} {{ version }}</span>{% if app_name != 'MailRouter' %} · MailRouter{% endif %}</footer>
+{% if not user %}<footer class="footer muted"><span title="Build {{ build }}">{{ app_name }} {{ version }}</span>{% if app_name != 'MailRouter' %} · MailRouter{% endif %}</footer>{% endif %}
+</div>
+</div>
 <script src="{{ url_for('static', filename='app.js', v=version) }}"></script>
 {% block scripts %}{% endblock %}
 </body>

@@ -416,7 +416,8 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                 "theme": cu["theme"] if cu else "auto", "THEMES": THEMES, "app_name": app_name(),
                 "logo_v": branding.version_tag("logo"), "favicon_v": branding.version_tag("favicon"),
                 "mailbox_no": mailbox_numbers() if cu else {},
-                "numbering_of": start_step}
+                "numbering_of": start_step,
+                "svc": service_pill() if cu and is_admin() else None}
 
     @app.route("/branding/<kind>")
     def branding_file(kind: str):
@@ -562,6 +563,18 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
             "last_error": last.error if last else None,
             "cleanup_busy": bool(s and s.cleanup_busy),
         }
+
+    def service_pill() -> dict:
+        """Top bar (3.29): state of the background service in a few words, for administrators."""
+        s = worker.status if worker else None
+        if config_error or not s or not s.running:
+            return {"cls": "err", "text": "Service stopped"}
+        if getattr(s, "paused", False):
+            return {"cls": "warn", "text": "Paused"}
+        if getattr(s, "busy", False):
+            return {"cls": "ok", "text": "Running now …"}
+        nxt = _fmt_dt(s.next_run) if getattr(s, "next_run", None) else ""
+        return {"cls": "ok", "text": f"Active · next run {nxt[11:16]}" if len(nxt) >= 16 else "Active"}
 
     def reprocess_ctx(back: str) -> dict:
         """Template values for "Reprocess inbox" (dashboard + rules page): active mailboxes, running scans."""

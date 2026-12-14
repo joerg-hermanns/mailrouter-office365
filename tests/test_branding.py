@@ -59,7 +59,8 @@ def test_name_is_configurable_and_used_everywhere(app, tmp_path):
     assert save(admin, app_name="  ACME   Mail  ").status_code == 302
     assert json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))["app_name"] == "ACME Mail"
     page = admin.get("/").get_data(as_text=True)
-    assert "· ACME Mail</title>" in page and f"ACME Mail {__version__}" in page        # title and footer
+    assert "· ACME Mail</title>" in page and "<strong>ACME Mail</strong>" in page      # title and side menu
+    assert f"MailRouter {__version__}" in page                                          # version below the name
     assert "ACME Mail" in app.test_client().get("/login").get_data(as_text=True)
     # placeholders: reminders (subject and text) and rule actions
     e = entry(subject="{appinstance}: {name}", body="Gesendet von {appinstance}")

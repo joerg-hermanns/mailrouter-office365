@@ -1288,30 +1288,34 @@ const MR = (() => {
   }
   themeToggle();
 
-  /* top menu groups: click/tap toggles, Escape or a click outside closes (hover works via CSS) */
+  /* 3.29: side menu – ☰ opens it on small screens (backdrop, Escape or a link closes it); "⋯" and user menus
+     (<details class="menu-more">) close on a click outside, on Escape and when another one opens */
   function navMenus() {
-    const groups = [...document.querySelectorAll('.nav-group')];
-    const setOpen = (g, open) => {
-      g.classList.toggle('open', open);
-      g.classList.toggle('closed', !open && g.contains(document.activeElement));   // close although focused
-      g.querySelector('.nav-parent').setAttribute('aria-expanded', open ? 'true' : 'false');
+    const toggle = document.getElementById('nav-toggle');
+    const setNav = (open) => {
+      document.body.classList.toggle('nav-open', open);
+      if (toggle) toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
     };
-    groups.forEach((g) => {
-      g.querySelector('.nav-parent').addEventListener('click', (ev) => {
-        ev.stopPropagation();
-        const open = !g.classList.contains('open');
-        groups.forEach((o) => { if (o !== g) setOpen(o, false); });
-        setOpen(g, open);
-      });
-      g.addEventListener('mouseleave', () => g.classList.remove('closed'));
-      g.addEventListener('focusout', () => setTimeout(() => {
-        if (!g.contains(document.activeElement)) { g.classList.remove('open', 'closed'); }
-      }, 0));
+    if (toggle) toggle.addEventListener('click', () => setNav(!document.body.classList.contains('nav-open')));
+    const backdrop = document.getElementById('sidebar-backdrop');
+    if (backdrop) backdrop.addEventListener('click', () => setNav(false));
+    const menus = () => [...document.querySelectorAll('details.menu-more[open]')];
+    document.addEventListener('click', (ev) => {
+      menus().forEach((d) => { if (!d.contains(ev.target)) d.open = false; });
     });
-    document.addEventListener('click', () => groups.forEach((g) => setOpen(g, false)));
+    document.addEventListener('toggle', (ev) => {
+      const d = ev.target;
+      if (d.matches && d.matches('details.menu-more') && d.open) menus().forEach((o) => { if (o !== d) o.open = false; });
+    }, true);
     document.addEventListener('keydown', (ev) => {
-      if (ev.key === 'Escape') groups.forEach((g) => { if (g.classList.contains('open') || g.contains(document.activeElement)) { setOpen(g, false); g.querySelector('.nav-parent').blur(); } });
+      if (ev.key !== 'Escape') return;
+      menus().forEach((d) => { d.open = false; d.querySelector('summary').focus(); });
+      setNav(false);
     });
+    /* a menu entry that opens a dialog: close the menu first */
+    document.querySelectorAll('.menu-pop button[onclick]').forEach((b) => b.addEventListener('click', () => {
+      const d = b.closest('details'); if (d) d.open = false;
+    }));
   }
   /* Executors: connection test – result as HTML (version, allowed commands) */
   function execResult(r) {
