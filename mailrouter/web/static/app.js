@@ -187,20 +187,20 @@ const MR = (() => {
     update();
   }
 
-  /* Rule form: the settings of the chosen actions as tabs – one per action (its own recipients / subject / message
-     and its limit). Filled fields no chosen action needs stay reachable under "not used". */
+  /* Rule form (3.30): the settings of each chosen action open right below its card (its own recipients / subject /
+     message and its limit). Filled fields no chosen action needs stay reachable under "Not used". */
   function actionTabs(boxes) {
-    const wrap = document.getElementById('action-tabs');
     const pool = document.getElementById('field-pool');
-    if (!wrap || !pool) { const f = () => {}; f.show = f; return f; }
-    const bar = wrap.querySelector('.act-tab-bar');
-    const panel = wrap.querySelector('.act-tab-panel');
+    if (!pool) { const f = () => {}; f.show = f; return f; }
     const limitPool = document.getElementById('limit-pool');
+    const orphanBox = document.getElementById('action-orphans');
+    const orphanPanel = orphanBox && orphanBox.querySelector('.action-panel');
     const els = {};
     pool.querySelectorAll(':scope > [data-field]').forEach((el) => { els[el.dataset.field] = el; });
     const limits = {};
     document.querySelectorAll('[data-limit-action]').forEach((el) => { limits[el.dataset.limitAction] = el; });
-    let active = null;
+    const panels = {};
+    document.querySelectorAll('.action-panel[data-panel-for]').forEach((el) => { panels[el.dataset.panelFor] = el; });
     const filled = (el) => {
       const inp = el.querySelector('input:not([type=hidden]),textarea');
       if (!inp) return false;
@@ -219,46 +219,36 @@ const MR = (() => {
       const fieldsOf = (b) => b.dataset.fields.split(',').filter(Boolean);
       const users = {};
       chosen.forEach((b) => fieldsOf(b).forEach((f) => { (users[f] = users[f] || []).push(b.value); }));
-      const list = chosen.filter((b) => fieldsOf(b).length || limits[b.value])
-        .map((b) => ({ key: b.value, label: b.value, fields: fieldsOf(b), limit: limits[b.value] }));
+      const focused = document.activeElement;
+      Object.values(els).forEach((el) => { if (el.parentElement !== pool) pool.appendChild(el); });
+      Object.values(limits).forEach((el) => { if (limitPool && el.parentElement !== limitPool) limitPool.appendChild(el); });
+      const placed = new Set();
+      Object.entries(panels).forEach(([key, panel]) => {
+        const b = boxes.find((x) => x.value === key);
+        const on = !!(b && b.checked);
+        let any = false;
+        if (on) {
+          fieldsOf(b).forEach((f) => {
+            const el = els[f];
+            if (!el || placed.has(f)) return;
+            placed.add(f);
+            panel.appendChild(el);
+            any = true;
+            const others = (users[f] || []).filter((x) => x !== key);
+            note(el, others.length ? `also used by ${others.join(', ')} – one value for all of them` : '');
+          });
+          if (limits[key]) { panel.appendChild(limits[key]); any = true; }
+        }
+        panel.classList.toggle('hidden', !any);
+      });
       const orphans = Object.keys(els).filter((f) => !users[f] && filled(els[f]));
-      if (orphans.length) list.push({ key: '_other', label: 'not used', fields: orphans });
-      if (!list.some((x) => x.key === active)) active = list.length ? list[0].key : null;
-      wrap.classList.toggle('hidden', !list.length);
-      bar.innerHTML = '';
-      list.forEach((x) => {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'act-tab' + (x.key === active ? ' current' : '') + (x.key === '_other' ? ' other' : '');
-        btn.setAttribute('role', 'tab');
-        btn.setAttribute('aria-selected', x.key === active ? 'true' : 'false');
-        btn.textContent = x.label;
-        const limitOn = x.limit && x.limit.querySelector('input[type=checkbox]').checked;
-        if (limitOn) btn.insertAdjacentHTML('beforeend', ' <span class="act-tab-badge" title="limit switched on">⏸</span>');
-        btn.addEventListener('click', () => { active = x.key; render(); });
-        bar.appendChild(btn);
-      });
-      Object.values(els).forEach((el) => pool.appendChild(el));               // everything back, then the open tab
-      Object.values(limits).forEach((el) => limitPool.appendChild(el));
-      panel.querySelectorAll('.act-tab-hint').forEach((el) => el.remove());
-      const cur = list.find((x) => x.key === active);
-      if (!cur) return;
-      if (cur.key === '_other') {
-        panel.insertAdjacentHTML('beforeend', '<p class="act-tab-hint span2 small muted">These fields are filled, but no '
-          + 'chosen action uses them – they are saved anyway. Empty them if they are not needed any more.</p>');
+      if (orphanBox) {
+        orphans.forEach((f) => { orphanPanel.appendChild(els[f]); note(els[f], ''); });
+        orphanBox.classList.toggle('hidden', !orphans.length);
       }
-      cur.fields.forEach((f) => {
-        const el = els[f];
-        if (!el) return;
-        panel.appendChild(el);
-        const others = (users[f] || []).filter((a) => a !== cur.key);
-        note(el, cur.key.startsWith('_') || !others.length ? ''
-          : `also used by ${others.join(', ')} – one value for all of them`);
-      });
-      if (cur.limit) panel.appendChild(cur.limit);
+      if (focused && focused.isConnected && document.activeElement !== focused) focused.focus();
     };
-    render.show = (key) => { active = key; };
-    wrap.addEventListener('change', (e) => { if (e.target.name && e.target.name.startsWith('limit_')) render(); });
+    render.show = () => {};
     return render;
   }
 
@@ -666,6 +656,48 @@ const MR = (() => {
       if (newLink) newLink.href = newLink.dataset.base + (selected && selected.length === 1 ? `?mailbox=${encodeURIComponent(selected[0])}` : '');
       if (chips.length) {
         try { localStorage.setItem(KEY, JSON.stringify(selected)); } catch (e) { /* ignore */ }
+      }
+      // 3.30: counts on the drop-downs and the active filters as removable chips
+      const mbxCount = document.getElementById('mbx-count');
+      if (mbxCount) mbxCount.textContent = selected && selected.length < chips.length ? `${selected.length}/${chips.length}` : '';
+      const actCount = document.getElementById('act-count');
+      if (actCount) actCount.textContent = acts.length ? String(acts.length) : '';
+      const chipBox = document.getElementById('filter-chips');
+      if (chipBox) {
+        const list = [];
+        if (search.value.trim()) list.push([`“${search.value.trim()}”`, () => { search.value = ''; }]);
+        if (want) list.push([state.selectedOptions[0].textContent, () => { state.value = ''; }]);
+        if (cust) list.push([customer.selectedOptions[0].textContent, () => { customer.value = ''; }]);
+        if (selected && selected.length < chips.length) {
+          chips.filter((c) => c.checked).forEach((c) => list.push([c.value || 'no mailbox', () => { c.checked = false; }]));
+          if (!selected.length) list.push(['no mailbox', () => { chips.forEach((c) => { c.checked = true; }); }]);
+        }
+        actChips.filter((c) => c.checked).forEach((c) => list.push([(c.closest('label').querySelector('.grow') || c.closest('label')).textContent.trim(), () => { c.checked = false; }]));
+        chipBox.innerHTML = '';
+        list.forEach(([label, clear]) => {
+          const chip = document.createElement('span');
+          chip.className = 'filter-chip';
+          chip.textContent = label;
+          const x = document.createElement('button');
+          x.type = 'button';
+          x.setAttribute('aria-label', `Remove filter ${label}`);
+          x.textContent = '×';
+          x.addEventListener('click', () => { clear(); apply(); });
+          chip.appendChild(x);
+          chipBox.appendChild(chip);
+        });
+        if (list.length > 1) {
+          const all = document.createElement('button');
+          all.type = 'button';
+          all.className = 'filter-clear';
+          all.textContent = 'Clear all';
+          all.addEventListener('click', () => {
+            search.value = ''; state.value = ''; if (customer) customer.value = '';
+            actChips.forEach((c) => { c.checked = false; }); chips.forEach((c) => { c.checked = true; });
+            apply();
+          });
+          chipBox.appendChild(all);
+        }
       }
       try {
         sessionStorage.setItem(FKEY, JSON.stringify({ search: search.value, state: state.value, customer: cust, acts,
@@ -1098,7 +1130,7 @@ const MR = (() => {
   /* section navigation on the left: built from every element with data-nav="Label" and an id, marks the current one */
   function formNav() {
     const nav = document.querySelector('.form-nav');
-    if (!nav) return;
+    if (!nav || nav.closest('[data-steps]')) return;              // the rule form has steps instead (ruleSteps)
     const items = [...document.querySelectorAll('[data-nav][id]')];
     if (!items.length) return;
     nav.innerHTML = '<div class="nav-title">On this page</div>' +
@@ -1120,6 +1152,140 @@ const MR = (() => {
     window.addEventListener('resize', mark);
     nav.addEventListener('click', () => setTimeout(mark, 400));
     mark();
+  }
+
+  /* Rule form (3.30): one section at a time. The steps on the left show what each section holds; Back / Next in the
+     save bar; "Show all sections" (remembered in the browser) shows the long form again. All fields stay in the form,
+     so saving always sends everything; a required field that is empty opens its step. */
+  function ruleSteps() {
+    const layout = document.querySelector('[data-steps]');
+    if (!layout) return;
+    const nav = layout.querySelector('.step-nav');
+    const steps = [...layout.querySelectorAll('.form-main [data-nav][id]')];
+    if (!nav || !steps.length) return;
+    const KEY = 'mailrouter.ruleform.allSections';
+    let all = false;
+    try { all = localStorage.getItem(KEY) === '1'; } catch (e) { /* ignore */ }
+    const form = document.getElementById('ruleform');
+    const val = (sel) => { const el = form && form.querySelector(sel); return el ? el.value.trim() : ''; };
+    const lines = (sel) => val(sel).split('\n').map((x) => x.trim()).filter(Boolean).length;
+    const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+    const subs = {
+      general: () => { const m = form.querySelector('[name=mailbox]'); return m && m.value ? m.selectedOptions[0].textContent : 'no mailbox yet'; },
+      'condition-card': () => (form.querySelector('[name=mode]:checked') || {}).value === 'detailed'
+        ? 'detailed (AND / OR)' : `${plural(lines('[name=senders]'), 'sender')} · ${plural(lines('[name=keywords]'), 'keyword')}`,
+      'regex-card': () => { const r = form.querySelector('#regex-choice'); return r && r.value ? r.selectedOptions[0].textContent.trim() : 'none'; },
+      'actions-card': () => { const a = [...form.querySelectorAll('input[name=actions]:checked')].map((x) => x.value); return a.length ? a.join(', ') : 'only move'; },
+      'folders-card': () => (form.querySelector('input[name=actions][value=delete]:checked') ? 'delete the mail' : val('[name=target_folder]') || 'no target folder yet'),
+      advanced: () => (val('[name=extra]') ? 'Extra JSON set' : 'nothing set'),
+      history: () => { const c = document.querySelector('#history .group-count'); return c ? c.textContent.trim() : ''; },
+    };
+    let cur = steps.findIndex((el) => `#${el.id}` === location.hash);
+    if (cur < 0) cur = 0;
+    nav.innerHTML = '';
+    const btns = steps.map((el, i) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'step';
+      b.innerHTML = `<span class="step-no">${i + 1}</span><span class="step-txt"><span class="step-label">${esc(el.dataset.nav)}</span><span class="step-sub"></span></span>`;
+      b.addEventListener('click', () => go(i, true));
+      nav.appendChild(b);
+      return b;
+    });
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'step-all';
+    nav.appendChild(toggle);
+    const bar = form && form.querySelector('.sticky-bar');
+    let back = null, next = null;
+    if (bar) {
+      back = document.createElement('button'); back.type = 'button'; back.className = 'btn ghost step-btn'; back.textContent = '‹ Back';
+      next = document.createElement('button'); next.type = 'button'; next.className = 'btn step-btn'; next.textContent = 'Next step ›';
+      const note = bar.querySelector('.dirty-note');
+      bar.insertBefore(next, note ? note.nextSibling : bar.firstChild);
+      bar.insertBefore(back, next);
+      back.addEventListener('click', () => go(cur - 1, true));
+      next.addEventListener('click', () => go(cur + 1, true));
+    }
+    const refresh = () => {
+      steps.forEach((el, i) => {
+        const f = subs[el.id];
+        btns[i].querySelector('.step-sub').textContent = f ? f() : '';
+        btns[i].classList.toggle('current', i === cur);
+        btns[i].setAttribute('aria-current', i === cur ? 'step' : 'false');
+        el.classList.toggle('step-hidden', !all && i !== cur);
+      });
+      layout.classList.toggle('all-sections', all);
+      toggle.textContent = all ? 'Show one step at a time' : 'Show all sections';
+      if (back) { back.classList.toggle('hidden', all); back.disabled = cur === 0; }
+      if (next) { next.classList.toggle('hidden', all); next.disabled = cur === steps.length - 1; }
+    };
+    const go = (i, scroll) => {
+      cur = Math.max(0, Math.min(steps.length - 1, i));
+      const el = steps[cur];
+      if (el.tagName === 'DETAILS') el.open = true;
+      refresh();
+      history.replaceState(null, '', `#${el.id}`);
+      if (scroll) (all ? el : layout).scrollIntoView({ behavior: 'smooth', block: 'start' });
+    };
+    toggle.addEventListener('click', () => {
+      all = !all;
+      try { localStorage.setItem(KEY, all ? '1' : '0'); } catch (e) { /* ignore */ }
+      refresh();
+    });
+    if (form) {
+      ['input', 'change'].forEach((t) => form.addEventListener(t, () => setTimeout(refresh, 0)));
+      let jumped = false;
+      form.addEventListener('invalid', (ev) => {               // an empty required field in a hidden step: open it
+        if (jumped) return;
+        const i = steps.findIndex((el) => el.contains(ev.target));
+        if (i >= 0 && !all && i !== cur) { jumped = true; go(i, false); setTimeout(() => { jumped = false; }, 0); }
+      }, true);
+    }
+    setTimeout(refresh, 600);                                  // folder pickers & co. fill their fields after loading
+    go(cur, false);
+  }
+
+  /* Rule form (3.30): long help texts below a field fold away behind a small "ⓘ" next to its name */
+  function hintToggles() {
+    const root = document.getElementById('ruleform');
+    if (!root) return;
+    const CONTROLS = 'input, select, textarea, .inline-field, details, .chips';
+    root.querySelectorAll('label > small, .search-regex > small').forEach((sm, i) => {
+      const text = sm.textContent.replace(/\s+/g, ' ').trim();
+      if (text.length < 100 || sm.querySelector('[data-rx-list], a') || sm.matches('.regex-count, .fp-status, #regex-description, #regex-choice-hint, .shared-note')) return;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'hint-btn';
+      btn.setAttribute('aria-expanded', 'false');
+      btn.setAttribute('aria-controls', sm.id || (sm.id = `hint-${i}`));
+      btn.title = 'Show help';
+      btn.innerHTML = '<span aria-hidden="true">i</span><span class="sr-only">Help</span>';
+      sm.classList.add('hint-folded');
+      btn.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        const open = sm.classList.toggle('hint-folded') === false;
+        btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+        btn.classList.toggle('open', open);
+      });
+      const label = sm.parentElement;
+      if (label.tagName === 'LABEL') {
+        // put the button on the line of the field name: wrap everything before the field into one line
+        const lead = [];
+        for (const n of [...label.childNodes]) {
+          if (n.nodeType === 1 && n.matches(CONTROLS)) break;
+          if (n === sm) break;
+          lead.push(n);
+        }
+        const line = document.createElement('span');
+        line.className = 'label-line';
+        label.insertBefore(line, lead[0] || label.firstChild);
+        lead.forEach((n) => line.appendChild(n));
+        line.appendChild(btn);
+      } else {
+        sm.before(btn);
+      }
+    });
   }
 
   /* sticky save bar: "Unsaved changes" as soon as the form differs from how it was loaded, warning before leaving */
@@ -1270,6 +1436,8 @@ const MR = (() => {
   }
 
   formNav();
+  hintToggles();
+  ruleSteps();
   stickySave();
   tabs();
   ruleSummary();
@@ -1303,10 +1471,24 @@ const MR = (() => {
     document.addEventListener('click', (ev) => {
       menus().forEach((d) => { if (!d.contains(ev.target)) d.open = false; });
     });
+    const place = (d) => {                       // a menu inside a scrolling table: fixed, so the table does not cut it
+      const pop = d.querySelector(':scope > .menu-pop.fixed');
+      if (!pop) return;
+      const r = d.querySelector('summary').getBoundingClientRect();
+      pop.style.position = 'fixed';
+      pop.style.left = 'auto';
+      pop.style.right = `${Math.max(8, window.innerWidth - r.right)}px`;
+      const below = r.bottom + 6 + pop.offsetHeight <= window.innerHeight;
+      pop.style.top = below ? `${r.bottom + 6}px` : `${Math.max(8, r.top - 6 - pop.offsetHeight)}px`;
+    };
     document.addEventListener('toggle', (ev) => {
       const d = ev.target;
-      if (d.matches && d.matches('details.menu-more') && d.open) menus().forEach((o) => { if (o !== d) o.open = false; });
+      if (d.matches && d.matches('details.menu-more') && d.open) {
+        menus().forEach((o) => { if (o !== d) o.open = false; });
+        place(d);
+      }
     }, true);
+    window.addEventListener('scroll', () => menus().forEach((d) => { if (d.querySelector(':scope > .menu-pop.fixed')) d.open = false; }), { passive: true });
     document.addEventListener('keydown', (ev) => {
       if (ev.key !== 'Escape') return;
       menus().forEach((d) => { d.open = false; d.querySelector('summary').focus(); });

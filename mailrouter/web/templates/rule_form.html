@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_icons.html" as icons %}
 {% block title %}{{ 'New rule' if is_new else e.name }}{% endblock %}
 {% block content %}
 <div class="page-head">
@@ -6,8 +7,15 @@
   <a class="btn ghost" href="{{ url_for('rules_list') }}">← Back</a>
 </div>
 
-<div class="form-layout">
-<nav class="form-nav" aria-label="Sections of this form"></nav>
+{# 3.30: one step at a time (steps on the left, summary beside the form); "Show all sections" switches back #}
+<div class="form-layout steps-layout" data-steps>
+<nav class="form-nav step-nav" aria-label="Steps of this form"></nav>
+<aside class="form-aside">
+<section class="card rule-summary" id="summary" aria-live="polite">
+  <h2>What this rule does</h2>
+  <div class="sum-body"><p class="muted small">The summary appears here as soon as the page has loaded.</p></div>
+</section>
+</aside>
 <div class="form-main">
 
 {% if problems %}
@@ -18,11 +26,6 @@
 {% endif %}
 
 {% if readonly %}<div class="flash warn">Read-only – your user may view this rule but not change it.</div>{% endif %}
-
-<section class="card rule-summary" id="summary" data-nav="Summary" aria-live="polite">
-  <h2>What this rule does</h2>
-  <div class="sum-body"><p class="muted small">The summary appears here as soon as the page has loaded.</p></div>
-</section>
 
 <form method="post" class="rule-form" id="ruleform">
   <input type="hidden" name="_csrf" value="{{ csrf }}">
@@ -205,13 +208,23 @@
   <section class="card" id="actions-card" data-nav="Actions">
     <h2>Actions</h2>
     <p class="muted small">Several actions run one after the other. Only if <strong>all</strong> succeed does the mail go to the target folder – otherwise to the error folder.</p>
-    <div class="action-grid">
+    {# 3.30: one card per action – switched on, its settings open right below it #}
+    <div class="action-list">
       {% for name, a in actions.items() %}
-      <label class="action-opt">
-        <input type="checkbox" name="actions" value="{{ name }}" data-fields="{{ (a.fields if a.fields is defined else [])|join(',') }}" {{ 'checked' if name in e.actions }}>
-        <span><strong>{{ name }}</strong><br><small>{{ a.label if a.label is defined else '' }}</small></span>
-      </label>
+      <div class="action-item">
+        <label class="action-opt">
+          <input type="checkbox" name="actions" value="{{ name }}" data-fields="{{ (a.fields if a.fields is defined else [])|join(',') }}" {{ 'checked' if name in e.actions }}>
+          <span class="action-ico">{{ icons.action_icon(name) }}</span>
+          <span class="action-text"><strong>{{ a.label if a.label is defined and a.label else name }}</strong><small>{{ name }}</small></span>
+          <span class="switch" aria-hidden="true"></span>
+        </label>
+        <div class="action-panel grid cols2 action-fields hidden" data-panel-for="{{ name }}"></div>
+      </div>
       {% endfor %}
+      <div class="action-item hidden" id="action-orphans">
+        <div class="action-panel grid cols2 action-fields"><p class="span2 small muted"><strong>Not used:</strong> these fields
+          are filled, but no chosen action uses them – they are saved anyway. Empty them if they are not needed any more.</p></div>
+      </div>
     </div>
 
     <div id="limit-pool" class="hidden">
@@ -230,11 +243,7 @@
       {% endfor %}
     </div>
 
-    <div id="action-tabs" class="act-tabs mt hidden">
-      <div class="act-tab-bar" role="tablist" aria-label="Settings of the chosen actions"></div>
-      <div class="act-tab-panel grid cols2 action-fields" role="tabpanel"></div>
-    </div>
-    <div id="field-pool" class="grid cols2 action-fields mt">
+    <div id="field-pool" class="grid cols2 action-fields hidden">
       {% set text_hints = {"forward_message": "text above the forwarded mail (optional)",
                            "reply_message": "the reply text",
                            "webhook_message": 'sent as "message" in the JSON (optional)',

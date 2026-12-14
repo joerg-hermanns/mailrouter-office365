@@ -16,6 +16,7 @@
         <a class="btn" href="{{ url_for('rules_history') }}" title="All changes to the rules – restore earlier versions or deleted rules">History</a>
         <a class="btn" id="export-link" href="{{ url_for('rules_export') }}" data-base="{{ url_for('rules_export') }}"
            title="Download the rules of the selected mailboxes as a JSON file">Export (JSON)</a>
+        <button type="button" class="btn" onclick="document.getElementById('test-dialog').showModal()">Test a sample mail …</button>
         {% if can_write and all_mailboxes %}
         <button type="button" class="btn" onclick="document.getElementById('import').showModal()">Import …</button>
         {% endif %}
@@ -31,8 +32,8 @@
     </details>
   </div>
 </div>
-<p class="muted">The mailboxes are processed in the order of their number, the rules of a mailbox by their number
-  (ascending) – the <strong>first matching</strong> rule is executed. Rule numbers count per mailbox. Changes apply from the next run.</p>
+<p class="muted page-lead">The <strong>first matching</strong> rule of a mailbox runs (mailboxes and rules in the order of their
+  numbers, rule numbers count per mailbox). Changes apply from the next run.</p>
 {% if is_admin %}{{ reprocess.banner() }}{% endif %}
 {% if not is_admin %}
 <p class="muted small">You see the rules of {{ 'your mailbox' if all_mailboxes|length == 1 else 'your mailboxes' }}:
@@ -40,38 +41,12 @@
 {% endif %}
 
 {% if groups %}
+{# 3.30: one filter line – search, state, mailboxes and actions as drop-downs; active filters as removable chips #}
 <div class="card rule-filter" id="rule-filter">
-  {% if groups|length > 1 %}
-  <div class="filter-row">
-    <span class="muted small filter-label">Mailboxes</span>
-    <div class="chips" id="mbx-chips">
-      {% for g in groups %}
-      <label class="chip-toggle {{ 'orphan' if not g.configured }}" title="{{ g.entries|length }} rule(s)">
-        <input type="checkbox" value="{{ g.mailbox }}" checked> {{ g.label }} <span class="muted">{{ g.entries|length }}</span></label>
-      {% endfor %}
-    </div>
-    <span class="filter-links small"><a href="#" data-mbx="all">all</a> · <a href="#" data-mbx="none">none</a></span>
-  </div>
-  {% endif %}
-  {% set used = {} %}
-  {% for g in groups %}{% for e in g.entries %}{% for a in e.actions %}{% set _ = used.update({a: used.get(a, 0) + 1}) %}{% endfor %}{% endfor %}{% endfor %}
-  {% if used %}
-  <div class="filter-row">
-    <span class="muted small filter-label">Actions</span>
-    <div class="chips" id="action-chips">
-      {% for a in (actions|list + ['move', 'delete'] + used|list)|unique if a in used %}
-      <label class="chip-toggle" title="{{ actions[a].label if a in actions else a }}">
-        <input type="checkbox" value="{{ a }}"> {{ a }} <span class="muted">{{ used[a] }}</span></label>
-      {% endfor %}
-    </div>
-    <span class="filter-links small" title="Several actions ticked: a rule must have one of them (any) or all of them (all)">
-      <select id="action-mode" class="inline-select"><option value="any">any</option><option value="all">all</option></select>
-      · <a href="#" data-act="none">clear</a></span>
-  </div>
-  {% endif %}
-  <div class="filter-row">
-    <input type="search" id="rule-search" placeholder="Search name, sender, keyword, action, folder, recipient …" autocomplete="off">
-    <select id="rule-state">
+  <div class="filter-line">
+    <label class="search-box">{{ icons.icon('search', 16) }}<input type="search" id="rule-search" aria-label="Search rules"
+      placeholder="Search name, sender, keyword, action, folder, recipient …" autocomplete="off"></label>
+    <select id="rule-state" aria-label="State">
       <option value="">all rules</option>
       <option value="active">active only</option>
       <option value="inactive">disabled only</option>
@@ -80,8 +55,40 @@
       <option value="tag:never">never hit</option>
       <option value="tag:failing">actions failed in {{ stats_days }} days</option>
     </select>
-    <span class="muted small" id="rule-count">{{ total }} rules</span>
+    {% if groups|length > 1 %}
+    <details class="menu-more filter-drop">
+      <summary class="btn">Mailboxes <span class="drop-count" id="mbx-count"></span>{{ icons.icon('chevron', 14) }}</summary>
+      <div class="menu-pop">
+        <div class="chips stacked" id="mbx-chips">
+          {% for g in groups %}
+          <label class="chip-toggle {{ 'orphan' if not g.configured }}" title="{{ g.entries|length }} rule(s)">
+            <input type="checkbox" value="{{ g.mailbox }}" checked> <span class="grow">{{ g.label }}</span> <span class="muted">{{ g.entries|length }}</span></label>
+          {% endfor %}
+        </div>
+        <div class="drop-foot small"><a href="#" data-mbx="all">all</a> · <a href="#" data-mbx="none">none</a></div>
+      </div>
+    </details>
+    {% endif %}
+    {% set used = {} %}
+    {% for g in groups %}{% for e in g.entries %}{% for a in e.actions %}{% set _ = used.update({a: used.get(a, 0) + 1}) %}{% endfor %}{% endfor %}{% endfor %}
+    {% if used %}
+    <details class="menu-more filter-drop">
+      <summary class="btn">Actions <span class="drop-count" id="act-count"></span>{{ icons.icon('chevron', 14) }}</summary>
+      <div class="menu-pop">
+        <div class="chips stacked" id="action-chips">
+          {% for a in (actions|list + ['move', 'delete'] + used|list)|unique if a in used %}
+          <label class="chip-toggle" title="{{ a }}">
+            <input type="checkbox" value="{{ a }}"> {{ icons.action_icon(a, 16) }} <span class="grow">{{ actions[a].label if a in actions and actions[a].label else a }}</span> <span class="muted">{{ used[a] }}</span></label>
+          {% endfor %}
+        </div>
+        <div class="drop-foot small" title="Several actions ticked: a rule must have one of them (any) or all of them (all)">
+          Rule needs <select id="action-mode" class="inline-select" aria-label="any or all"><option value="any">any</option><option value="all">all</option></select>
+          of them · <a href="#" data-act="none">clear</a></div>
+      </div>
+    </details>
+    {% endif %}
   </div>
+  <div class="filter-status"><span id="filter-chips" class="filter-chips"></span><span class="muted small" id="rule-count">{{ total }} rules</span></div>
 </div>
 {% endif %}
 
@@ -124,7 +131,8 @@
                         ~ (condition_leaves(e.condition)|map(attribute='keywords')|map('join', ' ')|join(' '))) if e.mode == 'detailed' else '']|select|join(' ')|lower %}
       <tr class="rule-row {{ 'inactive' if not e.active }} {{ 'has-error' if probs }}" data-search="{{ search }}"
           data-state="{{ 'active' if e.active else 'inactive' }}" data-error="{{ '1' if probs else '' }}" data-tags="{{ stag|join(' ') }}" data-actions="{{ e.actions|join(' ') }}">
-        <td class="num fit">{{ e.priority }}</td>
+        <td class="num fit"><span class="state-dot {{ 'err' if probs else ('ok' if e.active else 'off') }}"
+          title="{{ 'has problems' if probs else ('active' if e.active else 'disabled') }}"></span>{{ e.priority }}</td>
         <td class="main">
           <a href="{{ url_for('rule_edit', rule_id=e.id) }}"><strong>{{ e.name or '(unnamed)' }}</strong></a>
           {% if not e.active %}<span class="pill muted">disabled</span>{% endif %}
@@ -149,7 +157,7 @@
             {{ e.keywords|join(', ') }} <span class="muted">({{ e.search_in }})</span></div>{% endif %}
           {% endif %}
         </td>
-        <td>{% for a in e.actions %}<span class="tag {{ 'tag-del' if a == 'delete' }}">{{ a }}</span>{% endfor %}</td>
+        <td class="acts">{% for a in e.actions %}<span class="act-ico {{ 'del' if a == 'delete' }}" title="{{ actions[a].label if a in actions and actions[a].label else a }} ({{ a }})">{{ icons.action_icon(a, 16) }}<span class="sr-only">{{ a }}</span></span>{% endfor %}</td>
         <td class="small target">{% if 'delete' in e.actions %}🗑 {{ 'delete permanently' if e.delete_mode == 'permanent' else 'Deleted Items' }}{% else %}{{ e.target_folder }}{% if e.mark_read %}<div class="muted" title="marked as read when moved">✓ mark as read</div>{% endif %}
           {% if e.categories %}<div class="muted" title="Outlook categories added when moved">🏷 {{ e.categories|join(', ') }}</div>{% endif %}
           {% if e.flag %}<div class="muted">🚩 {{ 'due in ' ~ e.flag_days ~ ' d' if e.flag == 'due' else 'flagged' }}</div>{% endif %}
@@ -160,17 +168,24 @@
           <div class="muted">{{ s.last_hit|dt|truncate(10, True, '') if s.get('last_hit') else 'never' }}</div></td>
         <td class="right fit">
           {% if can_edit(e.mailbox) %}
-          <form method="post" action="{{ url_for('rule_op', rule_id=e.id, op='toggle') }}" class="inline">
-            <input type="hidden" name="_csrf" value="{{ csrf }}">
-            <button class="btn small ghost" title="{{ 'Disable' if e.active else 'Enable' }}">{{ 'Off' if e.active else 'On' }}</button>
-          </form>
-          <form method="post" action="{{ url_for('rule_op', rule_id=e.id, op='duplicate') }}" class="inline">
-            <input type="hidden" name="_csrf" value="{{ csrf }}"><button class="btn small ghost" title="Duplicate">⧉</button>
-          </form>
-          <form method="post" action="{{ url_for('rule_op', rule_id=e.id, op='delete') }}" class="inline"
-                onsubmit="return confirm('Really delete rule “{{ e.name|e }}”?')">
-            <input type="hidden" name="_csrf" value="{{ csrf }}"><button class="btn small danger" title="Delete">✕</button>
-          </form>
+          <details class="menu-more row-menu">
+            <summary class="icon-btn small" aria-label="Actions for {{ e.name }}" title="Enable / disable, duplicate, delete">{{ icons.icon('more', 16) }}</summary>
+            <div class="menu-pop right fixed">
+              <a class="menu-item" href="{{ url_for('rule_edit', rule_id=e.id) }}">Edit</a>
+              <form method="post" action="{{ url_for('rule_op', rule_id=e.id, op='toggle') }}">
+                <input type="hidden" name="_csrf" value="{{ csrf }}">
+                <button class="menu-item">{{ 'Disable' if e.active else 'Enable' }}</button>
+              </form>
+              <form method="post" action="{{ url_for('rule_op', rule_id=e.id, op='duplicate') }}">
+                <input type="hidden" name="_csrf" value="{{ csrf }}"><button class="menu-item">⧉ Duplicate</button>
+              </form>
+              <hr>
+              <form method="post" action="{{ url_for('rule_op', rule_id=e.id, op='delete') }}"
+                    onsubmit="return confirm('Really delete rule “{{ e.name|e }}”?')">
+                <input type="hidden" name="_csrf" value="{{ csrf }}"><button class="menu-item danger">✕ Delete …</button>
+              </form>
+            </div>
+          </details>
           {% endif %}
         </td>
       </tr>
@@ -187,8 +202,9 @@
 {% endfor %}
 <div class="card hidden" id="no-mailbox-selected"><p class="empty">No mailbox selected – tick one above.</p></div>
 
-<section class="card">
-  <h2>Test rules</h2>
+<dialog id="test-dialog" class="card wide-dialog">
+  <div class="section-head"><h2>Test a sample mail</h2>
+    <button type="button" class="icon-btn" aria-label="Close" onclick="this.closest('dialog').close()">✕</button></div>
   <p class="muted small">Checks a sample mail against the saved active rules – without mailbox access.</p>
   <form id="testform" class="grid test-grid">
     <label>Sender <input name="sender" placeholder="invoice@supplier.com" required></label>
@@ -201,7 +217,7 @@
     <div><button class="btn primary">Test</button></div>
     <div id="testresult" class="span2"></div>
   </form>
-</section>
+</dialog>
 
 {% if is_admin %}{{ reprocess.dialog() }}{% endif %}
 

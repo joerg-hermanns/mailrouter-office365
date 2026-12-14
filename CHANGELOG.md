@@ -2,6 +2,21 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 3.30.0 – 2026-12-14
+**New look, step 2: rule form in steps, tidier rule list**
+- Rule form: one step at a time – *General*, *Condition*, *Search regex*, *Actions*, *Folders*, *Advanced*, *History* on
+  the left, each with a short note of what it holds (mailbox, number of senders / keywords, chosen actions, target
+  folder …); *‹ Back* / *Next step ›* in the save bar. *Show all sections* (remembered in the browser) shows the long form
+  again. Saving always saves all steps; an empty required field opens its step.
+- *What this rule does* stays beside the form on wide screens (above it on smaller ones) and updates while typing.
+- Long help texts below the fields are folded behind a small **i** next to the field name.
+- Actions as cards with icon, readable name and switch; the settings of a switched-on action (recipients, subject,
+  message, limit) open right below it instead of in tabs.
+- Rule list: search, state, **Mailboxes ▾** and **Actions ▾** in one line; active filters as chips that can be removed
+  one by one (*Clear all*). Each rule has a state dot (active / disabled / problems), its actions as icons (name on
+  hover) and a **⋯** menu (*Edit*, *Enable / Disable*, *Duplicate*, *Delete*). *Test a sample mail* moved into the **⋯**
+  menu of the page and opens as a dialog.
+
 ## 3.29.0 – 2026-12-14
 **New look, step 1: side menu and slim top bar**
 - The menu is now a side menu on the left, grouped (Mail-Rules, Mail-Reminders, App-Settings) and with an icon per

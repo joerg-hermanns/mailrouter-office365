@@ -184,7 +184,7 @@ Side menu on the left (on a phone it opens with ☰): **Dashboard** · **Mail-Ru
 | Page | What you do there |
 |---|---|
 | **Dashboard** | Service state, numbers of the last 24 h, *this week* compared with the week before, reminders overdue / due within 7 days (grouped by customer) plus a 30-day timeline, rule hits per day (14 days), results as a stacked bar (24 h / 7 days), top rules (30 days, with trend), problem rules (error rate), mails without a rule by sender with **+ Rule** (new rule with that sender), active rules without hits for 30 / 60 / 90 days, activity per mailbox (*quiet* after 48 h without mail), actions per type, rules at their rate limit, executor state, a heat map of the mails per weekday and hour (28 days), runs of the last 24 h (duration, Graph throttling HTTP 429, failed runs), system state (version and update, client secret expiry, size of the processing history, last clean-up, copies of the rules file, last backup downloaded), last run with details, recent errors. Buttons *Run now* and *Pause*; *Dry run* (changes nothing), *Reload folders* and *Reprocess inbox …* are in the **⋯** menu. |
-| **Mail-Rules → Rules** | Rules grouped by mailbox, with a mailbox selection (remembered in the browser), search and a filter for active / disabled / faulty rules and rules without hits. Per rule the hits of the last 30 days, failed ones and the last hit. Create, edit, duplicate, enable/disable and delete rules – each for exactly one mailbox, with the target folders of that mailbox to choose from. Export/import as JSON (the export contains the selected mailboxes). Test a sample mail against the rules of a mailbox; **▶ Simulate** on the newest real mails; **History** of all changes with restore. |
+| **Mail-Rules → Rules** | Rules grouped by mailbox, with a mailbox selection (remembered in the browser), search and a filter for active / disabled / faulty rules and rules without hits. Per rule the hits of the last 30 days, failed ones and the last hit. Create, edit, duplicate, enable/disable and delete rules – each for exactly one mailbox, with the target folders of that mailbox to choose from. Export/import as JSON (the export contains the selected mailboxes). Test a sample mail against the rules of a mailbox (⋯ menu); **▶ Simulate** on the newest real mails; **History** of all changes with restore. |
 | **Mail-Rules → Processed mails** | All processed mails with state, rule, folder and error text, with filters and search. **Process again** moves a mail from the error folder back to the inbox. |
 | **Mail-Rules → Inbox check** | The newest mails currently in the source folder – Focused *and* Other – and how MailRouter sees each of them (processed, not yet processed, ignored because received before the start date, …). |
 | **Clean-up** | Per mailbox: folders whose mails are deleted after a chosen age (e.g. *Inbox/Monitoring* after 30 days). Runs daily at a chosen hour; *Preview* only counts, *Run clean-up now* deletes right away – for all folders or one. Grouped by mailbox with mailbox selection, search and a filter (disabled, with errors, permanently, with subfolders, …). |
@@ -313,10 +313,10 @@ The rule form only shows the fields the selected actions need, and folder names 
 
 ### Actions
 
-The settings of the chosen actions are shown as **tabs** – one per action (with its limit); the *search regex* has its
-own section above the actions. **Every action has its own recipients, subject and message** – e.g. a short Markdown text
-for *teams* and a longer one for *forward*. A ⏸ on a tab means its limit is switched on. Filled fields that no chosen
-action uses any more are collected in the tab *not used*.
+Every action is a card with an icon, its name and a switch; switched on, its settings open right below it (with its
+limit); the *search regex* has its own step before the actions. **Every action has its own recipients, subject and
+message** – e.g. a short Markdown text for *teams* and a longer one for *forward*. Filled fields that no chosen action
+uses any more are collected under *Not used*.
 
 In the JSON export the fields are named after the action: `send_mail_recipients`, `send_mail_subject`,
 `send_mail_message`, `forward_recipients`, `forward_message`, `reply_message`, `teams_subject`, `teams_message`,
@@ -342,7 +342,7 @@ history). An import with the old field names is converted the same way.
 
 *Advanced* takes additional parameters as JSON, e.g. `{"cc": ["boss@company.com"], "html": true}`, `{"reply_all": true}`, `{"from": "noreply@company.com"}` or `{"method": "PUT", "headers": {"X-Api-Key": "…"}}`.
 
-**Limits** (optional, per rule – at the bottom of each action's tab): for *send_mail*, *forward*, *reply*, *teams*, *webhook*
+**Limits** (optional, per rule – at the bottom of each action's settings): for *send_mail*, *forward*, *reply*, *teams*, *webhook*
 and *executor* each a switch and **at most N per X minutes** (1–10,000 per 1–10,080 minutes, i.e. up to 7 days;
 default 10 per 60). It counts how often this rule ran that action in the last X minutes (sliding window, stored in
 the state database, so it survives restarts). When the limit is reached only that action is skipped – logged as a
@@ -479,7 +479,7 @@ with alarm sound for `@it`. MailRouter talks to the server directly (UDP, ECDH P
 MailRouter's key is kept in `messagerouter_sender.key` in the data folder (part of the backup, so a restored
 installation needs no new approval). *New key* creates another one – it has to be approved again.
 
-**In the rule** (tab of the action): *Recipients* – UPNs and/or `@groups` separated by `;` (placeholders allowed),
+**In the rule** (settings of the action): *Recipients* – UPNs and/or `@groups` separated by `;` (placeholders allowed),
 *Title* (default `{subject}`), *Message* – empty: the text of the mail, shown unchanged; own text: placeholders and the
 Message Router formatting (`**bold**`, `# heading`, `- list`, `[red]…[/red]`), up to 8000 characters –, *Severity*
 (LOW / MEDIUM / HIGH / CRITICAL) and *Display time* (0 = until the user confirms). The action fails – the mail goes to
