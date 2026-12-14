@@ -144,6 +144,58 @@
     </details>
   </section>
 
+  <section class="card" id="regex-card" data-nav="Search regex">
+    <h2>Search regex <small class="muted">(optional)</small></h2>
+    <p class="muted small">Takes values out of the mail – for the texts of the actions (placeholders) and for keywords like
+      <code>{username}=Hermanns</code> in the condition above.</p>
+    <div class="search-regex">
+      {% set cur_lib = regex_lib.get(e.search_regex_id) if e.search_regex_id else None %}
+      {% set own_sel = not e.search_regex_id and e.search_regex %}
+      <label>Regex
+        <select name="search_regex_id" id="regex-choice">
+          <option value="" {{ 'selected' if not e.search_regex_id and not own_sel }}>– none –</option>
+          {% if is_admin or own_sel %}<option value="_own" {{ 'selected' if own_sel }}>{{ 'Own regex (only this rule)' if is_admin else 'Own regex of this rule (set by an administrator)' }}</option>{% endif %}
+          {% if usable_regexes or (e.search_regex_id and e.search_regex_id not in usable_regexes|map(attribute='id')) %}
+          <optgroup label="From the regex library">
+            {% for r in usable_regexes %}<option value="{{ r.id }}" data-pattern="{{ r.pattern }}" data-description="{{ r.description }}" {{ 'selected' if e.search_regex_id == r.id }}>{{ r.name }}</option>{% endfor %}
+            {% if e.search_regex_id and e.search_regex_id not in usable_regexes|map(attribute='id') %}
+            <option value="{{ e.search_regex_id }}" data-pattern="{{ cur_lib.pattern if cur_lib else '' }}" selected>{{ cur_lib.name if cur_lib else '(deleted regex)' }}{{ ' – not available to you' if cur_lib }}</option>{% endif %}
+          </optgroup>{% endif %}
+        </select>
+        <small class="muted" id="regex-choice-hint">{% if is_admin %}The <a href="{{ url_for('regex_list') }}">regex library</a> is kept by administrators; a library regex applies with its current pattern to all rules that use it.{% else %}Only administrators write search regexes – choose one from the library.{% endif %}</small></label>
+      <label id="regex-pattern-wrap">Pattern
+        <textarea name="search_regex" class="mono regex-field" rows="3" maxlength="{{ search_regex_max }}"
+                  autocomplete="off" spellcheck="false" placeholder="e.g. Ticket[ #]+(?P&lt;ticket&gt;\d+)  or  Order (\d+) from (\S+)"
+                  data-own="{{ e.search_regex if not e.search_regex_id else '' }}" {{ 'readonly' if not is_admin }}>{{ cur_lib.pattern if cur_lib else e.search_regex }}</textarea>
+        <small class="muted regex-count"><span id="regex-count">0</span> / {{ search_regex_max }} characters – line breaks only help reading, they are removed when saving (use <code>\n</code> for a line break in the mail)
+          {%- if is_admin %}<span id="regex-to-library-wrap"> · <a href="{{ url_for('regex_edit') }}" id="regex-to-library" data-base="{{ url_for('regex_edit') }}" target="_blank" rel="noopener">save in the library …</a></span>{% endif %}</small>
+        <small class="muted" id="regex-description"></small></label>
+      <label>Search regex in
+        <select name="search_regex_in" class="regex-where">{% for k, v in search_regex_in.items() %}<option value="{{ k }}" {{ 'selected' if (e.search_regex_in or 'body') == k }}>{{ v }}</option>{% endfor %}</select></label>
+      <small class="muted">Searched in the body, the subject or both (not case-sensitive) – with
+        <em>Subject + body</em> the text is the subject, a line break, then the body, so <code>(?m)^</code> or
+        <code>\A</code> marks the start of the subject line. Named groups
+        <code>(?P&lt;name&gt;…)</code> become the placeholder <code>{regex-name}</code> (value of the first match; for
+        an executor also <code>{param:regex-name}</code>). In addition <code>{searchregex1}</code> …
+        <code>{searchregex{{ search_max }}}</code>: without groups each match, with groups (…) the groups – of the
+        first match, then of the next one. Placeholders without a value stay empty.</small>
+      <details class="regex-test">
+        <summary>Try it on a sample text</summary>
+        <div class="drop-zone" id="regex-drop" data-url="{{ url_for('rules_regex_file') }}" tabindex="0" role="button"
+             aria-label="Load a mail file">
+          <input type="file" id="regex-file" accept=".eml,.msg,.txt,message/rfc822,application/vnd.ms-outlook,text/plain" hidden>
+          <strong>Drag a mail file here</strong> or <span class="link">choose one</span>
+          <small class="muted">– .eml, Outlook .msg or plain text; fills subject and text below (up to 30 MB)</small>
+          <div id="regex-drop-info" class="small" aria-live="polite"></div>
+        </div>
+        <input id="regex-sample-subject" placeholder="subject of the mail (used with Subject / Subject + body)">
+        <textarea id="regex-sample" rows="4" placeholder="paste the text of a mail here"></textarea>
+        <div class="btns"><button type="button" class="btn small" id="regex-test-btn" data-url="{{ url_for('rules_regex_test') }}">Test</button></div>
+        <div id="regex-test-out" class="small" aria-live="polite"></div>
+      </details>
+    </div>
+  </section>
+
   <section class="card" id="actions-card" data-nav="Actions">
     <h2>Actions</h2>
     <p class="muted small">Several actions run one after the other. Only if <strong>all</strong> succeed does the mail go to the target folder – otherwise to the error folder.</p>
@@ -225,52 +277,6 @@
       <label data-field="delete_mode" class="span2">Delete mode
         <select name="delete_mode">{% for k, v in delete_modes.items() %}<option value="{{ k }}" {{ 'selected' if e.delete_mode == k }}>{{ v }}</option>{% endfor %}</select>
         <small>“delete” replaces moving to the target folder and only happens after all other actions have succeeded.</small></label>
-      <div data-field="search_regex" class="span2 search-regex">
-        {% set cur_lib = regex_lib.get(e.search_regex_id) if e.search_regex_id else None %}
-        {% set own_sel = not e.search_regex_id and e.search_regex %}
-        <label>Search regex <small class="muted">(optional)</small>
-          <select name="search_regex_id" id="regex-choice">
-            <option value="" {{ 'selected' if not e.search_regex_id and not own_sel }}>– none –</option>
-            {% if is_admin or own_sel %}<option value="_own" {{ 'selected' if own_sel }}>{{ 'Own regex (only this rule)' if is_admin else 'Own regex of this rule (set by an administrator)' }}</option>{% endif %}
-            {% if usable_regexes or (e.search_regex_id and e.search_regex_id not in usable_regexes|map(attribute='id')) %}
-            <optgroup label="From the regex library">
-              {% for r in usable_regexes %}<option value="{{ r.id }}" data-pattern="{{ r.pattern }}" data-description="{{ r.description }}" {{ 'selected' if e.search_regex_id == r.id }}>{{ r.name }}</option>{% endfor %}
-              {% if e.search_regex_id and e.search_regex_id not in usable_regexes|map(attribute='id') %}
-              <option value="{{ e.search_regex_id }}" data-pattern="{{ cur_lib.pattern if cur_lib else '' }}" selected>{{ cur_lib.name if cur_lib else '(deleted regex)' }}{{ ' – not available to you' if cur_lib }}</option>{% endif %}
-            </optgroup>{% endif %}
-          </select>
-          <small class="muted" id="regex-choice-hint">{% if is_admin %}The <a href="{{ url_for('regex_list') }}">regex library</a> is kept by administrators; a library regex applies with its current pattern to all rules that use it.{% else %}Only administrators write search regexes – choose one from the library.{% endif %}</small></label>
-        <label id="regex-pattern-wrap">Pattern
-          <textarea name="search_regex" class="mono regex-field" rows="3" maxlength="{{ search_regex_max }}"
-                    autocomplete="off" spellcheck="false" placeholder="e.g. Ticket[ #]+(?P&lt;ticket&gt;\d+)  or  Order (\d+) from (\S+)"
-                    data-own="{{ e.search_regex if not e.search_regex_id else '' }}" {{ 'readonly' if not is_admin }}>{{ cur_lib.pattern if cur_lib else e.search_regex }}</textarea>
-          <small class="muted regex-count"><span id="regex-count">0</span> / {{ search_regex_max }} characters – line breaks only help reading, they are removed when saving (use <code>\n</code> for a line break in the mail)
-            {%- if is_admin %}<span id="regex-to-library-wrap"> · <a href="{{ url_for('regex_edit') }}" id="regex-to-library" data-base="{{ url_for('regex_edit') }}" target="_blank" rel="noopener">save in the library …</a></span>{% endif %}</small>
-          <small class="muted" id="regex-description"></small></label>
-        <label>Search regex in
-          <select name="search_regex_in" class="regex-where">{% for k, v in search_regex_in.items() %}<option value="{{ k }}" {{ 'selected' if (e.search_regex_in or 'body') == k }}>{{ v }}</option>{% endfor %}</select></label>
-        <small class="muted">Searched in the body, the subject or both (not case-sensitive) – with
-          <em>Subject + body</em> the text is the subject, a line break, then the body, so <code>(?m)^</code> or
-          <code>\A</code> marks the start of the subject line. Named groups
-          <code>(?P&lt;name&gt;…)</code> become the placeholder <code>{regex-name}</code> (value of the first match; for
-          an executor also <code>{param:regex-name}</code>). In addition <code>{searchregex1}</code> …
-          <code>{searchregex{{ search_max }}}</code>: without groups each match, with groups (…) the groups – of the
-          first match, then of the next one. Placeholders without a value stay empty.</small>
-        <details class="regex-test">
-          <summary>Try it on a sample text</summary>
-          <div class="drop-zone" id="regex-drop" data-url="{{ url_for('rules_regex_file') }}" tabindex="0" role="button"
-               aria-label="Load a mail file">
-            <input type="file" id="regex-file" accept=".eml,.msg,.txt,message/rfc822,application/vnd.ms-outlook,text/plain" hidden>
-            <strong>Drag a mail file here</strong> or <span class="link">choose one</span>
-            <small class="muted">– .eml, Outlook .msg or plain text; fills subject and text below (up to 30 MB)</small>
-            <div id="regex-drop-info" class="small" aria-live="polite"></div>
-          </div>
-          <input id="regex-sample-subject" placeholder="subject of the mail (used with Subject / Subject + body)">
-          <textarea id="regex-sample" rows="4" placeholder="paste the text of a mail here"></textarea>
-          <div class="btns"><button type="button" class="btn small" id="regex-test-btn" data-url="{{ url_for('rules_regex_test') }}">Test</button></div>
-          <div id="regex-test-out" class="small" aria-live="polite"></div>
-        </details>
-      </div>
     </div>
     <p class="small muted">Placeholders: {% for p in placeholders %}<code>{{ '{' ~ p ~ '}' }}</code> {% endfor %}
       <code>{searchregex1}</code> … <code>{searchregex{{ search_max }}}</code> and <code>{regex-name}</code> for each

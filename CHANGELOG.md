@@ -2,6 +2,10 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 3.26.1 – 2026-12-14
+- Rule form: the search regex has its own section between *Condition* and *Actions* and is always visible – before it
+  was a tab of the action settings and only shown for actions with a text (e.g. not with *delete* alone).
+
 ## 3.26.0 – 2026-12-14
 **Keywords with values of the search regex**
 - A keyword `{name}=value` compares a value found by the rule's search regex (own or from the library) – a named

@@ -82,7 +82,7 @@ const MR = (() => {
   }
 
   /* Rule form: the settings of the chosen actions as tabs – one per action (its own recipients / subject / message
-     and its limit), plus "search regex". Filled fields no chosen action needs stay reachable under "not used". */
+     and its limit). Filled fields no chosen action needs stay reachable under "not used". */
   function actionTabs(boxes) {
     const wrap = document.getElementById('action-tabs');
     const pool = document.getElementById('field-pool');
@@ -115,8 +115,7 @@ const MR = (() => {
       chosen.forEach((b) => fieldsOf(b).forEach((f) => { (users[f] = users[f] || []).push(b.value); }));
       const list = chosen.filter((b) => fieldsOf(b).length || limits[b.value])
         .map((b) => ({ key: b.value, label: b.value, fields: fieldsOf(b), limit: limits[b.value] }));
-      if (Object.keys(users).some((f) => f.endsWith('_message'))) list.push({ key: '_regex', label: 'search regex', fields: ['search_regex'] });
-      const orphans = Object.keys(els).filter((f) => f !== 'search_regex' && !users[f] && filled(els[f]));
+      const orphans = Object.keys(els).filter((f) => !users[f] && filled(els[f]));
       if (orphans.length) list.push({ key: '_other', label: 'not used', fields: orphans });
       if (!list.some((x) => x.key === active)) active = list.length ? list[0].key : null;
       wrap.classList.toggle('hidden', !list.length);
@@ -147,7 +146,7 @@ const MR = (() => {
         if (!el) return;
         panel.appendChild(el);
         const others = (users[f] || []).filter((a) => a !== cur.key);
-        note(el, cur.key.startsWith('_') || f === 'search_regex' || !others.length ? ''
+        note(el, cur.key.startsWith('_') || !others.length ? ''
           : `also used by ${others.join(', ')} – one value for all of them`);
       });
       if (cur.limit) panel.appendChild(cur.limit);

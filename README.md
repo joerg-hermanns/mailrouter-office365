@@ -312,8 +312,8 @@ The rule form only shows the fields the selected actions need, and folder names 
 
 ### Actions
 
-The settings of the chosen actions are shown as **tabs** – one per action (with its limit), plus *search regex* when
-an action uses a message. **Every action has its own recipients, subject and message** – e.g. a short Markdown text
+The settings of the chosen actions are shown as **tabs** – one per action (with its limit); the *search regex* has its
+own section above the actions. **Every action has its own recipients, subject and message** – e.g. a short Markdown text
 for *teams* and a longer one for *forward*. A ⏸ on a tab means its limit is switched on. Filled fields that no chosen
 action uses any more are collected in the tab *not used*.
 
