@@ -64,8 +64,30 @@
         <label>Senders <textarea name="senders" rows="4" placeholder="one pattern per line">{{ e.senders|join('\n') }}</textarea>
           <small><code>max@company.com</code> · <code>*@company.com</code> · <code>@company.com</code> (incl. subdomains) · <code>re:^invoice.*@</code> · <code>name:*Backup*</code> (display name) · <code>*</code> = everyone · empty = any</small></label>
         <label>Keywords <textarea name="keywords" rows="4" placeholder="one keyword per line">{{ e.keywords|join('\n') }}</textarea>
-          <small>case-insensitive · <code>re:Invoice\s+\d+</code> for regular expressions · empty = any</small></label>
+          <small>case-insensitive · <code>re:Invoice\s+\d+</code> for regular expressions · empty = any<br>
+            Value of the search regex: <code>{username}=Hermanns</code> · <code>{username}!=Muster</code> ·
+            <code>{username}=*mann*</code> · <code>{username}="Muster; Anna"</code> (literal) ·
+            <code>{searchregex1}=re:^\d{4}$</code> · <code>{username}!=</code> (found)</small></label>
       </div>
+      <details class="small value-help">
+        <summary>Keywords with values of the search regex</summary>
+        <p>A keyword <code>{name}=value</code> does not search the text, it compares a value the rule's
+          <strong>search regex</strong> found (tab <em>search regex</em> – from the library or own) – <code>name</code> is a
+          named group <code>(?P&lt;name&gt;…)</code> (also written <code>{regex-name}</code>) or <code>{searchregex1}</code> …
+          <code>{searchregex{{ search_max }}}</code>. It counts like any other keyword (OR / AND, also in sub-rules).</p>
+        <ul>
+          <li><code>{username}=Hermanns</code> – equal; not case-sensitive, spaces at both ends are ignored and several
+            spaces count as one, so <code>{username}=Jörg  Hermanns</code> works too. Special characters are just text.</li>
+          <li><code>{username}!=Hermanns</code> – not equal (also when nothing was found)</li>
+          <li><code>{username}=Herm*</code> – with <code>*</code> / <code>?</code> as wildcards</li>
+          <li><code>{username}="Muster; Anna*"</code> – in double quotes the value is taken literally: no wildcards,
+            <code>;</code> allowed (one keyword per line anyway), <code>""</code> for a quote character</li>
+          <li><code>{order}=re:^4\d{3}$</code> – regular expression on the value</li>
+          <li><code>{username}=</code> – nothing found · <code>{username}!=</code> – something found</li>
+        </ul>
+        <p>Only the first match of the search regex counts for a named group. The rule is checked when it is saved:
+          the name must exist in its search regex.</p>
+      </details>
       <div class="grid cols2">
         <label>Search keywords in
           <select name="search_in">{% for k, v in search_in.items() %}<option value="{{ k }}" {{ 'selected' if e.search_in == k }}>{{ v }}</option>{% endfor %}</select></label>
@@ -90,7 +112,8 @@
       <div id="cond-tree" data-max-depth="{{ cond_max_depth }}" data-max-leaves="{{ cond_max_leaves }}"></div>
       <input type="hidden" name="condition" id="cond-json" value='{{ (e.condition or none)|tojson }}'>
       <script type="application/json" id="cond-labels">{{ {"search_in": search_in, "logic": keyword_logic, "attachment": attachment_modes}|tojson }}</script>
-      <small class="muted">Sender patterns and keywords work exactly as in a simple rule; an empty field means “any”.</small>
+      <small class="muted">Sender patterns and keywords work exactly as in a simple rule; an empty field means “any”.
+        Keywords like <code>{username}=Hermanns</code> compare a value of the rule's search regex.</small>
     </div>
 
     <details class="more" {{ 'open' if e.days or e.time_from or e.time_to or (e.inbox_tab and e.inbox_tab != 'any') or e.newsletter_only }}>

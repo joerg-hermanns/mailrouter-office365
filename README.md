@@ -249,6 +249,17 @@ The rule form only shows the fields the selected actions need, and folder names 
 
 - **Senders:** exact address, `*@company.com`, `@company.com` (incl. subdomains), `re:<regex>`, `name:<display name>` (wildcards allowed, e.g. `name:*Backup*`) or `*` for everyone.
 - **Keywords:** searched in subject, body or both; *any* (OR) or *all* (AND); regex with `re:`.
+- **Keywords with values of the search regex:** `{name}=value` compares a value the rule's search regex (own or from
+  the library) found instead of searching the text – `name` is a named group `(?P<name>…)` (also `{regex-name}`) or
+  `{searchregex1}` … `{searchregex9}`. Example: search regex `Benutzer:\s*(?P<username>[^\n]+)` and keyword
+  `{username}=Hermanns`.
+  - `{name}=value` equal – not case-sensitive, spaces at both ends ignored, several spaces count as one; spaces and
+    special characters are simply part of the value (`{username}=Jörg Hermanns (IT/Köln)`)
+  - `{name}!=value` not equal · `{name}=Herm*` wildcards `*` / `?` · `{name}=re:^4\d{3}$` regular expression
+  - `{name}="Muster; Anna*"` – in double quotes taken literally (no wildcards, `;` allowed, `""` = one quote)
+  - `{name}=` nothing found · `{name}!=` something found
+  - They count like other keywords (OR / AND) and work in the sub-rules of detailed rules too. Only the first match
+    counts for a named group. Saving checks that the name exists in the rule's search regex.
 - **Inbox tab:** *Focused and Other* (default), *Focused only* or *Other only* – see [Focused Inbox](#focused-inbox-focused--other) below.
 - **Attachments:** *with or without* (default), *only with attachments*, *only without attachments*, optionally **file name patterns** like `*.pdf; Rechnung*.xlsx; re:^INV-\d+` – at least one attachment has to match one pattern. Inline images do not count. The names are only read (one Graph request) when a rule with patterns gets that far. In detailed rules per sub-rule.
 - **Time:** only for mails received on chosen **weekdays** and/or within a **time window** (local time, `TZ`); a window ending before it starts runs over midnight, e.g. Mon–Fri 18:00–07:00 for out-of-hours mails. Applies to the whole rule in both modes.

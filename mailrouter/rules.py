@@ -144,6 +144,118 @@ def split_list(value: Any) -> list[str]:
     return [p.strip() for p in re.split(r"[;\n]", str(value or "")) if p.strip()]
 
 
+def split_keywords(value: Any) -> list[str]:
+    """Like split_list, but a ";" inside double quotes does not split (3.26: {name}="Muster; Anna").
+    Unbalanced quotes: split as before."""
+    if isinstance(value, list):
+        return [str(v).strip() for v in value if str(v).strip()]
+    text, out, cur, quoted = str(value or ""), [], [], False
+    for ch in text:
+        if ch == '"':
+            quoted = not quoted
+        if ch in ";\n" and not quoted:
+            out.append("".join(cur))
+            cur = []
+        else:
+            cur.append(ch)
+    if quoted:
+        return split_list(text)
+    out.append("".join(cur))
+    return [p.strip() for p in out if p.strip()]
+
+
+# 3.26: keywords that compare a value found by the rule's search regex, e.g. {username}=Hermanns
+#   {name}=value     equal (not case-sensitive, spaces at both ends ignored, inner spaces count as one)
+#   {name}!=value    not equal
+#   {name}=*mann*    with * / ? (unquoted): wildcards
+#   {name}="a; *b"   in double quotes: taken literally ("" = one quote character)
+#   {name}=re:^\d+$  regular expression on the value
+#   {name}=          empty (the regex found nothing)    {name}!=  found something
+# name: a named group of the search regex (username or regex-username) or searchregex1 … searchregex9
+VALUE_KEYWORD = re.compile(r"^\{\s*([A-Za-z_][\w-]*)\s*\}\s*(!?=)(.*)$", re.S)
+
+
+@dataclass(frozen=True)
+class ValueKeyword:
+    name: str
+    negate: bool
+    mode: str          # exact / wild / re
+    value: str
+
+
+def parse_value_keyword(keyword: str) -> ValueKeyword | None:
+    m = VALUE_KEYWORD.match(keyword.strip())
+    if not m:
+        return None
+    name, op, raw = m.group(1), m.group(2), m.group(3).strip()
+    if len(raw) >= 2 and raw[0] == raw[-1] == '"':
+        mode, value = "exact", raw[1:-1].replace('""', '"')
+    elif raw.lower().startswith("re:"):
+        mode, value = "re", raw[3:]
+    elif "*" in raw or "?" in raw:
+        mode, value = "wild", raw
+    else:
+        mode, value = "exact", raw
+    return ValueKeyword(name, op == "!=", mode, value)
+
+
+def _norm_value(v: str) -> str:
+    return " ".join(str(v or "").split()).casefold()
+
+
+def value_keyword_hit(k: ValueKeyword, ctx: dict[str, str]) -> bool:
+    found = _norm_value(ctx.get(regex_key(k.name)) or "")
+    if k.mode == "re":
+        try:
+            hit = re.search(k.value, found, re.IGNORECASE) is not None
+        except re.error:
+            hit = False
+    elif k.mode == "wild":
+        hit = fnmatch.fnmatchcase(found, _norm_value(k.value))
+    else:
+        hit = found == _norm_value(k.value)
+    return hit != k.negate
+
+
+def regex_key(name: str) -> str:
+    """Placeholder key of a name in a value keyword: searchregexN and regex-x stay, a bare group name gets the prefix."""
+    n = name.lower()
+    if n.startswith("regex-") or re.fullmatch(r"searchregex\d+", n):
+        return n
+    return "regex-" + n
+
+
+def value_keyword_problems(keywords: list[str], pattern: str, prefix: str = "") -> list[str]:
+    """Value keywords need a search regex in the rule that defines the name."""
+    problems = []
+    for kw in keywords:
+        k = parse_value_keyword(kw)
+        if k is None:
+            continue
+        key = regex_key(k.name)
+        if not pattern:
+            problems.append(f"{prefix}keyword '{kw}' compares a value of the search regex – the rule has none")
+            continue
+        try:
+            rx = re.compile(pattern)
+        except re.error:
+            continue                                     # reported for the search regex itself
+        if key.startswith("searchregex"):
+            from .templating import SEARCH_MAX
+            if not 1 <= int(key[11:]) <= SEARCH_MAX:
+                problems.append(f"{prefix}keyword '{kw}': only searchregex1 … searchregex{SEARCH_MAX} exist")
+        elif key[6:] not in {g.lower() for g in rx.groupindex}:
+            groups = ", ".join(rx.groupindex) or "none"
+            problems.append(f"{prefix}keyword '{kw}': the search regex has no named group "
+                            f"'{key[6:]}' (named groups: {groups})")
+        if k.mode == "re":
+            try:
+                re.compile(k.value)
+            except re.error as exc:
+                problems.append(f"{prefix}keyword '{kw}': invalid regular expression: {exc}")
+    return problems
+
+
 # ===================================================================== model
 @dataclass
 class Rule:
@@ -202,7 +314,7 @@ class Rule:
                 and time_matches(self.days, self.time_from, self.time_to, mail.received_local)):
             return False
         if self.condition is not None:                   # detailed: ((1 OR 2) AND (3 OR 4)) OR 5 …
-            hit = evaluate_condition(self.condition, mail)
+            hit = evaluate_condition(self.condition, mail, self.regex_values)
         else:                                            # simple: senders, keywords, attachments
             hit = (self._sender_matches(mail.sender, mail.sender_name) and self._keywords_match(mail)
                    and attachments_match(self.attachment, self.attachment_names, mail))
@@ -215,7 +327,19 @@ class Rule:
         return sender_matches(self.senders, sender, sender_name)
 
     def _keywords_match(self, mail: "MailView") -> bool:
-        return keywords_match(self.keywords, self.search_in, self.keyword_logic, mail)
+        return keywords_match(self.keywords, self.search_in, self.keyword_logic, mail, self.regex_values)
+
+    def regex_values(self, mail: "MailView") -> dict[str, str]:
+        """The values of the rule's search regex for this mail ({regex-x}, {searchregexN}) – for value keywords."""
+        pattern = str(self.params.get("search_regex") or "")
+        if not pattern:
+            return {}
+        from .templating import search_context, search_text
+        where = str(self.params.get("search_regex_in") or "body")
+        cache = mail.__dict__.setdefault("_regex_values", {})
+        if (pattern, where) not in cache:
+            cache[(pattern, where)] = search_context(pattern, search_text(mail, where))
+        return cache[(pattern, where)]
 
 
 def sender_matches(senders: list[str], sender: str, sender_name: str = "") -> bool:
@@ -248,11 +372,19 @@ def sender_matches(senders: list[str], sender: str, sender_name: str = "") -> bo
     return False
 
 
-def keywords_match(keywords: list[str], search_in: tuple[str, ...], logic: str, mail: "MailView") -> bool:
+def keywords_match(keywords: list[str], search_in: tuple[str, ...], logic: str, mail: "MailView",
+                   regex_values=None) -> bool:
+    """regex_values(mail) -> {regex-x: value, searchregexN: value} for value keywords ({name}=value)."""
     if not keywords:
         return True
     haystack = "\n".join(getattr(mail, f) for f in search_in).lower()
-    hits = [_keyword_hit(k, haystack) for k in keywords]
+
+    def hit(k: str) -> bool:
+        vk = parse_value_keyword(k)
+        if vk is not None:
+            return value_keyword_hit(vk, regex_values(mail) if regex_values else {})
+        return _keyword_hit(k, haystack)
+    hits = (hit(k) for k in keywords)                    # lazy: the search regex only runs if needed
     return all(hits) if logic == "ALL" else any(hits)
 
 
@@ -366,7 +498,7 @@ def normalize_condition(raw: Any) -> dict | None:
         if n.get("type") == "cond":
             search = str(n.get("search_in") or "").strip().lower().replace(" ", "")
             logic = str(n.get("keyword_logic") or "ANY").strip().upper()
-            return new_cond(senders=split_list(n.get("senders")), keywords=split_list(n.get("keywords")),
+            return new_cond(senders=split_list(n.get("senders")), keywords=split_keywords(n.get("keywords")),
                             search_in=SEARCH_IN_ALIASES.get(search, search),
                             keyword_logic=KEYWORD_LOGIC_ALIASES.get(logic, logic),
                             attachment=str(n.get("attachment") or "any").strip().lower(),
@@ -384,7 +516,7 @@ def condition_leaves(node: dict | None) -> list[dict]:
     return [leaf for i in node.get("items", []) for leaf in condition_leaves(i)]
 
 
-def validate_condition(node: dict | None) -> list[str]:
+def validate_condition(node: dict | None, search_regex: str = "") -> list[str]:
     if not node:
         return ["the detailed rule has no sub-rule yet"]
     problems: list[str] = []
@@ -407,7 +539,8 @@ def validate_condition(node: dict | None) -> list[str]:
             if not n["senders"] and not n["keywords"] and n["attachment"] == "any" and not n["attachment_names"]:
                 problems.append(f"sub-rule {k}: neither senders nor keywords (use sender * for 'all mails')")
             problems.extend(validate_attachments(n["attachment"], n["attachment_names"], f"sub-rule {k}: "))
-            for pattern in n["senders"] + n["keywords"]:
+            problems.extend(value_keyword_problems(n["keywords"], search_regex, f"sub-rule {k}: "))
+            for pattern in n["senders"] + [x for x in n["keywords"] if parse_value_keyword(x) is None]:
                 if pattern.lower().startswith("re:"):
                     try:
                         re.compile(pattern[3:])
@@ -423,12 +556,13 @@ def validate_condition(node: dict | None) -> list[str]:
     return problems
 
 
-def evaluate_condition(node: dict, mail: "MailView") -> bool:
+def evaluate_condition(node: dict, mail: "MailView", regex_values=None) -> bool:
     if node["type"] == "group":
-        results = (evaluate_condition(i, mail) for i in node["items"])      # short-circuit: any()/all()
+        results = (evaluate_condition(i, mail, regex_values) for i in node["items"])   # short-circuit: any()/all()
         return all(results) if node["op"] == "and" else any(results)
     return (sender_matches(node["senders"], mail.sender, mail.sender_name)
-            and keywords_match(node["keywords"], SEARCH_IN[node["search_in"]], node["keyword_logic"], mail)
+            and keywords_match(node["keywords"], SEARCH_IN[node["search_in"]], node["keyword_logic"], mail,
+                               regex_values)
             and attachments_match(node.get("attachment", "any"), node.get("attachment_names", []), mail))
 
 
@@ -687,7 +821,7 @@ def normalize_entry(raw: dict) -> dict:
     e["delete_mode"] = DELETE_MODE_ALIASES.get(mode, mode)
 
     e["senders"] = split_list(raw.get("senders"))
-    e["keywords"] = split_list(raw.get("keywords"))
+    e["keywords"] = split_keywords(raw.get("keywords"))
     e["actions"] = [ACTION_ALIASES.get(a.lower(), a.lower()) for a in _list_field(raw.get("actions"))]
     # one mailbox per rule; older versions stored a list ("mailboxes") – extra ones are split off in expand_entries
     boxes = [m.lower() for m in _list_field(raw.get("mailbox") or raw.get("mailboxes"))]
@@ -787,12 +921,13 @@ def entry_to_rule(e: dict, index: int, known_actions: dict[str, Any],
         problems.append(f"priority '{e['priority']}' is not a number")
     detailed = e.get("mode") == "detailed"
     if detailed:
-        problems += validate_condition(e.get("condition"))
+        problems += validate_condition(e.get("condition"), e.get("search_regex") or "")
     else:
         if not e["senders"] and not e["keywords"] and e["attachment"] == "any" and not e["attachment_names"]:
             problems.append("neither senders nor keywords given (use sender * for 'all mails')")
         problems += validate_attachments(e["attachment"], e["attachment_names"])
-        for pattern in e["senders"] + e["keywords"]:
+        problems += value_keyword_problems(e["keywords"], e.get("search_regex") or "")
+        for pattern in e["senders"] + [x for x in e["keywords"] if parse_value_keyword(x) is None]:
             if pattern.lower().startswith("re:"):
                 try:
                     re.compile(pattern[3:])

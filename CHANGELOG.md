@@ -2,6 +2,18 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 3.26.0 – 2026-12-14
+**Keywords with values of the search regex**
+- A keyword `{name}=value` compares a value found by the rule's search regex (own or from the library) – a named
+  group (`{username}` or `{regex-username}`) or `{searchregex1}` … `{searchregex9}`. Variants: `!=` not equal,
+  `*` / `?` wildcards, `re:` regular expression, `"…"` literal (no wildcards, `;` allowed), `{name}=` nothing found,
+  `{name}!=` something found.
+- Not case-sensitive; spaces at both ends are ignored and several spaces count as one – spaces and special characters
+  are part of the value. Works with OR / AND and in the sub-rules of detailed rules; the search regex runs only when
+  such a keyword is checked (once per mail).
+- Saving checks that the name exists in the search regex (and that a search regex is set). Help with examples in the
+  rule form below the keywords.
+
 ## 3.25.0 – 2026-12-13
 **Regex library**
 - New page *Mail-Rules → Regex library* (administrators): search regexes with name, description and who may use them
