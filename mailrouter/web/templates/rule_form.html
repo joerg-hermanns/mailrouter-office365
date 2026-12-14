@@ -65,16 +65,20 @@
           <small><code>max@company.com</code> · <code>*@company.com</code> · <code>@company.com</code> (incl. subdomains) · <code>re:^invoice.*@</code> · <code>name:*Backup*</code> (display name) · <code>*</code> = everyone · empty = any</small></label>
         <label>Keywords <textarea name="keywords" rows="4" placeholder="one keyword per line">{{ e.keywords|join('\n') }}</textarea>
           <small>case-insensitive · <code>re:Invoice\s+\d+</code> for regular expressions · empty = any<br>
-            Value of the search regex: <code>{username}=Hermanns</code> · <code>{username}!=Muster</code> ·
-            <code>{username}=*mann*</code> · <code>{username}="Muster; Anna"</code> (literal) ·
-            <code>{searchregex1}=re:^\d{4}$</code> · <code>{username}!=</code> (found)</small></label>
+            Value of the search regex: <code>{<span data-rx-name="username">username</span>}=Hermanns</code> ·
+            <code>{<span data-rx-name="username">username</span>}!=Muster</code> ·
+            <code>{<span data-rx-name="username">username</span>}=*mann*</code> ·
+            <code>{<span data-rx-name="username">username</span>}="Muster; Anna"</code> (literal) ·
+            <code>{<span data-rx-name="username">username</span>}=re:^\d{4}$</code> ·
+            <code>{<span data-rx-name="username">username</span>}!=</code> (found)</small></label>
       </div>
       <details class="small value-help">
         <summary>Keywords with values of the search regex</summary>
+        <p class="hidden" data-rx-list="keyword"><strong>The search regex of this rule provides:</strong> <span class="rx-list"></span></p>
         <p>A keyword <code>{name}=value</code> does not search the text, it compares a value the rule's
-          <strong>search regex</strong> found (tab <em>search regex</em> – from the library or own) – <code>name</code> is a
-          named group <code>(?P&lt;name&gt;…)</code> (also written <code>{regex-name}</code>) or <code>{searchregex1}</code> …
-          <code>{searchregex{{ search_max }}}</code>. It counts like any other keyword (OR / AND, also in sub-rules).</p>
+          <strong>search regex</strong> found (section <em>Search regex</em> – from the library or own) – <code>name</code> is a
+          named group <code>(?P&lt;name&gt;…)</code> (also written <code>{regex-name}</code>). It counts like any other
+          keyword (OR / AND, also in sub-rules).</p>
         <ul>
           <li><code>{username}=Hermanns</code> – equal; not case-sensitive, spaces at both ends are ignored and several
             spaces count as one, so <code>{username}=Jörg  Hermanns</code> works too. Special characters are just text.</li>
@@ -113,7 +117,8 @@
       <input type="hidden" name="condition" id="cond-json" value='{{ (e.condition or none)|tojson }}'>
       <script type="application/json" id="cond-labels">{{ {"search_in": search_in, "logic": keyword_logic, "attachment": attachment_modes}|tojson }}</script>
       <small class="muted">Sender patterns and keywords work exactly as in a simple rule; an empty field means “any”.
-        Keywords like <code>{username}=Hermanns</code> compare a value of the rule's search regex.</small>
+        Keywords like <code>{<span data-rx-name="username">username</span>}=Hermanns</code> compare a value of the rule's search regex.
+        <span class="hidden" data-rx-list="keyword">Values of the search regex: <span class="rx-list"></span></span></small>
     </div>
 
     <details class="more" {{ 'open' if e.days or e.time_from or e.time_to or (e.inbox_tab and e.inbox_tab != 'any') or e.newsletter_only }}>
@@ -176,9 +181,8 @@
         <em>Subject + body</em> the text is the subject, a line break, then the body, so <code>(?m)^</code> or
         <code>\A</code> marks the start of the subject line. Named groups
         <code>(?P&lt;name&gt;…)</code> become the placeholder <code>{regex-name}</code> (value of the first match; for
-        an executor also <code>{param:regex-name}</code>). In addition <code>{searchregex1}</code> …
-        <code>{searchregex{{ search_max }}}</code>: without groups each match, with groups (…) the groups – of the
-        first match, then of the next one. Placeholders without a value stay empty.</small>
+        an executor also <code>{param:regex-name}</code>). Only named groups give placeholders; placeholders without a
+        value stay empty.</small>
       <details class="regex-test">
         <summary>Try it on a sample text</summary>
         <div class="drop-zone" id="regex-drop" data-url="{{ url_for('rules_regex_file') }}" tabindex="0" role="button"
@@ -263,7 +267,7 @@
         {% if not executor_names and is_admin %}<small>No executor configured yet – add one under <a href="{{ url_for('executors_list') }}">App-Settings → Executors</a>.</small>{% endif %}</label>
       <label data-field="executor_command">Executor command
         <input name="executor_command" value="{{ e.executor_command }}" placeholder="command name on the executor, e.g. ticket-import">
-        <small>Parameters for <code>{param:NAME}</code>: Extra JSON <code>{"params": {"queue": "{searchregex1}"}}</code></small></label>
+        <small>Parameters for <code>{param:NAME}</code>: Extra JSON <code>{"params": {"queue": "{regex-queue}"}}</code></small></label>
       <label data-field="executor_ignore_errors" class="check span2"><input type="checkbox" name="executor_ignore_errors"
              {{ 'checked' if e.executor_ignore_errors }}> <span class="nowrap">Ignore executor errors</span>
         <span class="muted small">– if the command fails (exit code ≠ 0, timeout, executor not reachable), the action
@@ -279,8 +283,9 @@
         <small>“delete” replaces moving to the target folder and only happens after all other actions have succeeded.</small></label>
     </div>
     <p class="small muted">Placeholders: {% for p in placeholders %}<code>{{ '{' ~ p ~ '}' }}</code> {% endfor %}
-      <code>{searchregex1}</code> … <code>{searchregex{{ search_max }}}</code> and <code>{regex-name}</code> for each
-      named group <code>(?P&lt;name&gt;…)</code> of the search regex<br>
+      and <code>{regex-name}</code> for each
+      named group <code>(?P&lt;name&gt;…)</code> of the search regex
+      <span class="hidden" data-rx-list="placeholder">– this rule's search regex: <span class="rx-list"></span></span><br>
       Maximum length: <code>{body:512}</code> inserts at most 512 characters (a longer text is cut and ends with “…”).</p>
   </section>
 

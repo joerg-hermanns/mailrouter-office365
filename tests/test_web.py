@@ -696,25 +696,27 @@ def test_regex_sample_from_mail_file(client):
 
 def test_search_regex_in_rule_form_and_test(client, tmp_path):
     form = {"_csrf": client.csrf, "name": "Tickets", "priority": "10", "active": "on", "senders": "*",
-            "actions": ["teams"], "teams_webhook": "Sales", "message": "Ticket {searchregex1}",
-            "search_regex": r"Ticket #(\d+)", "target_folder": "Done", "mailbox": "box@x.de"}
+            "actions": ["teams"], "teams_webhook": "Sales", "message": "Ticket {regex-t}",
+            "search_regex": r"Ticket #(?P<t>\d+)", "target_folder": "Done", "mailbox": "box@x.de"}
     assert client.post("/rules/new", data=form).status_code == 302
     e = read_entries(tmp_path / "rules.json")[0]
-    assert e["search_regex"] == r"Ticket #(\d+)"
+    assert e["search_regex"] == r"Ticket #(?P<t>\d+)"
     page = client.get(f"/rules/{e['id']}").get_data(as_text=True)
-    assert 'name="search_regex"' in page and "{searchregex9}" in page
+    assert 'name="search_regex"' in page and "searchregex" not in page
     r = client.post("/rules/new", data={**form, "search_regex": "(broken"})
     assert r.status_code == 200 and "invalid search regex" in r.get_data(as_text=True)
     t = client.post("/rules/regex-test", data={"_csrf": client.csrf, "pattern": r"#(\d+)",
                                                "text": "Ticket #12 and #34"}).get_json()
-    assert t == {"error": None, "values": ["12", "34"], "named": []}
+    assert t == {"error": None, "matched": True, "named": []}
     t = client.post("/rules/regex-test", data={"_csrf": client.csrf, "pattern": r"#(?P<ticket>\d+)( (?P<x>z))?",
                                                "text": "Ticket #12 and #34"}).get_json()
-    assert t["named"] == [["ticket", "12"], ["x", ""]] and t["values"][:2] == ["12", ""]
-    for where, values in (("subject", ["1"]), ("subject+body", ["1", "12", "34"]), ("body", ["12", "34"])):
-        t = client.post("/rules/regex-test", data={"_csrf": client.csrf, "pattern": r"#(\d+)", "where": where,
+    assert t["named"] == [["ticket", "12"], ["x", ""]] and t["matched"]
+    for where, value in (("subject", "1"), ("subject+body", "1"), ("body", "12")):
+        t = client.post("/rules/regex-test", data={"_csrf": client.csrf, "pattern": r"#(?P<n>\d+)", "where": where,
                                                    "subject": "Re: #1", "text": "Ticket #12 and #34"}).get_json()
-        assert t["values"] == values, where
+        assert t["named"] == [["n", value]], where
+    t = client.post("/rules/regex-test", data={"_csrf": client.csrf, "pattern": "nothing", "text": "x"}).get_json()
+    assert t["matched"] is False
     form2 = {**form, "search_regex_in": "subject+body"}
     assert client.post(f"/rules/{e['id']}", data=form2).status_code == 302
     assert read_entries(tmp_path / "rules.json")[0]["search_regex_in"] == "subject+body"

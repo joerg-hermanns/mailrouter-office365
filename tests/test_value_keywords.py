@@ -46,7 +46,6 @@ def test_matching_with_spaces_and_special_characters():
     assert rule(["{username}=re:hermanns \\(it"]).matches(m)
     assert rule(["{username}!="]).matches(m) and not rule(["{username}="]).matches(m)
     assert rule(["{username}="]).matches(mail("nothing here"))
-    assert rule(["{searchregex1}=Jörg Hermanns (IT/Köln)"]).matches(m)
     # mixed with text keywords, AND / OR
     assert rule(["{username}=Muster", "gruß"]).matches(m)
     assert not rule(["{username}=Muster", "gruß"], logic="ALL").matches(m)
@@ -62,9 +61,9 @@ def test_validation():
         return " ".join(rs.errors)
     assert "the rule has none" in problems(["{username}=x"], pattern="")
     assert "no named group 'user'" in problems(["{user}=x"]) and "username" in problems(["{user}=x"])
-    assert "searchregex1 … searchregex9" in problems(["{searchregex12}=x"])
+    assert "no longer exists" in problems(["{searchregex1}=x"])
     assert "invalid regular expression" in problems(["{username}=re:("])
-    assert problems(["{username}=x", "{searchregex2}=y"]) == ""
+    assert problems(["{username}=x", "{regex-username}!=y"]) == ""
 
 
 def test_detailed_rule_and_library_regex(tmp_path):

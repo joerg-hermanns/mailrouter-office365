@@ -250,8 +250,8 @@ The rule form only shows the fields the selected actions need, and folder names 
 - **Senders:** exact address, `*@company.com`, `@company.com` (incl. subdomains), `re:<regex>`, `name:<display name>` (wildcards allowed, e.g. `name:*Backup*`) or `*` for everyone.
 - **Keywords:** searched in subject, body or both; *any* (OR) or *all* (AND); regex with `re:`.
 - **Keywords with values of the search regex:** `{name}=value` compares a value the rule's search regex (own or from
-  the library) found instead of searching the text – `name` is a named group `(?P<name>…)` (also `{regex-name}`) or
-  `{searchregex1}` … `{searchregex9}`. Example: search regex `Benutzer:\s*(?P<username>[^\n]+)` and keyword
+  the library) found instead of searching the text – `name` is a named group `(?P<name>…)` (also written
+  `{regex-name}`). Example: search regex `Benutzer:\s*(?P<username>[^\n]+)` and keyword
   `{username}=Hermanns`.
   - `{name}=value` equal – not case-sensitive, spaces at both ends ignored, several spaces count as one; spaces and
     special characters are simply part of the value (`{username}=Jörg Hermanns (IT/Köln)`)
@@ -277,7 +277,7 @@ The rule form only shows the fields the selected actions need, and folder names 
 
 - **Placeholders** in subject and message: `{subject} {sender} {sender_name} {received} {preview} {body} {rule} {mailbox} {inbox_tab} {link} {appinstance}` (`{appinstance}` = name of the application, see Settings).
 - **Maximum length:** every placeholder – in rules and reminders – takes an optional maximum length after a colon: `{body:512}` inserts at most 512 characters; a longer value is cut and ends with “…”.
-- **Search regex** (optional, per rule, up to 4,096 characters in a multi-line field – line breaks typed there only help reading and are removed when saving; use `\n` to match a line break): a regular expression searched in the mail text (not case-sensitive) – *Search regex in* chooses **Body** (default), **Subject** or **Subject + body** (subject, a line break, then the body; `\A` or `(?m)^` mark the start of the subject line); what it finds fills `{searchregex1}` … `{searchregex9}` for Teams, mail, forward, reply and webhook. Without groups each match is one value, with groups `( … )` the groups are the values (those of the first match, then of the next one …). Example: `Order (\d+) from (\S+)` on “Order 4711 from ACME” → `{searchregex1}` = 4711, `{searchregex2}` = ACME. Named groups `(?P<name> … )` additionally fill their own placeholder `{regex-name}` (value of the first match), e.g. `Order (?P<order>\d+)` → `{regex-order}`; for the executor they are also sent as `{param:regex-name}`. Placeholders without a value stay empty; `.` does not cross line breaks (use `[\s\S]` for that). *Try it on a sample text* in the rule form shows the result.
+- **Search regex** (optional, per rule, up to 4,096 characters in a multi-line field – line breaks typed there only help reading and are removed when saving; use `\n` to match a line break): a regular expression searched in the mail text (not case-sensitive) – *Search regex in* chooses **Body** (default), **Subject** or **Subject + body** (subject, a line break, then the body; `\A` or `(?m)^` mark the start of the subject line); its **named groups** `(?P<name> … )` fill the placeholders `{regex-name}` (value of the first match) for Teams, mail, forward, reply, webhook, executor and Message Router – e.g. `Order (?P<order>\d+) from (?P<customer>\S+)` on “Order 4711 from ACME” → `{regex-order}` = 4711, `{regex-customer}` = ACME; for the executor they are also sent as `{param:regex-name}`. Groups without a name give no placeholder (the numbered `{searchregex1}` … `{searchregex9}` were removed in 3.27 – a rule still using them shows an error). In the rule form the named groups of the chosen regex appear as chips below the keywords (a click inserts `{name}=`) and in the hints. Placeholders without a value stay empty; `.` does not cross line breaks (use `[\s\S]` for that). *Try it on a sample text* in the rule form shows the result.
 - **Regex library** (*Mail-Rules → Regex library*, administrators only): search regexes with a name, a description and
   who may use them – *all users* or *only chosen users* (administrators always). In the rule form, *Search regex*
   offers *none*, the library regexes available to the user and – for administrators – an *own regex* typed into the
@@ -292,8 +292,7 @@ The rule form only shows the fields the selected actions need, and folder names 
   prefix `regex-` means a group name can never clash with a built-in placeholder such as `{subject}` or `{link}`.
   Group names consist of letters, digits and `_` (Python rules). The value comes from the **first** match of the
   pattern; a group that did not take part in it (optional part missing) or no match at all gives an empty value.
-  Maximum length works as usual (`{regex-file:80}`). Named groups also count as normal groups for
-  `{searchregex1}` … `{searchregex9}`. Example:
+  Maximum length works as usual (`{regex-file:80}`). Example:
 
   ```
   (?ms)^(?P<date>\d{4}-\d{2}-\d{2}) (?P<time>\d{2}:\d{2}:\d{2}) Event <(?P<event>[^>]+)>(?:.*?^PID:\s*(?P<pid>\d+))?
@@ -434,7 +433,7 @@ MailRouter server must be in the executor's `access.txt`). Changes to `config.ya
 
 In the rule choose the action **executor**, the *Executor* (name from `executors:`) and the *Executor command* (a
 command name defined in the executor's `config.yaml` – MailRouter cannot send arbitrary command lines). Extra JSON:
-`{"params": {"queue": "{searchregex1}"}}` passes values to `{param:queue}` on the executor (MailRouter placeholders
+`{"params": {"queue": "{regex-queue}"}}` passes values to `{param:queue}` on the executor (MailRouter placeholders
 are filled in). Named groups of the rule's search regex are sent automatically: `(?P<pid>…)` arrives as
 `{param:regex-pid}` (environment variable `MRX_PARAM_REGEX_PID`, and in `mail.json` under `params`) without an
 Extra JSON entry – an explicit entry with the same name wins; `{"send_eml": false}` sends only the mail data without the `.eml`.

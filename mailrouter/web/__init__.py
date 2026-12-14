@@ -37,7 +37,7 @@ from ..rules import (ATTACHMENT, COND_MAX_DEPTH, COND_MAX_LEAVES, DELETE_MODES, 
                      normalize_entry, read_entries, read_table_entries, save_entries)
 from .. import numbering
 from .. import rule_history as rh
-from ..templating import PLACEHOLDERS, SEARCH_FLAGS, SEARCH_MAX, search_named, search_values
+from ..templating import PLACEHOLDERS, SEARCH_FLAGS, search_named
 from .. import access as acc
 from .. import notify as nt
 from ..sso import SsoClient, SsoError, SsoSettings
@@ -810,7 +810,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                                edit_mailboxes=editable_mailboxes(),
                                actions=get_actions(), search_in=SEARCH_IN_LABELS, keyword_logic=KEYWORD_LOGIC,
                                inbox_tabs=INBOX_TABS, delete_modes=DELETE_MODES, placeholders=PLACEHOLDERS,
-                               search_max=SEARCH_MAX, search_regex_in=SEARCH_REGEX_IN_LABELS, search_regex_max=SEARCH_REGEX_MAX,
+                               search_regex_in=SEARCH_REGEX_IN_LABELS, search_regex_max=SEARCH_REGEX_MAX,
                                limited_actions=LIMITED_ACTIONS, action_text_fields=ACTION_TEXT_FIELDS,
                                text_defaults=TEXT_DEFAULTS,
                                limit_defaults={"max": LIMIT_MAX_DEFAULT, "minutes": LIMIT_MINUTES_DEFAULT,
@@ -953,7 +953,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.post("/rules/regex-test")
     @login_required
     def rules_regex_test():
-        """Rule form: what the search regex finds in a sample text ({regex-name}, {searchregex1} … 9)."""
+        """Rule form: what the search regex finds in a sample text ({regex-name} for its named groups)."""
         pattern = re.sub(r"[\r\n]+", "", request.form.get("pattern") or "").strip()[:SEARCH_REGEX_MAX]
         where = request.form.get("where") or "body"
         subject = (request.form.get("subject") or "").replace("\r", " ").replace("\n", " ")[:1000]
@@ -965,7 +965,9 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
             re.compile(pattern, SEARCH_FLAGS)
         except re.error as exc:
             return jsonify(error=f"Invalid regular expression: {exc}", values=[])
-        return jsonify(error=None, values=search_values(pattern, text), named=list(search_named(pattern, text).items()))   # list: keeps the order of the groups
+        m = re.search(pattern, text, SEARCH_FLAGS)
+        return jsonify(error=None, matched=m is not None,
+                       named=list(search_named(pattern, text).items()))   # list: keeps the order of the groups
 
     REGEX_FILE_MAX = 30 * 1024 * 1024
 
@@ -2558,7 +2560,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         return render_template("regex_form.html", r=r, is_new=is_new, problems=problems or [],
                                usernames=all_usernames(), visibility=srx.VISIBILITY, pattern_max=srx.PATTERN_MAX,
                                linked=[] if is_new else regex_users(r["id"]),
-                               search_regex_in=SEARCH_REGEX_IN_LABELS, search_max=SEARCH_MAX), \
+                               search_regex_in=SEARCH_REGEX_IN_LABELS), \
             (400 if problems else 200)
 
     @app.route("/rules/regexes")

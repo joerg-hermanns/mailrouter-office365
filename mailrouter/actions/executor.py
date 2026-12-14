@@ -12,7 +12,7 @@ Several executor instances can be configured in config.yaml:
 
 The rule names the executor and the command (configured on the executor – MailRouter cannot send arbitrary command
 lines unless the executor explicitly allows it for this client). Extra JSON:
-    {"params": {"queue": "{searchregex1}"}}   values for {param:NAME} on the executor (placeholders are filled)
+    {"params": {"queue": "{regex-queue}"}}   values for {param:NAME} on the executor (placeholders are filled)
     {"send_eml": false}                       do not send the complete mail (MIME) – metadata only
     {"inline": {"run": ["C:\\\\Tools\\\\x.exe", "{eml}"]}}   own command line (only if allow_inline is set there)
 

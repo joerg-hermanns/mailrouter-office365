@@ -5,8 +5,8 @@
   <h1>Regex library</h1>
   <div class="actions"><a class="btn primary" href="{{ url_for('regex_edit') }}">+ New regex</a></div>
 </div>
-<p class="muted">Search regexes rules can use to take values out of a mail (placeholders <code>{regex-name}</code>,
-  <code>{searchregex1}</code> …). Only administrators keep this list and write regexes; in the rule form every user can
+<p class="muted">Search regexes rules can use to take values out of a mail (placeholder <code>{regex-name}</code> for each
+  named group <code>(?P&lt;name&gt;…)</code>). Only administrators keep this list and write regexes; in the rule form every user can
   pick the regexes that are available to them. A changed regex applies to all rules that use it from the next run; a
   regex that is still used cannot be deleted.
   {% if own %}<br>{{ own }} rule{{ '' if own == 1 else 's' }} use{{ 's' if own == 1 }} an own regex typed into the rule – in the rule form an administrator can save it in the library.{% endif %}</p>

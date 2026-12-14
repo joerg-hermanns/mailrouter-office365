@@ -177,7 +177,7 @@ def test_action_validate_and_run(tmp_path, server, monkeypatch):
     act = get_actions()["messagerouter"]
     assert act.validate({"recipients": [], "messagerouter_severity": "LOW", "messagerouter_timeout": 0})
     assert "UPNs" in act.validate({"recipients": ["no spaces allowed"], "messagerouter_timeout": 0})[0]
-    assert act.validate({"recipients": ["@it", "max@x.de", "{searchregex1}"], "messagerouter_severity": "critical",
+    assert act.validate({"recipients": ["@it", "max@x.de", "{regex-team}"], "messagerouter_severity": "critical",
                          "messagerouter_timeout": 0}) == []
     assert act.validate({"recipients": ["@it"], "messagerouter_severity": "LOUD", "messagerouter_timeout": -1})
 

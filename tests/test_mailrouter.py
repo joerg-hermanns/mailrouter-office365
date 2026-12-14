@@ -13,7 +13,7 @@ from mailrouter.actions import get_actions  # noqa: E402
 from mailrouter.config import Config  # noqa: E402
 from mailrouter.graph import GraphError  # noqa: E402
 from mailrouter.processor import Processor  # noqa: E402
-from mailrouter.rules import MailView, load_rules, migrate_file, read_entries  # noqa: E402
+from mailrouter.rules import MailView, build_ruleset, load_rules, migrate_file, new_entry, read_entries  # noqa: E402
 from mailrouter.templating import render  # noqa: E402
 
 CSV_HEADER = ("Active;Priority;Rule name;Senders;Keywords;Search in;Keyword logic;Actions;"
@@ -398,18 +398,16 @@ def test_stale_folder_id_is_looked_up_again(tmp_path):
 
 
 # ------------------------------------------------------------ search regex placeholders
-def test_search_values():
-    from mailrouter.templating import search_context, search_values
+def test_numbered_search_placeholders_are_gone(tmp_path):
+    from mailrouter.templating import search_context
     text = "Ticket #4711 opened\nticket #4712 closed"
-    assert search_values(r"ticket #\d+", text) == ["Ticket #4711", "ticket #4712"]          # no group: whole match
-    assert search_values(r"Ticket #(\d+)", text) == ["4711", "4712"]                       # one group, every match
-    assert search_values(r"#(\d+) (\w+)", text) == ["4711", "opened", "4712", "closed"]     # groups of each match
-    assert search_values(r"(a)|(b)", "b") == ["", "b"]                                     # unused group -> empty
-    assert search_values(r"\d", "1 2 3 4 5 6 7 8 9 10 11") == [str(i) for i in range(1, 10)]   # at most 9
-    assert search_values(r"nothing", text) == [] and search_values("(", text) == [] and search_values("", text) == []
-    ctx = search_context(r"#(\d+)", text)
-    assert ctx["searchregex1"] == "4711" and ctx["searchregex2"] == "4712" and ctx["searchregex9"] == ""
-    assert render("{searchregex1}/{searchregex3}.", ctx) == "4711/."                       # empty ones disappear
+    assert search_context(r"#(\d+)", text) == {}                                          # 3.27: only named groups
+    assert search_context(r"#(?P<t>\d+)", text) == {"regex-t": "4711"}
+    rs = build_ruleset([new_entry(name="Old", senders=["*"], actions=["send_mail"], target_folder="Z",
+                                  mailbox="a@x.de", send_mail_recipients=["a@x.de"],
+                                  send_mail_subject="Ticket {searchregex1} {searchregex2:5}", search_regex=r"#(\d+)")],
+                       get_actions())
+    assert "{searchregex1}, {searchregex2:5} no longer exists" in rs.errors[0] and "(?P<name>…)" in rs.errors[0]
 
 
 def test_search_regex_named_groups():
@@ -426,7 +424,7 @@ def test_search_regex_named_groups():
                      "app": "robocopy.exe", "file": "D:\\data\\a.txt", "user": "CORP\\svc",
                      "program": "robocopy.exe", "reason": "update"}            # first match only
     ctx = search_context(pattern, text)
-    assert ctx["regex-pid"] == "4711" and ctx["searchregex1"] == "2026-12-10"   # numbered ones keep working
+    assert ctx["regex-pid"] == "4711" and "searchregex1" not in ctx
     assert render("{regex-event} ({regex-user}) {regex-file:6} {regex-nope} {subject}", ctx) == \
         "Backup (CORP\\svc) D:\\da… {regex-nope} {subject}"                  # unknown names stay untouched
     assert search_named(pattern, "nothing")["pid"] == "" and search_named(r"(\d+)", "1") == {}
@@ -439,13 +437,13 @@ def test_search_regex_fills_teams_mail_and_reply(tmp_path):
     header = CSV_HEADER + ";Search regex"
     body = "Order 4711 from ACME\nDelivery: 2026-12-24"
     proc, graph, http, _ = run(tmp_path, [
-        'yes;1;Orders;*;;;;"send_mail; teams; reply";boss@x.de;Order {searchregex1};'
-        'Customer {searchregex2}, delivery {searchregex3} {searchregex4};IT;;Done;;;'
-        r'Order (\d+) from (\S+)|Delivery: (\S+)',
+        'yes;1;Orders;*;;;;"send_mail; teams; reply";boss@x.de;Order {regex-order};'
+        'Customer {regex-customer}, delivery {regex-date};IT;;Done;;;'
+        r'(?s)Order (?P<order>\d+) from (?P<customer>\S+)(?:.*?Delivery: (?P<date>\S+))?',
     ], [mail(body=body)], header=header)
     assert proc.run_once().success == 1
     to, subject, text = graph.sent[0]
-    assert subject == "Order 4711" and text == "Customer ACME, delivery  "  # 3rd group only in the 2nd match (pos 6)
+    assert subject == "Order 4711" and text == "Customer ACME, delivery 2026-12-24"
     assert graph.replied == [("m1", text)]
     card = str(http.calls[0][1])
     assert "Order 4711" in card and "Customer ACME" in card
@@ -453,8 +451,8 @@ def test_search_regex_fills_teams_mail_and_reply(tmp_path):
 
 def test_search_regex_in_subject(tmp_path):
     header = CSV_HEADER + ";Search regex;Search regex in"
-    rows = ['yes;1;Orders;*;;;;send_mail;boss@x.de;Order {searchregex1} {regex-c};x;IT;;Done;;;'
-            r'(?s)Order (\d+)(?:.*?Customer (?P<c>\w+))?;' + where for where in ("subject", "subject+body", "", "body")]
+    rows = ['yes;1;Orders;*;;;;send_mail;boss@x.de;Order {regex-n} {regex-c};x;IT;;Done;;;'
+            r'(?s)Order (?P<n>\d+)(?:.*?Customer (?P<c>\w+))?;' + where for where in ("subject", "subject+body", "", "body")]
     for i, (row, expected) in enumerate(zip(rows, ["Order 1 ", "Order 1 ACME", "Order 2 ACME", "Order 2 ACME"])):
         (tmp_path / str(i)).mkdir()
         proc, graph, _, _ = run(tmp_path / str(i), [row], [mail(subject="Order 1", body="Order 2, Customer ACME")],
@@ -522,11 +520,11 @@ def test_invalid_search_regex_is_reported(tmp_path):
 # ------------------------------------------------------------ maximum length {name:N}
 def test_placeholder_max_length():
     from mailrouter.placeholder_fill import shorten
-    ctx = {"subject": "Hello", "body": "abcdefghij", "searchregex1": "4711"}
+    ctx = {"subject": "Hello", "body": "abcdefghij", "regex-n": "4711"}
     assert render("{body:5}|{body:10}|{body:99}|{body}", ctx) == "abcd…|abcdefghij|abcdefghij|abcdefghij"
     assert render("{subject:1}{body:0}", ctx) == "H"
     assert render("{text:3} {betreff:2}", ctx) == "ab… H…"                 # German aliases too
-    assert render("{searchregex1:2} {unknown:5} {body:x}", ctx) == "4… {unknown:5} {body:x}"
+    assert render("{regex-n:2} {unknown:5} {body:x}", ctx) == "4… {unknown:5} {body:x}"
     assert shorten("ab   cdef", 4) == "ab…"                                   # no blank before the …
     assert shorten("a &amp; b", 4, html=True) == "a…" and shorten('x<img src="y">', 5, html=True) == "x…"
 

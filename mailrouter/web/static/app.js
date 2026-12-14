@@ -47,6 +47,63 @@ const MR = (() => {
     regexChoice();
   }
 
+  /* Rule form (3.27): the "variables" of the search regex – its named groups (?P<name>…). Shown as chips at the
+     keywords ({name}= is inserted) and in the hints; updated on every change of the pattern or of the chosen regex. */
+  function regexVars(pattern) {
+    const p = String(pattern || '').replace(/[\r\n]+/g, '');
+    return [...new Set([...p.matchAll(/\(\?P<([A-Za-z_]\w*)>/g)].map((m) => m[1]))];
+  }
+  function setRegexVars(vars) {
+    const prev = window.MR_REGEX_VARS || [];
+    window.MR_REGEX_VARS = vars;
+    if (prev.join() !== vars.join() || !window.MR_REGEX_VARS_SENT) {
+      window.MR_REGEX_VARS_SENT = true;
+      document.dispatchEvent(new CustomEvent('mr:regexvars', { detail: vars }));
+    }
+  }
+  /* chips "{name}=" below a keywords field: a click inserts the keyword start on its own line at the cursor */
+  function regexVarChips(textarea) {
+    const box = document.createElement('div');
+    box.className = 'ph-chips rx-chips';
+    const render = (vars) => {
+      box.innerHTML = '';
+      box.classList.toggle('hidden', !vars.length);
+      if (!vars.length) return;
+      box.insertAdjacentHTML('beforeend', '<span class="muted small">Values of the search regex:</span>');
+      vars.forEach((v) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'rx-chip';
+        b.textContent = `{${v}}=`;
+        b.title = `Insert a keyword that compares {${v}} – e.g. {${v}}=Hermanns`;
+        b.addEventListener('mousedown', (ev) => ev.preventDefault());       // keep the cursor in the field
+        b.addEventListener('click', () => {
+          if (textarea.readOnly || textarea.disabled) return;
+          const start = textarea.selectionStart ?? textarea.value.length;
+          const end = textarea.selectionEnd ?? start;
+          const before = textarea.value.slice(0, start);
+          textarea.focus();
+          textarea.setRangeText((before && !before.endsWith('\n') ? '\n' : '') + `{${v}}=`, start, end, 'end');
+          textarea.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        box.appendChild(b);
+      });
+    };
+    render(window.MR_REGEX_VARS || []);
+    document.addEventListener('mr:regexvars', (ev) => { if (box.isConnected) render(ev.detail); });
+    return box;
+  }
+  /* examples in the hints use the first variable of the search regex; lists show all of them */
+  document.addEventListener('mr:regexvars', (ev) => {
+    const vars = ev.detail;
+    document.querySelectorAll('[data-rx-name]').forEach((s) => { s.textContent = vars[0] || s.dataset.rxName; });
+    document.querySelectorAll('[data-rx-list]').forEach((s) => {
+      s.classList.toggle('hidden', !vars.length);
+      const out = s.querySelector('.rx-list');
+      if (out) out.innerHTML = vars.map((v) => `<code>{${esc(s.dataset.rxList === 'placeholder' ? 'regex-' + v : v)}}</code>`).join(' ');
+    });
+  });
+
   /* Rule form (3.25): search regex from the library, an own regex (administrators) or none. A library regex shows its
      pattern read-only; switching back to "own" restores what was typed. */
   function regexChoice() {
@@ -71,10 +128,14 @@ const MR = (() => {
       }
       desc.textContent = v && v !== '_own' ? (opt.dataset.description || '') : '';
       if (toLib) toLib.parentElement.classList.toggle('hidden', v !== '_own');
-      field.dispatchEvent(new Event('input'));
+      field.dispatchEvent(new Event('input'));          // -> publish: the variables follow every change
     };
-    field.addEventListener('input', () => { if (sel.value === '_own' && admin) own = field.value; });
+    // the variables of the regex follow typing in the pattern and every change of the choice (library / own / none)
+    const publish = () => setRegexVars(sel.value ? regexVars(field.value) : []);
+    field.addEventListener('input', () => { if (sel.value === '_own' && admin) own = field.value; publish(); });
     sel.addEventListener('change', update);
+    const kw = document.querySelector('textarea[name=keywords]');
+    if (kw) kw.closest('label').after(regexVarChips(kw));
     if (toLib) toLib.addEventListener('click', () => {
       toLib.href = `${toLib.dataset.base}?pattern=${encodeURIComponent(field.value.replace(/[\r\n]+/g, ''))}`;
     });
@@ -156,7 +217,7 @@ const MR = (() => {
     return render;
   }
 
-  /* Rule form: try the search regex on a sample text – shows what {regex-name} (named groups) and {searchregex1} …
+  /* Rule form: try the search regex on a sample text – shows what {regex-name} (named groups)
      would contain */
   function regexTest() {
     const btn = document.getElementById('regex-test-btn');
@@ -180,11 +241,14 @@ const MR = (() => {
       try {
         const r = await post(btn.dataset.url, { pattern, text, subject, where });
         if (r.error) { out.innerHTML = `<span class="pill err">error</span> ${esc(r.error)}`; return; }
-        if (!r.values.length) { out.innerHTML = '<span class="pill warn">no match</span> all placeholders stay empty'; return; }
+        if (!r.matched) { out.innerHTML = '<span class="pill warn">no match</span> all placeholders stay empty'; return; }
+        if (!(r.named || []).length) {
+          out.innerHTML = '<span class="pill warn">match, but no named group</span> only named groups '
+            + '<code>(?P&lt;name&gt;…)</code> fill placeholders <code>{regex-name}</code>';
+          return;
+        }
         const row = (name, v) => `<tr><td><code>{${esc(name)}}</code></td><td>${v === '' ? '<em class="muted">empty</em>' : esc(v)}</td></tr>`;
-        out.innerHTML = '<table class="regex-result">' +
-          (r.named || []).map(([n, v]) => row(`regex-${n}`, v)).join('') +
-          r.values.map((v, i) => row(`searchregex${i + 1}`, v)).join('') + '</table>';
+        out.innerHTML = '<table class="regex-result">' + r.named.map(([n, v]) => row(`regex-${n}`, v)).join('') + '</table>';
       } catch (e) { out.textContent = 'Test failed: ' + e; }
     });
   }
@@ -783,7 +847,9 @@ const MR = (() => {
         return l;
       };
       grid.appendChild(ta('Senders', 'senders', 'one pattern per line – empty = any'));
-      grid.appendChild(ta('Keywords', 'keywords', 'one keyword per line – empty = any'));
+      const kwl = ta('Keywords', 'keywords', 'one keyword per line – empty = any');
+      kwl.appendChild(regexVarChips(kwl.querySelector('textarea')));
+      grid.appendChild(kwl);
       const l1 = el('label', null, 'Search keywords in');
       l1.appendChild(select(labels.search_in, n.search_in, (v) => { n.search_in = v; sync(); }));
       const l2 = el('label', null, 'Keyword logic');

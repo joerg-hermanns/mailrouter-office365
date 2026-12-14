@@ -2,6 +2,16 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 3.27.0 – 2026-12-14
+- Rule form: the "variables" of the chosen search regex – its named groups `(?P<name>…)` – are shown as clickable chips below the keywords (also in every sub-rule of a detailed rule); a click
+  inserts `{name}=` on its own line at the cursor. The examples in the keyword hints use the first variable, the help
+  and the placeholder line of the actions list all of them. Everything follows at once when the pattern is changed or
+  another regex (library / own / none) is chosen.
+- **Removed: the numbered placeholders `{searchregex1}` … `{searchregex9}`.** Only named groups `(?P<name>…)` of the
+  search regex give values (`{regex-name}`, keywords `{name}=…`). A rule that still uses a numbered placeholder (in a
+  text, recipient, extra JSON or keyword) shows an error and is skipped until it is changed to a named group – so the
+  placeholder is never sent as text. *Try it on a sample text* shows the named groups only.
+
 ## 3.26.1 – 2026-12-14
 - Rule form: the search regex has its own section between *Condition* and *Actions* and is always visible – before it
   was a tab of the action settings and only shown for actions with a text (e.g. not with *delete* alone).

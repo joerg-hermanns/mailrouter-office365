@@ -171,7 +171,8 @@ def split_keywords(value: Any) -> list[str]:
 #   {name}="a; *b"   in double quotes: taken literally ("" = one quote character)
 #   {name}=re:^\d+$  regular expression on the value
 #   {name}=          empty (the regex found nothing)    {name}!=  found something
-# name: a named group of the search regex (username or regex-username) or searchregex1 … searchregex9
+# name: a named group of the search regex (username or regex-username)
+SEARCHREGEX_RE = re.compile(r"\{searchregex\d+(?::\d+)?\}", re.IGNORECASE)
 VALUE_KEYWORD = re.compile(r"^\{\s*([A-Za-z_][\w-]*)\s*\}\s*(!?=)(.*)$", re.S)
 
 
@@ -218,11 +219,9 @@ def value_keyword_hit(k: ValueKeyword, ctx: dict[str, str]) -> bool:
 
 
 def regex_key(name: str) -> str:
-    """Placeholder key of a name in a value keyword: searchregexN and regex-x stay, a bare group name gets the prefix."""
+    """Placeholder key of a name in a value keyword: regex-x stays, a bare group name gets the prefix."""
     n = name.lower()
-    if n.startswith("regex-") or re.fullmatch(r"searchregex\d+", n):
-        return n
-    return "regex-" + n
+    return n if n.startswith("regex-") else "regex-" + n
 
 
 def value_keyword_problems(keywords: list[str], pattern: str, prefix: str = "") -> list[str]:
@@ -240,11 +239,7 @@ def value_keyword_problems(keywords: list[str], pattern: str, prefix: str = "") 
             rx = re.compile(pattern)
         except re.error:
             continue                                     # reported for the search regex itself
-        if key.startswith("searchregex"):
-            from .templating import SEARCH_MAX
-            if not 1 <= int(key[11:]) <= SEARCH_MAX:
-                problems.append(f"{prefix}keyword '{kw}': only searchregex1 … searchregex{SEARCH_MAX} exist")
-        elif key[6:] not in {g.lower() for g in rx.groupindex}:
+        if key[6:] not in {g.lower() for g in rx.groupindex}:
             groups = ", ".join(rx.groupindex) or "none"
             problems.append(f"{prefix}keyword '{kw}': the search regex has no named group "
                             f"'{key[6:]}' (named groups: {groups})")
@@ -330,7 +325,7 @@ class Rule:
         return keywords_match(self.keywords, self.search_in, self.keyword_logic, mail, self.regex_values)
 
     def regex_values(self, mail: "MailView") -> dict[str, str]:
-        """The values of the rule's search regex for this mail ({regex-x}, {searchregexN}) – for value keywords."""
+        """The values of the rule's search regex for this mail ({regex-x}) – for value keywords."""
         pattern = str(self.params.get("search_regex") or "")
         if not pattern:
             return {}
@@ -374,7 +369,7 @@ def sender_matches(senders: list[str], sender: str, sender_name: str = "") -> bo
 
 def keywords_match(keywords: list[str], search_in: tuple[str, ...], logic: str, mail: "MailView",
                    regex_values=None) -> bool:
-    """regex_values(mail) -> {regex-x: value, searchregexN: value} for value keywords ({name}=value)."""
+    """regex_values(mail) -> {regex-x: value} for value keywords ({name}=value)."""
     if not keywords:
         return True
     haystack = "\n".join(getattr(mail, f) for f in search_in).lower()
@@ -907,6 +902,12 @@ def entry_to_rule(e: dict, index: int, known_actions: dict[str, Any],
                   known_mailboxes: list[str] | None = None,
                   regexes: dict[str, dict] | None = None) -> tuple[Rule | None, list[str]]:
     problems: list[str] = []
+    # 3.27: the numbered placeholders {searchregex1} … were removed – a rule still using one is reported instead of
+    # sending the placeholder as text
+    old = sorted({m.group(0) for m in SEARCHREGEX_RE.finditer(json.dumps(e, ensure_ascii=False, default=str))})
+    if old:
+        problems.append(f"{', '.join(old)} no longer exists – use a named group of the search regex instead: "
+                        f"(?P<name>…) gives {{regex-name}}")
     if e.get("search_regex_id"):                 # 3.25: regex from the library – its current pattern applies
         lib = (regexes or {}).get(e["search_regex_id"])
         if lib is None:

@@ -65,7 +65,7 @@ def rules(tmp_path, **kw):
 
 def test_rule_fields_and_validation(tmp_path):
     rs = rules(tmp_path, executor="fileserver", executor_command="ticket-import",
-               extra={"params": {"queue": "{searchregex1}"}})
+               extra={"params": {"queue": "{regex-queue}"}})
     assert not rs.errors, rs.errors
     assert rs.rules[0].params["executor"] == "fileserver" and rs.rules[0].params["executor_command"] == "ticket-import"
     rs = rules(tmp_path, executor="", executor_command="")
