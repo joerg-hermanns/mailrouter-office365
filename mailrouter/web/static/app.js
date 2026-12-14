@@ -93,10 +93,17 @@ const MR = (() => {
     document.addEventListener('mr:regexvars', (ev) => { if (box.isConnected) render(ev.detail); });
     return box;
   }
-  /* examples in the hints use the first variable of the search regex; lists show all of them */
+  /* examples in the hints take the variables of the search regex in turn (the 1st example the 1st variable, the 2nd
+     the 2nd …, then again from the start); lists show all of them */
   document.addEventListener('mr:regexvars', (ev) => {
     const vars = ev.detail;
-    document.querySelectorAll('[data-rx-name]').forEach((s) => { s.textContent = vars[0] || s.dataset.rxName; });
+    const groups = new Map();                       // examples next to each other (same hint) count together
+    document.querySelectorAll('[data-rx-name]').forEach((s) => {
+      const box = s.closest('small, p, li') || document.body;
+      const i = groups.get(box) || 0;
+      groups.set(box, i + 1);
+      s.textContent = vars.length ? vars[i % vars.length] : s.dataset.rxName;
+    });
     document.querySelectorAll('[data-rx-list]').forEach((s) => {
       s.classList.toggle('hidden', !vars.length);
       const out = s.querySelector('.rx-list');

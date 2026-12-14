@@ -2,6 +2,11 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 3.27.1 – 2026-12-14
+- Rule form: the keyword hint below the keywords field now lists all variables of the search regex (not only in the
+  collapsed help), and its examples take the variables in turn (1st example the 1st variable, 2nd the 2nd …) instead
+  of always the first one.
+
 ## 3.27.0 – 2026-12-14
 - Rule form: the "variables" of the chosen search regex – its named groups `(?P<name>…)` – are shown as clickable chips below the keywords (also in every sub-rule of a detailed rule); a click
   inserts `{name}=` on its own line at the cursor. The examples in the keyword hints use the first variable, the help
