@@ -650,3 +650,5 @@ button.state-chip.on { border-color: var(--primary); background: color-mix(in sr
 .status-band.small-band { padding: 10px 20px; }
 .pager { display: flex; align-items: center; justify-content: center; gap: 14px; margin: 6px 0 20px; }
 .pager [aria-disabled] { opacity: .45; pointer-events: none; }
+/* 3.31.2: clicks on an icon inside a button count as clicks on the button */
+button svg, .btn svg, .icon-btn svg { pointer-events: none; }

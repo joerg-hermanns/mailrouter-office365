@@ -2,6 +2,10 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 3.31.2 – 2026-12-14
+- Fix: in *Inbox check* a click on the **i** of a row (sender details) did nothing when it hit the icon itself.
+  Icons inside buttons no longer catch the click anywhere in the app.
+
 ## 3.31.1 – 2026-12-14
 - *Processed mails* in the new look: search, state and mailbox in one filter line (state and mailbox apply at once),
   the active filters as removable chips, rows with the sender's initial, date and time on two lines, rule and target

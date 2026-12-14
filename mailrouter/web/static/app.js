@@ -529,7 +529,8 @@ const MR = (() => {
     const fmt = (ea) => (ea && (ea.name || ea.address))
       ? `${esc(ea.name || '')} <code>${esc(ea.address || '(empty)')}</code>` : '<span class="err-text">(empty)</span>';
     document.addEventListener('click', async (ev) => {
-      const id = ev.target.dataset && ev.target.dataset.senderDetails;
+      const btn = ev.target.closest && ev.target.closest('[data-sender-details]');   // the click may land on the icon
+      const id = btn && btn.dataset.senderDetails;
       if (!id) return;
       body.innerHTML = 'Loading …';
       dlg.showModal();
