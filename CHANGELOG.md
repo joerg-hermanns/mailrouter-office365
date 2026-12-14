@@ -2,6 +2,12 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 3.31.3 – 2026-12-14
+- Log file and console output without emoji or typographic symbols: the processing lines say *OK*, *FAILED*, *LIMIT*,
+  *deleted: moved to 'Deleted Items'*, *deleted permanently* and *moved to '…'* instead of ✓ ✗ ⏸ 🗑 →. Symbols inside
+  subjects, names or folders are written as plain text too (– → … “” become - -> ... ", emoji are left out); letters
+  such as ä ö ü é stay. Older lines in the log file are not changed.
+
 ## 3.31.2 – 2026-12-14
 - Fix: in *Inbox check* a click on the **i** of a row (sender details) did nothing when it hit the icon itself.
   Icons inside buttons no longer catch the click anywhere in the app.

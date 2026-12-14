@@ -385,7 +385,7 @@ class Processor:
                 # a failure here is only a warning – it must not send the mail to the error folder
                 try:
                     box.graph.update_message(mail.id, changes)
-                    log.info("[%s]   ✓ %s", box.address, describe_changes(changes))
+                    log.info("[%s]   OK %s", box.address, describe_changes(changes))
                 except Exception as exc:  # noqa: BLE001 – never fail the rule because of this
                     log.warning("[%s]   changing the mail (%s) failed: %s", box.address, describe_changes(changes), exc)
             self.store.set(mail.id, st.ACTION_OK, rule=rule.name, target=target, **meta)
@@ -417,7 +417,7 @@ class Processor:
                 continue                                     # counts as done – moving / deleting still happens
             try:
                 result = action.run(replace(ctx, rule=replace(rule, params=rule.params_for(name))))
-                log.info("[%s]   ✓ %s: %s", box.address, name, result)
+                log.info("[%s]   OK %s: %s", box.address, name, result)
                 done.append(name)
                 if name in LIMITED_ACTIONS:
                     try:
@@ -428,7 +428,7 @@ class Processor:
                 msg = f"action '{name}' failed: {exc}"
                 if done:
                     msg += f" (already done: {', '.join(done)})"
-                log.error("[%s]   ✗ %s", box.address, msg)
+                log.error("[%s]   FAILED %s", box.address, msg)
                 return msg
         return None
 
@@ -444,7 +444,7 @@ class Processor:
             return False
         if used < max_count:
             return False
-        log.warning("[%s]   ⏸ %s skipped – limit of rule '%s' reached (%d of max. %d in %d min); the mail is still "
+        log.warning("[%s]   LIMIT %s skipped - limit of rule '%s' reached (%d of max. %d in %d min); the mail is still "
                     "moved", box.address, name, rule.name, used, max_count, minutes)
         return True
 
@@ -455,11 +455,11 @@ class Processor:
             if target == st.DELETE_SOFT:
                 box.graph.delete_message(mail.id)
                 final_status = st.DELETED if final_status == st.DONE else final_status
-                log.info("[%s]   🗑 moved to 'Deleted Items'", box.address)
+                log.info("[%s]   deleted: moved to 'Deleted Items'", box.address)
             elif target == st.DELETE_HARD:
                 box.graph.permanent_delete_message(mail.id)
                 final_status = st.DELETED if final_status == st.DONE else final_status
-                log.info("[%s]   🗑 permanently deleted", box.address)
+                log.info("[%s]   deleted permanently", box.address)
             else:
                 folder_id = box.graph.resolve_folder(target, create=self.config.create_missing_folders)
                 try:
@@ -471,7 +471,7 @@ class Processor:
                     box.graph.clear_folder_cache()
                     folder_id = box.graph.resolve_folder(target, create=self.config.create_missing_folders)
                     box.graph.move_message(mail.id, folder_id)
-                log.info("[%s]   → moved to '%s'", box.address, target)
+                log.info("[%s]   moved to '%s'", box.address, target)
             self.store.set(mail.id, final_status, target=target, error=error)
         except GraphError as exc:
             stats.move_errors += 1

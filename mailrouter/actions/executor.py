@@ -270,7 +270,7 @@ class Executor:
             if not _truthy(ctx.rule.params.get("executor_ignore_errors")):
                 raise
             box = ctx.template_vars.get("mailbox") or ""
-            log.error("[%s]   ✗ executor '%s' failed – error ignored (rule '%s', mail '%s' from %s): %s",
+            log.error("[%s]   FAILED executor '%s' failed – error ignored (rule '%s', mail '%s' from %s): %s",
                       box, ctx.rule.params.get("executor"), ctx.rule.name, ctx.mail.subject, ctx.mail.sender, exc)
             return f"executor failed – error ignored: {exc}"
 
@@ -282,7 +282,7 @@ class Executor:
             raise ActionError(f"executor '{name}' is not configured (config.yaml → executors:)")
         if not target.active:
             command = str(p.get("executor_command") or "").strip() or "inline"
-            log.warning("[%s]   – executor '%s' is inactive – command '%s' not run (rule '%s', mail '%s' from %s)",
+            log.warning("[%s]   SKIPPED executor '%s' is inactive – command '%s' not run (rule '%s', mail '%s' from %s)",
                         ctx.template_vars.get("mailbox") or "", name, command, ctx.rule.name, ctx.mail.subject,
                         ctx.mail.sender)
             return f"executor {name} inactive – {command} not run"

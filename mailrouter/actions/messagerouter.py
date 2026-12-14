@@ -60,7 +60,7 @@ class MessageRouterPopup:
             if not s["ignore_errors"]:
                 raise
             box = ctx.template_vars.get("mailbox") or ""
-            log.error("[%s]   ✗ %s – error ignored (rule '%s', mail '%s' from %s)",
+            log.error("[%s]   FAILED %s - error ignored (rule '%s', mail '%s' from %s)",
                       box, exc, ctx.rule.name, ctx.mail.subject, ctx.mail.sender)
             return f"pop-up failed – error ignored: {exc}"
 

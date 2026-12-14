@@ -21,6 +21,7 @@ from logging.handlers import RotatingFileHandler
 
 from .actions import get_actions
 from .config import Config, ConfigError
+from .logtext import PlainFormatter
 from .rules import MailView, load_rules
 
 log = logging.getLogger("mailrouter")
@@ -30,8 +31,10 @@ def setup_logging(cfg: Config | None, level: str = "INFO") -> None:
     handlers: list[logging.Handler] = [logging.StreamHandler(sys.stdout)]
     if cfg and cfg.log_file:
         handlers.append(RotatingFileHandler(cfg.log_file, maxBytes=5_000_000, backupCount=5, encoding="utf-8"))
-    logging.basicConfig(level=getattr(logging, (cfg.log_level if cfg else level), logging.INFO),
-                        format="%(asctime)s %(levelname)-7s %(name)s: %(message)s", handlers=handlers, force=True)
+    fmt = PlainFormatter("%(asctime)s %(levelname)-7s %(name)s: %(message)s")   # no emoji / typographic symbols in the log
+    for h in handlers:
+        h.setFormatter(fmt)
+    logging.basicConfig(level=getattr(logging, (cfg.log_level if cfg else level), logging.INFO), handlers=handlers, force=True)
     logging.getLogger("msal").setLevel(logging.WARNING)
     logging.getLogger("urllib3").setLevel(logging.WARNING)
     logging.getLogger("waitress").setLevel(logging.WARNING)
