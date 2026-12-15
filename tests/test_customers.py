@@ -236,3 +236,39 @@ def test_done_notification_mail(tmp_path):
     subj, body = rm.done_notice({**e, "done_body": ""}, old, "Anna", now, now.date(), "Chefin")
     assert "Anna hat die Aufgabe „SSL“ am 15.12.2026 10:30 als erledigt markiert" in body   # built-in text
     assert rm.ReminderService(G(), None, path, ["a@x.de"], recipients=lambda: {}).send_done_notice(e, old, "x") == ([], None)
+
+
+# ------------------------------------------------------------------ 3.33.0: recipients see their reminders
+def test_recipients_see_their_reminders_read_only_and_may_mark_done(app, tmp_path):
+    from mailrouter import recipients as rc
+    rc.save(tmp_path / rc.FILE_NAME, [{"id": "r1", "email": "it@x.de", "name": "IT", "visibility": "all"},
+                                      {"id": "r2", "email": "Erika@X.de", "name": "Erika", "visibility": "all"}])
+    admin = login(app, "admin", "secret")
+    for name in ("erika@x.de", "otto@x.de"):              # no mailbox at all, only a login
+        assert admin.post("/users/new", data={"_csrf": admin.csrf, "username": name, "role": "readonly",
+                                              "active": "on", "password": "password1",
+                                              "password2": "password1"}).status_code == 302
+    admin.post("/reminders/new", data=reminder_form(admin, name="Mine", recipient_ids=["r1", "r2"]))
+    admin.post("/reminders/new", data=reminder_form(admin, name="Other", recipient_ids=["r1"]))
+    ids = {e["name"]: e["id"] for e in rm.load(tmp_path / rm.FILE_NAME)["entries"]}
+    erika, otto = login(app, "erika@x.de", "password1"), login(app, "otto@x.de", "password1")
+    page = erika.get("/reminders").get_data(as_text=True)
+    assert "Mine" in page and "Other" not in page and "where you are a recipient" in page
+    assert "✉ Send now" not in page                                     # read-only: no sending, no editing
+    form = erika.get(f"/reminders/{ids['Mine']}").get_data(as_text=True)
+    assert "Read-only" in form and "send-form" not in form
+    assert erika.get(f"/reminders/{ids['Other']}").status_code == 404
+    assert erika.post(f"/reminders/{ids['Mine']}", data=reminder_form(erika, name="Changed")).status_code == 403
+    for op in ("send", "toggle", "delete"):
+        assert erika.post(f"/reminders/{ids['Mine']}/{op}", data={"_csrf": erika.csrf}).status_code == 403
+    assert erika.post(f"/reminders/{ids['Mine']}/done", data={"_csrf": erika.csrf}).status_code == 302
+    mine = next(e for e in rm.load(tmp_path / rm.FILE_NAME)["entries"] if e["name"] == "Mine")
+    assert mine["done_by"] == "erika@x.de" and mine["target"] == (rm.today_local() + timedelta(days=20)).isoformat()
+    assert "Mine" in erika.get("/reminders/calendar.ics").get_data(as_text=True)
+    assert "Mine" not in otto.get("/reminders").get_data(as_text=True)  # not a recipient: sees nothing
+    assert otto.get(f"/reminders/{ids['Mine']}").status_code == 404
+    # editors get "Send now" in the list and in the form; from the form it returns to the form
+    assert "✉ Send now" in admin.get("/reminders").get_data(as_text=True)
+    assert 'id="send-form"' in admin.get(f"/reminders/{ids['Mine']}").get_data(as_text=True)
+    r = admin.post(f"/reminders/{ids['Mine']}/send", data={"_csrf": admin.csrf, "back": "form"})
+    assert r.headers["Location"].endswith(f"/reminders/{ids['Mine']}")

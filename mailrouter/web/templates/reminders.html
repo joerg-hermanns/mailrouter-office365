@@ -16,6 +16,8 @@
   weekly, from 7 days before: daily). Each reminder is sent at its own time of day ({{ tz }}).
   <strong>Done</strong> sets the next due date to today + time span.</p>
 
+{% if only_as_recipient %}<div class="flash info">You see the reminders where you are a recipient. You can open them
+  and mark them as <strong>done</strong>, but not change them.</div>{% endif %}
 {% if paused %}<div class="flash warn">Automatic processing is paused – no reminders are sent until it is resumed.</div>{% endif %}
 
 {% if not groups %}
@@ -64,7 +66,8 @@
 <section class="card flush rule-group" data-mailbox="{{ grp.mailbox }}">
   <div class="group-head">
     <h2>{% if mailbox_no.get(grp.mailbox) %}<span class="group-no" title="Mailbox number – order of the groups">{{ mailbox_no[grp.mailbox] }}</span>{% endif %}{{ grp.mailbox }} <span class="muted group-count">{{ grp.rows|length }} reminder{{ '' if grp.rows|length == 1 else 's' }}</span>
-      {% if not grp.configured %}<span class="pill err">not configured – nothing is sent</span>{% endif %}</h2>
+      {% if not grp.configured %}<span class="pill err">not configured – nothing is sent</span>{% endif %}
+      {% if grp.as_recipient %}<span class="pill muted" title="You do not have access to this mailbox – you see these reminders because you are a recipient">you are a recipient</span>{% endif %}</h2>
     {% if grp.configured and can_edit(grp.mailbox) %}
       <a class="btn small ghost" href="{{ url_for('reminder_edit', mailbox=grp.mailbox) }}">+ Reminder for this mailbox</a>{% endif %}
   </div>
@@ -94,6 +97,7 @@
           data-tags="{{ due|join(' ') }}">
         <td class="main"><a href="{{ url_for('reminder_edit', entry_id=e.id) }}"><strong>{{ e.name }}</strong></a>
           {% if not e.active %}<span class="pill muted">disabled</span>{% endif %}
+          {% if r.as_recipient %}<span class="pill muted" title="You see this reminder because you are a recipient – read-only, “Done” is possible">read-only</span>{% endif %}
           {% if r.template %}<div class="muted small" title="subject and text come from this template">📄 {{ r.template.name }}</div>{% endif %}
           {% if r.problems %}<div class="err-text small">⚠ {{ r.problems|join('; ') }}</div>{% endif %}
           {% if e.last_error %}<div class="err-text small">⚠ last mail failed: {{ e.last_error }}</div>{% endif %}
@@ -118,9 +122,9 @@
                   data-confirm="Mark “{{ e.name }}” as done? The new due date will be today + {{ e.span }} days.">
               <input type="hidden" name="_csrf" value="{{ csrf }}"><button class="btn small primary" title="Done – new due date = today + {{ e.span }} days">✓ Done</button></form>
             {% if can_edit(e.mailbox) %}
-            <form method="post" action="{{ url_for('reminder_op', entry_id=e.id, op='send') }}"
+            <form method="post" action="{{ url_for('reminder_op', entry_id=e.id, op='send') }}" data-keep
                   data-confirm="Send this reminder now to {{ r.targets|map(attribute=1)|join(', ') or 'nobody (no active recipient)' }}? Every recipient gets an own mail.">
-              <input type="hidden" name="_csrf" value="{{ csrf }}"><button class="btn small" title="Send the reminder mail now">✉</button></form>
+              <input type="hidden" name="_csrf" value="{{ csrf }}"><button class="btn small" title="Send the reminder mail now – without waiting for the schedule">✉ Send now</button></form>
             <form method="post" action="{{ url_for('reminder_op', entry_id=e.id, op='toggle') }}">
               <input type="hidden" name="_csrf" value="{{ csrf }}"><button class="btn small">{{ 'Disable' if e.active else 'Enable' }}</button></form>
             <form method="post" action="{{ url_for('reminder_op', entry_id=e.id, op='delete') }}"

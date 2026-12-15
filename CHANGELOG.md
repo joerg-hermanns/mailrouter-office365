@@ -2,6 +2,15 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 3.33.0 – 2026-12-15
+- Reminders: **✉ Send now** – also in the reminder form (save bar), not only in the list; in the list it is a visible
+  button again instead of hiding in the **⋯** menu. Sends the reminder mail to its recipients right away, without
+  waiting for the schedule; from the form it returns to the form.
+- Reminders: **recipients see their reminders.** A user whose user name is an e-mail address (Microsoft accounts: the
+  UPN) sees all reminders where this address is a recipient (reminder or escalation recipient), even without access
+  to the mailbox – read-only, marked *read-only* / *you are a recipient*. They can mark the task as **Done**; changing,
+  sending, disabling and deleting stay with the editors. The calendar file (.ics) includes these reminders too.
+
 ## 3.32.0 – 2026-12-15
 - Reminders: **due date and interval are independent.** The field *Time span* is now *Normal interval* (days) – how
   often the task is normally due. Moving the due date no longer overwrites it with the days left; *Done* sets the next

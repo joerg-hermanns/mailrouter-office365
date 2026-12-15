@@ -34,7 +34,7 @@
         <select name="mailbox" required>
           <option value="">– choose a mailbox –</option>
           {% for m in choices %}<option value="{{ m|lower }}" {{ 'selected' if m|lower == e.mailbox }}>{{ m }}</option>{% endfor %}
-          {% if e.mailbox and e.mailbox not in known %}<option value="{{ e.mailbox }}" selected>{{ e.mailbox }} (not available)</option>{% endif %}
+          {% if e.mailbox and e.mailbox not in known %}<option value="{{ e.mailbox }}" selected>{{ e.mailbox }}{{ '' if readonly else ' (not available)' }}</option>{% endif %}
         </select>
         <small>The mail is sent from this mailbox.</small>
       </label>
@@ -225,6 +225,7 @@
 
   <div class="form-actions sticky-bar">
     {% if not readonly %}<span class="dirty-note"></span>{% endif %}
+    {% if not is_new and not readonly %}<button class="btn" form="send-form" title="Send the reminder mail to its recipients now – without waiting for the schedule (saved state)">✉ Send now</button>{% endif %}
     {% if not is_new %}<button class="btn" form="done-form" title="Sets the next due date to today + {{ e.span }} days">✓ Done</button>{% endif %}
     <a class="btn ghost" href="{{ url_for('reminders_page') }}">{{ 'Back' if readonly else 'Cancel' }}</a>
     {% if not readonly %}<button class="btn primary">Save</button>{% endif %}
@@ -233,6 +234,11 @@
 
 {% include "_preview_dialog.html" %}
 
+{% if not is_new and not readonly %}
+<form method="post" action="{{ url_for('reminder_op', entry_id=e.id, op='send') }}" id="send-form" class="hidden"
+      data-confirm="Send “{{ e.name }}” now to its recipients (as saved)? Every recipient gets an own mail.">
+  <input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="back" value="form"></form>
+{% endif %}
 {% if not is_new %}
 <section class="card" id="done" data-nav="Done">
   <form method="post" action="{{ url_for('reminder_op', entry_id=e.id, op='done') }}" class="section-head" style="margin:0" id="done-form"

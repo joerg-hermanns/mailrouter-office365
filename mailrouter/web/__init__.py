@@ -2252,9 +2252,27 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
             return None
         return worker.reminders
 
+    def my_address() -> str:
+        """E-mail address of the logged-in user: the user name when it is an address (Microsoft accounts: the UPN)."""
+        cu = current_user()
+        name = (cu or {}).get("username") or ""
+        return name.lower() if "@" in name else ""
+
+    def is_reminder_recipient(e: dict, rindex: dict | None = None) -> bool:
+        """3.33.0: is the logged-in user a recipient of this reminder (reminder or escalation mails)? Recipients may
+        see it (read-only) and mark it as done, even without access to its mailbox."""
+        me = my_address()
+        if not me:
+            return False
+        rindex = recipient_index() if rindex is None else rindex
+        return any(a.lower() == me for a, _n in rm.resolve_recipients(e, rindex) + rm.escalation_recipients(e, rindex))
+
+    def can_see_reminder(e: dict, rindex: dict | None = None) -> bool:
+        return can_see(e["mailbox"]) or is_reminder_recipient(e, rindex)
+
     def _find_reminder(entry_id: str) -> dict:
         e = next((x for x in rm.load(reminders_file())["entries"] if x["id"] == entry_id), None)
-        if e is None or not can_see(e["mailbox"]):
+        if e is None or not can_see_reminder(e):
             abort(404)
         return e
 
@@ -2267,11 +2285,12 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         known = mailbox_addresses()
         rindex = recipient_index()
         tindex = {t["id"]: t for t in rt.load(templates_file())}
-        entries = [e for e in data["entries"] if can_see(e["mailbox"])]
+        entries = [e for e in data["entries"] if can_see_reminder(e, rindex)]
         rows = []
         for e in sorted(entries, key=rm.sort_key):
             left = rm.days_left(e, today)
             rows.append({"e": e, "left": left, "in_window": rm.in_window(e, today),
+                         "as_recipient": not can_see(e["mailbox"]),
                          "template": tindex.get(e.get("template_id") or ""),
                          "next": rm.next_send(e, now), "problems": rm.validate_entry(e, known, rindex, tindex),
                          "targets": rm.resolve_recipients(e, rindex),
@@ -2300,14 +2319,17 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
             mrows = [r for r in rows if r["e"]["mailbox"] == m.lower()]
             groups.append({"mailbox": m.lower(), "configured": True, "rows": mrows, "customers": by_customer(mrows)})
         known_l = {m.lower() for m in known}
-        for m in sorted({r["e"]["mailbox"] for r in rows if r["e"]["mailbox"] not in known_l}):
-            mrows = [r for r in rows if r["e"]["mailbox"] == m]
-            groups.append({"mailbox": m, "configured": False, "rows": mrows, "customers": by_customer(mrows)})
+        shown = {g["mailbox"] for g in groups}
+        for m in sorted({r["e"]["mailbox"] for r in rows if r["e"]["mailbox"] not in shown}):
+            mrows = [r for r in rows if r["e"]["mailbox"] == m]       # not configured, or only as recipient
+            groups.append({"mailbox": m, "configured": m in known_l, "rows": mrows, "customers": by_customer(mrows),
+                           "as_recipient": all(r["as_recipient"] for r in mrows)})
         customers = [{"key": k, "name": names[k], "count": sum(1 for r in rows if r["ckey"] == k)}
                      for k in sorted(names)]
         without = sum(1 for r in rows if not r["ckey"])
         return render_template("reminders.html", groups=groups, total=len(rows), data=data, today=today,
                                customers=customers, without_customer=without,
+                               only_as_recipient=bool(rows) and all(r["as_recipient"] for r in rows),
                                tz=str(_tz()), paused=bool(worker and worker.status.paused))
 
     def templates_file() -> Path:
@@ -2924,6 +2946,8 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                     flash(f"Reminder “{e['name']}” sent, but {res.error}", "warn")
                 else:
                     flash(f"Reminder “{e['name']}” could not be sent: {res.error}", "err")
+            if request.form.get("back") == "form":
+                return redirect(url_for("reminder_edit", entry_id=entry_id))
             return redirect(url_for("reminders_page"))
         with rm.LOCK:
             data = rm.load(path)
@@ -3010,6 +3034,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     extras.register(app, SimpleNamespace(
         login_required=login_required, writer_required=writer_required, admin_required=admin_required,
         can_see=can_see, can_edit=can_edit, is_admin=is_admin, current_user=current_user,
+        can_see_reminder=can_see_reminder,
         visible_mailboxes=visible_mailboxes, editable_mailboxes=editable_mailboxes,
         mailbox_addresses=mailbox_addresses, load_entries=load_entries, snapshot=snapshot, save_rules=save_rules,
         normalize_entry=normalize_entry, rules_lock=rules_lock, rules_path=rules_path, worker=worker, cfg=cfg,

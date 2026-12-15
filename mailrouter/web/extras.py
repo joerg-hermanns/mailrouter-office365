@@ -318,7 +318,7 @@ def register(app, h: SimpleNamespace) -> None:
     def reminders_ics():
         only = {m.lower() for m in request.args.getlist("mailbox") if m}
         entries = [e for e in rm.load(h.reminders_file())["entries"]
-                   if e["active"] and h.can_see(e["mailbox"]) and (not only or e["mailbox"] in only)]
+                   if e["active"] and h.can_see_reminder(e) and (not only or e["mailbox"] in only)]
         base = (os.environ.get("MAILROUTER_BASE_URL") or "").strip() or request.host_url.rstrip("/")
         body = build_ics(sorted(entries, key=rm.sort_key), base)
         return Response(body, mimetype="text/calendar",
