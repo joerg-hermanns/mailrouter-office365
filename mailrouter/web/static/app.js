@@ -600,6 +600,16 @@ const MR = (() => {
         if (actMode && [...actMode.options].some((o) => o.value === f.actMode)) actMode.value = f.actMode;
       }
     } catch (e) { /* storage blocked – start unfiltered */ }
+    // 3.33.1: ?customer=<name> (link from the customer list) shows exactly that customer's reminders
+    const wanted = customer && new URLSearchParams(location.search).get('customer');
+    if (wanted) {
+      const key = wanted.trim().toLowerCase();
+      search.value = ''; state.value = '';
+      actChips.forEach((c) => { c.checked = false; });
+      chips.forEach((c) => { c.checked = true; });                // in every mailbox
+      customer.value = [...customer.options].some((o) => o.value === key) ? key : '';
+      history.replaceState(null, '', location.pathname + location.hash);   // reload / later visits: normal filter
+    }
 
     const apply = () => {
       const selected = chips.length ? chips.filter((c) => c.checked).map((c) => c.value) : null;

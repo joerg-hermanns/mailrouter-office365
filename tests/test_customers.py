@@ -114,6 +114,7 @@ def test_admin_keeps_the_list_everybody_uses_it(app, tmp_path):
     lst = admin.get("/reminders/customers").get_data(as_text=True)
     acme = next(c for c in cs.load(tmp_path / cs.FILE_NAME) if c["name"] == "ACME")
     assert 'data-tags="used all"' in lst and 'data-tags="unused all"' in lst
+    assert 'href="/reminders?customer=acme"' in lst                      # 3.33.1: opens the filtered list
     assert "1 reminder(s)" in admin.get(f"/reminders/customers/{acme['id']}").get_data(as_text=True)
     admin.post(f"/reminders/customers/{acme['id']}", data={"_csrf": admin.csrf, "name": "ACME Ltd", "note": "4711",
                                                            "rename_reminders": "on"})

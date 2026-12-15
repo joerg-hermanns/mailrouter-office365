@@ -2,6 +2,10 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 3.33.1 – 2026-12-15
+- Fix: the number of reminders in the customer list opened the reminders page without filter. It now shows the
+  reminders of that customer (customer filter set, in all mailboxes, other filters cleared).
+
 ## 3.33.0 – 2026-12-15
 - Reminders: **✉ Send now** – also in the reminder form (save bar), not only in the list; in the list it is a visible
   button again instead of hiding in the **⋯** menu. Sends the reminder mail to its recipients right away, without

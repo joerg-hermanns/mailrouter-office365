@@ -61,7 +61,7 @@
         <td class="fit small">{% if c.visibility == 'all' %}<span class="pill ok">all users</span>
           {% elif c.users %}<span class="pill warn">{{ c.users|length }} user{{ '' if c.users|length == 1 else 's' }}</span><div class="muted">{{ c.users|join(', ') }}</div>
           {% else %}<span class="pill muted">administrators only</span>{% endif %}</td>
-        <td class="fit">{% if n %}<a href="{{ url_for('reminders_page') }}" title="Search for the name on the reminders page">{{ n }}</a>{% else %}<span class="muted">–</span>{% endif %}</td>
+        <td class="fit">{% if n %}<a href="{{ url_for('reminders_page', customer=c.name|lower) }}" title="Show the reminders of this customer">{{ n }}</a>{% else %}<span class="muted">–</span>{% endif %}</td>
         <td class="right fit">
           <div class="actions row-actions">
             <a class="btn small" href="{{ url_for('cust_edit', customer_id=c.id) }}">Edit</a>
