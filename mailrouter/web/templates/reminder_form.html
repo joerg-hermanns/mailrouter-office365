@@ -59,12 +59,12 @@
     <div class="grid cols2" data-today="{{ today }}" id="due-fields" data-wording="{{ reminder_wording|tojson|forceescape }}">
       <label>Due date
         <input type="date" name="target" id="target" value="{{ e.target }}" {% if is_new or e.target >= today %}min="{{ today }}"{% endif %} required>
-        <small>Changing it recalculates the time span (days from today).</small>
+        <small>The next date the task is due. Moving it does not change the normal interval.</small>
       </label>
-      <label>Time span
+      <label>Normal interval
         <span class="inline-field"><input type="number" name="span" id="span" min="{{ span_min }}" max="{{ span_max }}" value="{{ e.span }}" required class="inline-num"> days</span>
-        <small><strong>Done</strong> sets the next due date to today + time span.
-          Changing it recalculates the due date (today + time span).</small>
+        <small>How often the task is normally due (e.g. 365 for once a year). <strong>Done</strong> sets the next due
+          date to the day of “Done” + this many days.</small>
       </label>
     </div>
     <label class="mt" style="max-width:220px">Send time
@@ -194,6 +194,32 @@
     </div>
     <small class="muted">If the reminder is still not done this many days after the due date, every further reminder mail
       also goes to the recipients ticked here (e.g. the team lead), with “{{ escalation_prefix }}” in front of the subject.</small>
+  </details>
+
+  <details class="card" id="done-notify" data-nav="Done notification" {{ 'open' if e.done_notify_ids }}>
+    <summary><strong>Done notification</strong> <span class="muted small">– {{ ('to %d recipient(s)' % e.done_notify_ids|length) if e.done_notify_ids else 'off' }} · optional</span></summary>
+    <p class="muted small">When somebody marks this reminder as <strong>done</strong> (and it is planned again), the
+      recipients ticked here get a mail from the reminder's mailbox. No recipient ticked = no notification.</p>
+    <div class="rcpt-list compact" id="notify-list">
+      {% for r in notify_rcpts %}
+        <label class="check {{ 'locked' if not r.usable }}">
+          <input type="checkbox" name="done_notify_ids" value="{{ r.id }}" {{ 'checked' if r.id in e.done_notify_ids }} {{ 'disabled' if not r.usable }}>
+          <span><strong>{{ r.name }}</strong> <span class="muted">&lt;{{ r.email }}&gt;</span>
+            {% if not r.active %}<span class="pill muted">inactive</span>{% elif not r.usable %}<span class="pill muted">not available to you – stays</span>{% endif %}</span>
+        </label>
+      {% else %}
+        <p class="muted small">No recipients available.</p>
+      {% endfor %}
+    </div>
+    <label class="mt">Subject
+      <input name="done_subject" value="{{ e.done_subject or default_done_subject }}" maxlength="255">
+      <small>Placeholders: {% for k in done_subject_placeholders %}<code>{{ '{' ~ k ~ '}' }}</code>{{ ', ' if not loop.last }}{% endfor %}.</small>
+    </label>
+    <label>Text
+      <textarea name="done_body" rows="9" maxlength="{{ instructions_max }}">{{ e.done_body or default_done_body }}</textarea>
+    </label>
+    {% with ph_field="done_body", ph_items=done_placeholders %}{% include "_placeholder_chips.html" %}{% endwith %}
+    <small class="muted">Plain text. Left empty, the built-in text is used.</small>
   </details>
   </fieldset>
 

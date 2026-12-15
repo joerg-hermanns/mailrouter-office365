@@ -5,7 +5,9 @@
 <div class="page-head"><h1>Customers</h1></div>
 <p class="muted">The customer list offered in the reminder form (field <em>Customer</em>). Only administrators keep it and
   decide per customer who may pick it (all users or chosen users). A reminder stores the customer's name – removing a customer from the list does not change
-  reminders. Use the name in reminder texts and templates with <code>{customer}</code>.</p>
+  reminders. Use the name in reminder texts and templates with <code>{customer}</code>, the contact person with
+  <code>{customer_firstname}</code>, <code>{customer_lastname}</code>, <code>{customer_position}</code>,
+  <code>{customer_phone}</code>, <code>{customer_mobile}</code> and <code>{customer_email}</code>.</p>
 
 {% if problems %}
 <div class="flash err"><strong>Please check:</strong><ul>{% for p in problems %}<li>{{ p }}</li>{% endfor %}</ul></div>
@@ -28,7 +30,7 @@
 <div class="card rule-filter" id="rule-filter" data-noun="customer|customers">
   <div class="filter-line">
     <label class="search-box">{{ icons.icon('search', 16) }}<input type="search" id="rule-search" aria-label="Search"
-      placeholder="Search name or note …" autocomplete="off"></label>
+      placeholder="Search name, contact or note …" autocomplete="off"></label>
     <select id="rule-state">
       <option value="">all customers</option>
       <option value="tag:used">used in reminders</option>
@@ -44,12 +46,17 @@
   <div class="group-head"><h2>Customer list <span class="muted group-count">{{ customers|length }} customer{{ '' if customers|length == 1 else 's' }}</span></h2></div>
   {% if customers %}
   <table data-rowmenu class="table">
-    <thead><tr><th>Name</th><th>Note</th><th class="fit">Available for</th><th class="fit">Reminders</th><th class="right fit"></th></tr></thead>
+    <thead><tr><th>Name</th><th>Contact person</th><th>Note</th><th class="fit">Available for</th><th class="fit">Reminders</th><th class="right fit"></th></tr></thead>
     <tbody>
     {% for c in customers %}{% set n = usage.get(c.name|lower, 0) %}
-      <tr class="rule-row" data-search="{{ [c.name, c.note, c.users|join(' ')]|select|join(' ')|lower }}" data-state="active" data-error=""
+      <tr class="rule-row" data-search="{{ [c.name, c.note, c.users|join(' '), c.first_name, c.last_name, c.position, c.email, c.phone, c.mobile]|select|join(' ')|lower }}" data-state="active" data-error=""
           data-tags="{{ 'used' if n else 'unused' }} {{ c.visibility }}">
         <td class="main"><a href="{{ url_for('cust_edit', customer_id=c.id) }}"><strong>{{ c.name }}</strong></a></td>
+        <td class="small">{% set who = [c.first_name, c.last_name]|select|join(' ') %}
+          {% if who or c.position %}<strong>{{ who }}</strong>{% if c.position %} <span class="muted">· {{ c.position }}</span>{% endif %}{% endif %}
+          {% set reach = [c.email, c.phone, c.mobile]|select|list %}
+          {% if reach %}<div class="muted">{{ reach|join(' · ') }}</div>{% endif %}
+          {% if not who and not c.position and not reach %}<span class="muted">–</span>{% endif %}</td>
         <td class="small muted">{{ c.note }}</td>
         <td class="fit small">{% if c.visibility == 'all' %}<span class="pill ok">all users</span>
           {% elif c.users %}<span class="pill warn">{{ c.users|length }} user{{ '' if c.users|length == 1 else 's' }}</span><div class="muted">{{ c.users|join(', ') }}</div>
@@ -65,7 +72,7 @@
         </td>
       </tr>
     {% endfor %}
-      <tr class="filter-empty hidden"><td colspan="5" class="empty">No customer matches the filter.</td></tr>
+      <tr class="filter-empty hidden"><td colspan="6" class="empty">No customer matches the filter.</td></tr>
     </tbody>
   </table>
   {% else %}

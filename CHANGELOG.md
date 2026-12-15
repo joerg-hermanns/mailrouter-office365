@@ -2,6 +2,20 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 3.32.0 – 2026-12-15
+- Reminders: **due date and interval are independent.** The field *Time span* is now *Normal interval* (days) – how
+  often the task is normally due. Moving the due date no longer overwrites it with the days left; *Done* sets the next
+  due date to the day of *Done* + interval. Check the interval of existing reminders once: where the due date was
+  changed in the form, it may still hold the days left from back then.
+- Reminders: new section **Done notification** – recipients from the recipient list, an editable subject and text with
+  placeholders (`{done_by}`, `{done_at}`, `{old_target}`, `{old_status}`, `{target}`, `{name}`, `{customer}`, `{link}` …).
+  When somebody presses *Done*, they get a mail from the reminder's mailbox; the result is shown and kept in the
+  history.
+- Customers: contact person with last name, first name, position in the company, phone, mobile and e-mail address
+  (shown in the list, searchable). New placeholders for reminder texts, templates and instructions:
+  `{customer_lastname}`, `{customer_firstname}`, `{customer_position}`, `{customer_phone}`, `{customer_mobile}`,
+  `{customer_email}`. After adding a customer the edit page opens to enter the contact person.
+
 ## 3.31.4 – 2026-12-15
 - Fix: the drop-downs of the filter line (e.g. *Actions ▾* on the rules page) opened to the right and were cut off at
   the edge of the window. Drop-downs and menus now open to the left when there is no room on the right.

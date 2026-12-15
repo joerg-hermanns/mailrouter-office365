@@ -13,7 +13,11 @@ Rule of a reminder:
   * start = from how many days before the due date mails are sent at all; steps = up to 5 rows "from <before> days
     before the due date: every <every> days" (strictly decreasing <before>). At most one mail per day. After the
     due date the last row applies until someone presses "Done".
-  * "Done" sets a new due date: today + span.
+  * "Done" sets a new due date: today + span. The span is the normal interval of the task – it does not change when
+    somebody moves the due date (3.32.0; before, changing the due date in the form set the span to the days left).
+  * Done notification (3.32.0): when somebody presses "Done", the recipients in "done_notify_ids" (recipient list) get
+    a mail from the reminder's mailbox – subject "done_subject" and text "done_body" with placeholders (DONE_PLACEHOLDERS),
+    empty = the built-in text. No recipients = no notification.
   * The sender is the mailbox of the reminder. Subject, text and text format always come from the reminder's template
     (reminder_templates.json) at the moment the mail is sent – changing a template changes all its reminders. What is
     specific to one reminder goes into its "instructions", used in the template with the placeholder {instructions}.
@@ -92,7 +96,45 @@ PLACEHOLDERS = {
     "instructions": "the instructions entered in the reminder – its own text (may contain the other placeholders)",
     "applogo": "logo of this application as image – Markdown only, needs an uploaded logo (Settings)",
 }
+# contact person of the customer (3.32.0): placeholder -> field of the customer list (empty for free-typed customers)
+CUSTOMER_PLACEHOLDERS = {
+    "customer_lastname": ("last_name", "last name of the customer's contact person (customer list)"),
+    "customer_firstname": ("first_name", "first name of the customer's contact person"),
+    "customer_position": ("position", "position of the contact person in the company"),
+    "customer_phone": ("phone", "phone number of the customer's contact person"),
+    "customer_mobile": ("mobile", "mobile number of the customer's contact person"),
+    "customer_email": ("email", "e-mail address of the customer's contact person"),
+}
+PLACEHOLDERS.update({k: v[1] for k, v in CUSTOMER_PLACEHOLDERS.items()})
 SUBJECT_PLACEHOLDERS = ["name", "customer", "days", "target", "status", "appinstance"]   # allowed in the subject
+# done notification (3.32.0): mail to chosen recipients when somebody marks the reminder as done
+DONE_PLACEHOLDERS = {
+    "name": "name of the reminder",
+    "customer": "customer of the reminder",
+    "username": "display name of the recipient of this notification",
+    "done_by": "who pressed “Done” (display name)",
+    "done_at": "date and time of “Done” (DD.MM.YYYY HH:MM)",
+    "old_target": "the due date before “Done”",
+    "old_status": "how it stood at “Done” – “noch 5 Tage” / “heute fällig” / “seit 2 Tagen überfällig”",
+    "target": "the new due date (day of “Done” + time span)",
+    "span": "time span in days (normal interval)",
+    "mailbox": "mailbox (sender)",
+    "link": "link to this reminder in the app (needs MAILROUTER_BASE_URL)",
+    "appinstance": "name of this application",
+    "instructions": "the instructions of the reminder (with its placeholders filled in)",
+    **{k: v[1] for k, v in CUSTOMER_PLACEHOLDERS.items()},
+}
+DONE_SUBJECT_PLACEHOLDERS = ["name", "customer", "done_by", "done_at", "old_target", "old_status", "target", "span",
+                             "appinstance"]
+DEFAULT_DONE_SUBJECT = "Erledigt: {name}"
+DEFAULT_DONE_BODY = (
+    "Hallo {username},\n\n"
+    "{done_by} hat die Aufgabe „{name}“ am {done_at} als erledigt markiert.\n\n"
+    "Bisheriges Zieldatum: {old_target} ({old_status})\n"
+    "Neues Zieldatum: {target} (in {span} Tagen)\n\n"
+    "{link}\n\n"
+    "Diese Nachricht wurde automatisch von {appinstance} gesendet."
+)
 SUBJECT_MAX = 255
 INSTRUCTIONS_MAX = 10000
 TEMPLATES_FILE = "reminder_templates.json"      # same name as reminder_templates.FILE_NAME (no import: circular)
@@ -119,7 +161,8 @@ def new_entry(today: date | None = None) -> dict:
             "instructions": "", "legacy": None,
             "active": True, "last_sent": None, "last_attempt": None, "sent_count": 0, "last_error": None,
             "done_at": None, "done_by": None, "created": None, "created_by": "",
-            "escalate_after": 0, "escalate_ids": [], "template_id": "", "history": []}
+            "escalate_after": 0, "escalate_ids": [], "template_id": "", "history": [],
+            "done_notify_ids": [], "done_subject": "", "done_body": ""}
 
 
 # escalation: from N days after the due date the reminder mails also go to these recipients (0 = off)
@@ -271,6 +314,10 @@ def normalize_entry(raw: dict, default_time: str = DEFAULT_SEND_TIME) -> dict:
     ids = raw.get("escalate_ids") or []
     e["escalate_ids"] = list(dict.fromkeys(str(i).strip() for i in ids if str(i).strip()))
     e["template_id"] = str(raw.get("template_id") or "").strip()    # subject, text and format come from it
+    ids = raw.get("done_notify_ids") or []
+    e["done_notify_ids"] = list(dict.fromkeys(str(i).strip() for i in ids if str(i).strip()))
+    e["done_subject"] = " ".join(str(raw.get("done_subject") or "").split())[:SUBJECT_MAX]
+    e["done_body"] = str(raw.get("done_body") or "").replace("\r\n", "\n")[:INSTRUCTIONS_MAX]
     lg = raw.get("legacy")
     if isinstance(lg, dict) and str(lg.get("body") or "").strip():
         e["legacy"] = _legacy(lg)
@@ -288,6 +335,18 @@ def _legacy(raw: dict) -> dict:
             "body": str(raw.get("body") or "").replace("\r\n", "\n"),
             "format": str(raw.get("format") or "text").strip().lower(),
             "template_id": str(raw.get("template_id") or "").strip()}
+
+
+def with_customer(e: dict, path: Path) -> dict:
+    """The reminder with the contact fields of its customer (customers.json next to the reminders file) for the
+    {customer_…} placeholders."""
+    from . import customers as cu                    # imports this module – so not at the top
+    try:
+        c = cu.find(Path(path).parent / cu.FILE_NAME, e.get("customer"))
+    except Exception as exc:                         # a broken customer list must not stop the reminder mails
+        log.warning("Customer list could not be read: %s", exc)
+        c = None
+    return {**e, "customer_info": c or {}}
 
 
 def templates_index(path: Path) -> dict[str, dict]:
@@ -368,9 +427,9 @@ def validate_entry(e: dict, known_mailboxes: list[str] | None = None,
     return problems
 
 
-def escalation_recipients(e: dict, recipients: dict[str, dict] | None) -> list[tuple[str, str]]:
+def escalation_recipients(e: dict, recipients: dict[str, dict] | None, field: str = "escalate_ids") -> list[tuple[str, str]]:
     out = []
-    for rid in e.get("escalate_ids", []):
+    for rid in e.get(field, []):
         r = (recipients or {}).get(rid)
         if r and r.get("active") and r.get("email"):
             out.append((r["email"], r.get("name") or r["email"]))
@@ -626,6 +685,8 @@ def _values(e: dict, today: date, base_url: str | None) -> dict:
               "username": e.get("user_display") or "", "target": target, "days": str(left), "status": status_text(left),
               "span": str(e.get("span", "")), "mailbox": e.get("mailbox", ""), "appinstance": app_name(), "applogo": "",
               "link": f"{base_url.rstrip('/')}/reminders/{e.get('id', '')}" if base_url else "", "instructions": ""}
+    info = e.get("customer_info") or {}             # not stored – set by with_customer() before sending / previewing
+    values.update({k: str(info.get(field) or "") for k, (field, _d) in CUSTOMER_PLACEHOLDERS.items()})
     values["instructions"] = _instructions(e, values)
     return values
 
@@ -732,6 +793,25 @@ def mark_done(e: dict, today: date, by: str) -> dict:
     return e
 
 
+def done_notice_recipients(e: dict, recipients: dict[str, dict] | None) -> list[tuple[str, str]]:
+    """(address, display name) of the active recipients of the done notification."""
+    return escalation_recipients(e, recipients, "done_notify_ids")
+
+
+def done_notice(e: dict, old_target: str | None, done_by: str, done_at: datetime, today: date,
+                recipient: str = "", base_url: str | None = None) -> tuple[str, str]:
+    """(subject, text) of the done notification – e is the reminder after "Done" (its target is the new due date)."""
+    values = _values({**e, "user_display": recipient}, today, base_url)
+    left = days_left({"target": old_target}, today) if old_target else None
+    values.update({"done_by": done_by or "–", "done_at": done_at.strftime("%d.%m.%Y %H:%M"),
+                   "old_target": format_date(date.fromisoformat(old_target[:10])) if old_target else "–",
+                   "old_status": status_text(left) if left is not None else "–"})
+    subj_values = {k: v for k, v in values.items() if k in DONE_SUBJECT_PLACEHOLDERS}
+    subj = _fill(e.get("done_subject") or DEFAULT_DONE_SUBJECT, subj_values)
+    body = _fill(str(e.get("done_body") or "").strip() or DEFAULT_DONE_BODY, values)
+    return " ".join(subj.split())[:SUBJECT_MAX], re.sub(r"\n{3,}", "\n\n", body).strip() + "\n"
+
+
 # ------------------------------------------------------------------ sending
 class PartialSend(Exception):
     def __init__(self, sent: list[str], failed: str):
@@ -769,7 +849,7 @@ class ReminderService:
         problems = validate_entry(e, self.mailboxes, index, tindex)
         if problems:
             raise ValueError("; ".join(problems))
-        e = resolve(e, tindex)
+        e = with_customer(resolve(e, tindex), self.path)
         if not e["body"].strip():
             raise ValueError("the text of the template is empty")
         sent, failed = [], []
@@ -836,6 +916,38 @@ class ReminderService:
             hist = ("escalated", hist[1] + f" (escalation: {', '.join(self.last_escalated)})", by)
         self._record(e["id"], today, res.error, sent, hist)
         return res
+
+    def send_done_notice(self, e: dict, old_target: str | None, done_by: str, by: str = "",
+                         now: datetime | None = None) -> tuple[list[str], str | None]:
+        """After "Done": one mail per recipient of the done notification. Returns (addresses sent to, error text or
+        None) and notes the result in the history of the reminder."""
+        now = now or datetime.now().astimezone()
+        targets = done_notice_recipients(e, self.recipients())
+        if not targets:
+            return [], None
+        e = with_customer(e, self.path)
+        sent, failed = [], []
+        for addr, display in targets:
+            subj, body = done_notice(e, old_target, done_by, now, now.date(), display, self.base_url)
+            try:
+                self.graph.send_mail([addr], subj, body, html=False, sender=e["mailbox"])
+                sent.append(addr)
+            except Exception as exc:
+                failed.append(f"{addr}: {exc}")
+        error = "; ".join(failed) or None
+        if sent:
+            log.info("[%s] Reminder '%s': done notification sent to %s", e["mailbox"], e["name"], ", ".join(sent))
+        if error:
+            log.error("[%s] Reminder '%s': done notification not sent to %s", e["mailbox"], e["name"], error)
+        text = (f"to {', '.join(sent)}" if sent else "") + (("; " if sent else "") + f"failed: {error}" if error else "")
+        with LOCK:
+            data = load(self.path)
+            for x in data["entries"]:
+                if x["id"] == e["id"]:
+                    add_history(x, "notified" if not error else ("notify_partly" if sent else "notify_failed"),
+                                text[:500], by)
+            save(self.path, data)
+        return sent, error
 
     def run(self, now: datetime | None = None) -> list[SendResult]:
         """Send every reminder whose day has come and whose send time is reached (called every minute)."""

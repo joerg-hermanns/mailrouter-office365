@@ -85,10 +85,13 @@ REMINDER_FIELDS = {"name": "name", "mailbox": "mailbox", "customer": "customer",
                    "target": "due date", "span": "time span", "start": "start sending", "steps": "intervals",
                    "send_time": "send time", "recipient_ids": "recipients", "recipients": "recipients (typed in)",
                    "template_id": "template", "instructions": "instructions", "active": "active",
-                   "escalate_after": "escalation", "escalate_ids": "escalation recipients"}
+                   "escalate_after": "escalation", "escalate_ids": "escalation recipients",
+                   "done_notify_ids": "done notification recipients", "done_subject": "done notification subject",
+                   "done_body": "done notification text"}
 REMINDER_EVENTS = {"created": "created", "changed": "changed", "sent": "sent", "partly": "partly sent",
                    "failed": "failed", "escalated": "escalated", "done": "done", "enabled": "enabled",
-                   "disabled": "disabled", "imported": "imported"}
+                   "disabled": "disabled", "imported": "imported", "notified": "done notification",
+                   "notify_partly": "done notification partly sent", "notify_failed": "done notification failed"}
 
 
 def sender_label(address: str | None, name: str | None = None) -> str:
@@ -2371,6 +2374,13 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                                           for r in rc.load(recipients_file())
                                           if rc.usable_by(r, current_user()["username"], is_admin())
                                           or r["id"] in e.get("escalate_ids", [])],
+                               notify_rcpts=[{**r, "usable": rc.usable_by(r, current_user()["username"], is_admin())}
+                                             for r in rc.load(recipients_file())
+                                             if rc.usable_by(r, current_user()["username"], is_admin())
+                                             or r["id"] in e.get("done_notify_ids", [])],
+                               done_placeholders=rm.DONE_PLACEHOLDERS,
+                               done_subject_placeholders=rm.DONE_SUBJECT_PLACEHOLDERS,
+                               default_done_subject=rm.DEFAULT_DONE_SUBJECT, default_done_body=rm.DEFAULT_DONE_BODY,
                                escalate_max=rm.ESCALATE_MAX, escalation_prefix=rm.ESCALATION_PREFIX.strip(),
                                history_labels=REMINDER_EVENTS,
                                creator=creator, creator_name=users.display_name(creator),
@@ -2409,11 +2419,18 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         f = request.form
         ids, legacy = chosen_recipients(f, existing)
         esc_ids = chosen_ids(f, "escalate_ids", existing["escalate_ids"] if existing else [])
+        notify_ids = chosen_ids(f, "done_notify_ids", existing.get("done_notify_ids", []) if existing else [])
+        done_body = (f.get("done_body") or "").replace("\r\n", "\n")
+        if done_body.strip() == rm.DEFAULT_DONE_BODY.strip():
+            done_body = ""                                # unchanged built-in text: keeps following future versions
         tpl_id = (f.get("template_id") or "").strip()
         if tpl_id and tpl_id != (existing or {}).get("template_id")                 and tpl_id not in {t["id"] for t in my_templates()}:
             tpl_id = ""                                   # only templates this user may use can be linked
         e = rm.normalize_entry({**(existing or {}), "id": entry_id or None, "mailbox": f.get("mailbox"),
                                 "escalate_after": f.get("escalate_after") or "0", "escalate_ids": esc_ids,
+                                "done_notify_ids": notify_ids, "done_body": done_body,
+                                "done_subject": "" if (f.get("done_subject") or "").strip() == rm.DEFAULT_DONE_SUBJECT
+                                else f.get("done_subject") or "",
                                 "name": f.get("name"), "target": f.get("target"), "span": f.get("span"),
                                 "send_time": f.get("send_time") or "",
                                 "customer": f.get("customer") or "",
@@ -2772,7 +2789,8 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         if request.method == "GET":
             return _customers_page()
         c = cu_store.normalize({"name": request.form.get("name"), "note": request.form.get("note"),
-                                "visibility": request.form.get("visibility")})
+                                "visibility": request.form.get("visibility"),
+                                **{k: request.form.get(k) for k in cu_store.CONTACT_FIELDS}})
         problems = cu_store.validate(c, cu_store.load(customers_file()))
         if problems:
             return _customers_page(c, problems)
@@ -2780,9 +2798,9 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         log.info("Customer '%s' added by %s (%s)", c["name"], current_user()["username"], cu_store.VISIBILITY[c["visibility"]])
         if c["visibility"] == "users":            # choose the users on the edit page right away
             flash(f"Customer “{c['name']}” added – now tick the users who may pick it.", "ok")
-            return redirect(url_for("cust_edit", customer_id=c["id"]))
-        flash(f"Customer “{c['name']}” added (available to all users).", "ok")
-        return redirect(url_for("cust_list"))
+        else:
+            flash(f"Customer “{c['name']}” added (available to all users) – enter the contact person if needed.", "ok")
+        return redirect(url_for("cust_edit", customer_id=c["id"]))
 
     @app.route("/reminders/customers/<customer_id>", methods=["GET", "POST"])
     @admin_required
@@ -2792,12 +2810,14 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         if existing is None:
             abort(404)
         used = customer_usage().get(existing["name"].lower(), 0)
-        page = dict(used=used, usernames=all_usernames(), visibility=cu_store.VISIBILITY)
+        page = dict(used=used, usernames=all_usernames(), visibility=cu_store.VISIBILITY,
+                    contact_fields=cu_store.CONTACT_FIELDS, customer_placeholders=rm.CUSTOMER_PLACEHOLDERS)
         if request.method == "GET":
             return render_template("customer_form.html", c=existing, problems=[], **page)
         f = request.form
         c = cu_store.normalize({"id": customer_id, "name": f.get("name"), "note": f.get("note"),
-                                "visibility": f.get("visibility"), "users": f.getlist("users")})
+                                "visibility": f.get("visibility"), "users": f.getlist("users"),
+                                **{k: f.get(k) for k in cu_store.CONTACT_FIELDS}})
         problems = cu_store.validate(c, items)
         if problems:
             return render_template("customer_form.html", c=c, problems=problems, **page), 400
@@ -2854,6 +2874,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         if f.get("sample") == "1" or not targets:
             targets = targets or [("recipient@example.com", "Example Recipient")]
         e["user_display"] = targets[0][1]
+        e = rm.with_customer(e, reminders_file())
         if not e["target"]:
             return jsonify(error="please enter a due date first"), 400
         if e["format"] not in rm.FORMATS:
@@ -2910,6 +2931,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
             if cur is None:
                 abort(404)
             if op == "done":
+                old_target = cur.get("target")
                 rm.mark_done(cur, rm.today_local(), me)
                 msg = (f"“{cur['name']}” marked as done – new due date "
                        f"{datetime.fromisoformat(cur['target']).strftime('%d.%m.%Y')}.")
@@ -2927,6 +2949,16 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                 log.info("[%s] Reminder '%s' deleted by %s", cur["mailbox"], cur["name"], me)
             rm.save(path, data)
         flash(msg, "ok")
+        if op == "done" and rm.done_notice_recipients(cur, recipient_index()):
+            svc = reminder_service()
+            if svc is None:
+                flash("The background service is not running – the done notification was not sent.", "warn")
+            else:
+                sent, error = svc.send_done_notice(cur, old_target, users.display_name(me), me)
+                if error:
+                    flash(f"Done notification {'partly ' if sent else ''}not sent: {error}", "err" if not sent else "warn")
+                else:
+                    flash(f"Done notification sent to {', '.join(sent)}.", "ok")
         return redirect(url_for("reminders_page"))
 
     def migrate_to_templates() -> None:

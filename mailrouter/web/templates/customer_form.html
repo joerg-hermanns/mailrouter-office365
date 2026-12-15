@@ -25,6 +25,20 @@
     {% endif %}
   </section>
 
+  <section class="card" id="contact">
+    <h2>Contact person</h2>
+    <div class="grid cols2">
+      {% for k, label in contact_fields.items() %}
+      <label>{{ label }}
+        <input name="{{ k }}" value="{{ c[k] }}" maxlength="200" {{ 'type=email' if k == 'email' else ('type=tel' if k in ('phone', 'mobile') else '') }} autocomplete="off">
+      </label>
+      {% endfor %}
+    </div>
+    <p class="muted small">All optional. Usable in reminder texts, templates and instructions:
+      {% for k, v in customer_placeholders.items() %}<code title="{{ v[1] }}">{{ '{' ~ k ~ '}' }}</code>{{ ', ' if not loop.last }}{% endfor %}
+      – filled in for every reminder whose customer is this one.</p>
+  </section>
+
   <section class="card">
     <h2>Who may pick it</h2>
     {% for k, v in visibility.items() %}

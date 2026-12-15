@@ -155,3 +155,84 @@ def test_template_preview_has_example_customer(app):
     admin = login(app, "admin", "secret")
     form = admin.get("/reminders/templates/new").get_data(as_text=True)
     assert 'name="customer" value="Example Customer Ltd"' in form and "{customer}" in form
+
+
+# ------------------------------------------------------------------ 3.32.0: contact person, done notification
+def test_contact_fields_are_placeholders(tmp_path):
+    cs.upsert(tmp_path / cs.FILE_NAME, cs.normalize({"name": "ACME", "first_name": "Erika", "last_name": "Muster",
+                                                     "position": "  Leitung   IT ", "phone": "0202 123",
+                                                     "mobile": "0170 456", "email": "erika@acme.de"}))
+    assert cs.validate(cs.normalize({"name": "X", "email": "nope"}), []) == ["not a valid e-mail address: nope"]
+    e = rm.normalize_entry({"mailbox": "a@x.de", "name": "Wartung", "customer": "acme", "target": "2030-01-01"})
+    e.update(subject="", format="text", body="{customer_firstname} {customer_lastname}, {customer_position}, "
+                                             "{customer_phone} / {customer_mobile} / {customer_email}")
+    assert rm.render_body(rm.with_customer(e, tmp_path / rm.FILE_NAME), date(2029, 12, 1)) == \
+        "Erika Muster, Leitung IT, 0202 123 / 0170 456 / erika@acme.de\n"
+    free = rm.with_customer({**e, "customer": "Unbekannt"}, tmp_path / rm.FILE_NAME)      # not in the list: empty
+    assert rm.render_body(free, date(2029, 12, 1)) == ", ,  /  /\n"
+    assert {"customer_firstname", "customer_email"} <= set(rm.PLACEHOLDERS) and "customer_info" not in rm.normalize_entry(free)
+
+
+def test_customer_form_saves_contact_fields(app, tmp_path):
+    admin = login(app, "admin", "secret")
+    r = admin.post("/reminders/customers", data={"_csrf": admin.csrf, "name": "ACME"})
+    assert r.status_code == 302 and "/reminders/customers/" in r.headers["Location"]       # straight to the details
+    cid = cs.load(tmp_path / cs.FILE_NAME)[0]["id"]
+    assert 'name="first_name"' in admin.get(f"/reminders/customers/{cid}").get_data(as_text=True)
+    assert admin.post(f"/reminders/customers/{cid}", data={"_csrf": admin.csrf, "name": "ACME", "visibility": "all",
+                                                           "first_name": "Erika", "last_name": "Muster",
+                                                           "email": "erika@acme.de"}).status_code == 302
+    c = cs.load(tmp_path / cs.FILE_NAME)[0]
+    assert (c["first_name"], c["last_name"], c["email"], c["phone"]) == ("Erika", "Muster", "erika@acme.de", "")
+    assert "Erika Muster" in admin.get("/reminders/customers").get_data(as_text=True)
+
+
+def test_interval_is_independent_and_done_notification(app, tmp_path):
+    admin = login(app, "admin", "secret")
+    target = (rm.today_local() + timedelta(days=5)).isoformat()
+    assert admin.post("/reminders/new", data=reminder_form(admin, target=target, span="365", customer="ACME",
+                                                           done_notify_ids="r1", done_subject="Erledigt: {name}",
+                                                           done_body=rm.DEFAULT_DONE_BODY)).status_code == 302
+    e = rm.load(tmp_path / rm.FILE_NAME)["entries"][0]
+    assert e["target"] == target and e["span"] == 365                    # the interval is not the days left
+    assert e["done_notify_ids"] == ["r1"] and e["done_body"] == "" and e["done_subject"] == ""   # built-in = empty
+    # no background service in the test app: "Done" works, the notification is reported as not sent
+    r = admin.post(f"/reminders/{e['id']}/done", data={"_csrf": admin.csrf}, follow_redirects=True)
+    assert "done notification was not sent" in r.get_data(as_text=True)
+    assert rm.load(tmp_path / rm.FILE_NAME)["entries"][0]["target"] == \
+        (rm.today_local() + timedelta(days=365)).isoformat()
+
+
+def test_done_notification_mail(tmp_path):
+    from datetime import datetime
+    from mailrouter import recipients as rc
+    rc.save(tmp_path / rc.FILE_NAME, [{"id": "r1", "email": "boss@x.de", "name": "Chefin", "visibility": "all"},
+                                      {"id": "r2", "email": "off@x.de", "name": "Off", "visibility": "all",
+                                       "active": False}])
+    cs.upsert(tmp_path / cs.FILE_NAME, cs.normalize({"name": "ACME", "first_name": "Erika"}))
+    path = tmp_path / rm.FILE_NAME
+    e = rm.normalize_entry({"id": "e1", "mailbox": "a@x.de", "name": "SSL", "customer": "ACME", "target": "2026-12-10",
+                            "span": 365, "done_notify_ids": ["r1", "r2"],
+                            "done_body": "Hallo {username}: {done_by} hat {name} für {customer_firstname} erledigt "
+                                         "({old_target}, {old_status}) – neu {target}"})
+    rm.save(path, {"entries": [e]})
+    now = datetime(2026, 12, 15, 10, 30).astimezone()
+    old = e["target"]
+    rm.mark_done(e, now.date(), "anna")
+
+    class G:
+        sent = []
+
+        def send_mail(self, to, subject, body, html=False, sender=None):
+            self.sent.append((sender, tuple(to), subject, body, html))
+    svc = rm.ReminderService(G(), None, path, ["a@x.de"], base_url="",
+                             recipients=lambda: rc.index(rc.load(tmp_path / rc.FILE_NAME)))
+    sent, error = svc.send_done_notice(e, old, "Anna Beispiel", "anna", now=now)
+    assert sent == ["boss@x.de"] and error is None                       # inactive recipients get nothing
+    assert G.sent == [("a@x.de", ("boss@x.de",), "Erledigt: SSL",
+                       "Hallo Chefin: Anna Beispiel hat SSL für Erika erledigt (10.12.2026, seit 5 Tagen überfällig)"
+                       " – neu 15.12.2027\n", False)]
+    assert rm.load(path)["entries"][0]["history"][0]["event"] == "notified"
+    subj, body = rm.done_notice({**e, "done_body": ""}, old, "Anna", now, now.date(), "Chefin")
+    assert "Anna hat die Aufgabe „SSL“ am 15.12.2026 10:30 als erledigt markiert" in body   # built-in text
+    assert rm.ReminderService(G(), None, path, ["a@x.de"], recipients=lambda: {}).send_done_notice(e, old, "x") == ([], None)

@@ -740,7 +740,7 @@ const MR = (() => {
     });
   }
 
-  /* reminder form: due date <-> time span are linked (span = due date - today, due date = today + span) */
+  /* reminder form: info line and subject preview for the due date (3.32.0: due date and interval are independent) */
   function reminderForm() {
     const box = document.getElementById('due-fields');
     if (!box) return;
@@ -788,16 +788,8 @@ const MR = (() => {
     const cust = document.querySelector('input[name=customer]');
     if (tplSel) tplSel.addEventListener('change', show);
     if (cust) cust.addEventListener('input', show);
-    target.addEventListener('input', () => {
-      const n = left();
-      if (n !== null && n >= 1) span.value = n;
-      show();
-    });
-    span.addEventListener('input', () => {
-      const s = parseInt(span.value, 10);
-      if (s >= 1) target.value = fmt(today + s * DAY);
-      show();
-    });
+    target.addEventListener('input', show);
+    span.addEventListener('input', show);
     name.addEventListener('input', show);
 
     markdownHelp();
@@ -1186,6 +1178,7 @@ const MR = (() => {
       message: () => { const t = form.querySelector('[name=template_id]'); return t && t.value ? t.selectedOptions[0].textContent.trim() : ''; },
       schedule: () => '',
       escalation: () => (val('[name=escalate_after]') && val('[name=escalate_after]') !== '0' ? `after ${val('[name=escalate_after]')} days` : 'off'),
+      'done-notify': () => { const n = form.querySelectorAll('input[name=done_notify_ids]:checked').length; return n ? `${n} recipient(s)` : 'off'; },
       done: () => '',
     };
     let cur = steps.findIndex((el) => `#${el.id}` === location.hash);

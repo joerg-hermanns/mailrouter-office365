@@ -1,7 +1,12 @@
 """Customer list for reminders (customers.json next to the rules file) – kept by administrators.
 
     {"version": 1, "customers": [{"id": "…", "name": "ACME Ltd", "note": "contract 4711",
+                                  "last_name": "…", "first_name": "…", "position": "…", "phone": "…",
+                                  "mobile": "…", "email": "…",
                                   "visibility": "all" | "users", "users": ["ben"], "created": "…"}]}
+
+The contact fields (3.32.0) are placeholders in reminder texts: {customer_lastname}, {customer_firstname} … (see
+reminders.CUSTOMER_PLACEHOLDERS) – filled from the customer of the list whose name the reminder has.
 
 Who may pick a customer from the list: all users, or only the chosen users (administrators always).
 
@@ -12,6 +17,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import tempfile
 import uuid
 from datetime import datetime, timezone
@@ -22,6 +28,10 @@ from .reminders import LOCK
 FILE_NAME = "customers.json"
 NAME_MAX = 200
 NOTE_MAX = 500
+FIELD_MAX = 200
+# contact person of the customer (3.32.0) – field: label
+CONTACT_FIELDS = {"last_name": "Last name", "first_name": "First name", "position": "Position in the company",
+                  "phone": "Phone", "mobile": "Mobile", "email": "E-mail address"}
 
 
 def customers_path(config) -> Path:
@@ -40,6 +50,7 @@ def normalize(raw: dict) -> dict:
     return {"id": str(raw.get("id") or uuid.uuid4().hex[:12]),
             "name": " ".join(str(raw.get("name") or "").split())[:NAME_MAX],
             "note": str(raw.get("note") or "").strip()[:NOTE_MAX],
+            **{k: " ".join(str(raw.get(k) or "").split())[:FIELD_MAX] for k in CONTACT_FIELDS},
             "visibility": vis,
             "users": sorted({str(u).strip() for u in users if str(u).strip()}, key=str.lower) if vis == "users" else [],
             "created": raw.get("created") or None}
@@ -58,6 +69,8 @@ def validate(c: dict, others: list[dict]) -> list[str]:
         problems.append("the customer needs a name")
     elif any(o["id"] != c["id"] and o["name"].lower() == c["name"].lower() for o in others):
         problems.append(f"the customer “{c['name']}” already exists")
+    if c.get("email") and not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", c["email"]):
+        problems.append(f"not a valid e-mail address: {c['email']}")
     return problems
 
 
@@ -86,6 +99,14 @@ def upsert(path: Path, c: dict) -> tuple[dict, str | None]:
         items = [c if x["id"] == c["id"] else x for x in items] if old else items + [c]
         save(path, items)
         return c, (old["name"] if old and old["name"] != c["name"] else None)
+
+
+def find(path: Path, name: str | None) -> dict | None:
+    """The customer of the list with this name (case does not matter) – None for free-typed names."""
+    key = " ".join(str(name or "").split()).lower()
+    if not key:
+        return None
+    return next((c for c in load(path) if c["name"].lower() == key), None)
 
 
 def delete(path: Path, customer_id: str) -> dict | None:
