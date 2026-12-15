@@ -2,6 +2,14 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 3.33.3 – 2026-12-15
+- Fix: the dialog *Test a sample mail* on the rules page showed two close buttons (✕).
+- Reminders: the list says *Interval* instead of *Time span*, and the help of `{span}` / `{target}` speaks of the
+  normal interval (as the form since 3.32.0).
+- New: user guide in German for new users – `docs/Benutzerhandbuch.docx` (Word, 28 pages, table of contents,
+  20 screenshots). Source: `docs/handbuch/Benutzerhandbuch.md` and `docs/handbuch/img/`; build it with
+  `.venv/Scripts/python tools/build_handbuch.py` (Windows with Microsoft Word).
+
 ## 3.33.2 – 2026-12-15
 - Reminders: the calendar export (.ics) contains exactly the reminders shown – search, state, customer and mailbox
   filters apply (before: all reminders of the selected mailboxes). Without a filter it still exports all; disabled

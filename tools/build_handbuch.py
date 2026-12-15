@@ -1,0 +1,171 @@
+"""Build the German user guide docs/Benutzerhandbuch.docx from docs/handbuch/Benutzerhandbuch.md.
+
+Markdown -> HTML (python-markdown) -> Microsoft Word (COM via PowerShell): embeds the pictures, inserts the table
+of contents and page numbers, saves as .docx. Needs Windows with Microsoft Word installed.
+
+    .venv/Scripts/python tools/build_handbuch.py [--pdf out.pdf]
+
+--pdf additionally exports a PDF (to check the layout).
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import html
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import markdown
+
+ROOT = Path(__file__).resolve().parent.parent
+SRC = ROOT / "docs" / "handbuch" / "Benutzerhandbuch.md"
+IMG = ROOT / "docs" / "handbuch" / "img"
+OUT = ROOT / "docs" / "Benutzerhandbuch.docx"
+
+CSS = """
+body { font-family: Calibri, sans-serif; font-size: 11pt; color: #1d2733; line-height: 1.25; }
+p { margin: 3pt 0 6pt 0; }
+h1 { font-family: Calibri, sans-serif; font-size: 20pt; color: #1f4e79; margin: 0 0 10pt 0;
+     page-break-before: always; border-bottom: 1.5pt solid #1f4e79; padding-bottom: 3pt; }
+h2 { font-family: Calibri, sans-serif; font-size: 15pt; color: #1f4e79; margin: 16pt 0 6pt 0; }
+h3 { font-family: Calibri, sans-serif; font-size: 12.5pt; color: #2e75b6; margin: 12pt 0 4pt 0; }
+ul, ol { margin-top: 0; margin-bottom: 6pt; }
+li { margin-bottom: 3pt; }
+code { font-family: Consolas, monospace; font-size: 9.5pt; color: #1f4e79; }
+table { border-collapse: collapse; width: 100%; margin: 4pt 0 10pt 0; }
+th { background: #dde8f3; color: #1d2733; font-weight: bold; text-align: left; border: 0.75pt solid #9fb3c8;
+     padding: 3pt 5pt; font-size: 10pt; }
+td { border: 0.75pt solid #9fb3c8; padding: 3pt 5pt; vertical-align: top; font-size: 10pt; }
+blockquote { margin: 6pt 0 10pt 0; padding: 5pt 8pt; background: #eef4fb; border-left: 3pt solid #2e75b6; }
+blockquote p { margin: 0; }
+p.figure { text-align: center; margin: 8pt 0 2pt 0; }
+p.caption { text-align: center; font-size: 9pt; color: #5a6b7d; font-style: italic; margin: 0 0 12pt 0; }
+p.title { font-size: 30pt; color: #1f4e79; font-weight: bold; margin: 160pt 0 6pt 0; }
+p.subtitle { font-size: 14pt; color: #5a6b7d; margin: 0 0 4pt 0; }
+p.tochead { font-size: 20pt; color: #1f4e79; page-break-before: always; margin: 0 0 10pt 0; }
+"""
+
+PS = r"""
+param([string]$html, [string]$docx, [string]$pdf)
+$ErrorActionPreference = 'Stop'
+$w = New-Object -ComObject Word.Application
+$w.Visible = $false
+$w.DisplayAlerts = 0
+try {
+  $d = $w.Documents.Open($html, $false, $false, $false)
+  $d.ActiveWindow.View.Type = 3
+  $ps = $d.PageSetup
+  $ps.PageWidth = 595.3; $ps.PageHeight = 841.9
+  $ps.TopMargin = 62; $ps.BottomMargin = 62; $ps.LeftMargin = 62; $ps.RightMargin = 62
+  # Normal, TOC 1, TOC 2 (built-in style ids): Calibri instead of Times New Roman
+  foreach ($id in -1, -20, -21) { $st = $d.Styles.Item($id); $st.Font.Name = 'Calibri'; $st.Font.Size = 11 }
+  $d.Styles.Item(-20).Font.Bold = -1
+  $d.Styles.Item(-20).ParagraphFormat.SpaceBefore = 6
+  for ($i = $d.InlineShapes.Count; $i -ge 1; $i--) {
+    $s = $d.InlineShapes.Item($i)
+    if ($s.LinkFormat -ne $null) { $s.LinkFormat.SavePictureWithDocument = $true; $s.LinkFormat.BreakLink() }
+  }
+  for ($i = 1; $i -le $d.InlineShapes.Count; $i++) {
+    $s = $d.InlineShapes.Item($i)
+    $s.LockAspectRatio = -1
+    if ($s.Width -gt 430) { $s.Width = 430 }
+    $s.Line.Visible = -1; $s.Line.ForeColor.RGB = 0xC8BFB7; $s.Line.Weight = 0.75
+  }
+  foreach ($p in $d.Paragraphs) {
+    $pf = $p.Format
+    if ($p.OutlineLevel -le 3) { $pf.KeepWithNext = -1 }                 # headings stay with what follows
+    elseif ($p.Range.InlineShapes.Count -gt 0) { $pf.KeepWithNext = -1 }  # a picture stays with its caption
+    elseif ($p.Range.Information(12)) { $pf.SpaceBefore = 0; $pf.SpaceAfter = 0 }  # inside a table
+  }
+  foreach ($t in $d.Tables) {
+    $t.Rows.AllowBreakAcrossPages = 0
+    $t.Rows.Item(1).HeadingFormat = -1
+    $n = $t.Range; $n.Collapse(0)
+    $n.Paragraphs.Item(1).SpaceBefore = 9
+  }
+  $r = $d.Content
+  if ($r.Find.Execute('[[TOC]]')) {
+    $r.Text = ''
+    $toc = $d.TablesOfContents.Add($r, $true, 1, 2)
+  }
+  $f = $d.Sections.Item(1).Footers.Item(1)
+  $f.PageNumbers.Add(2, $false) | Out-Null
+  $d.Fields.Update() | Out-Null
+  if ($d.TablesOfContents.Count -ge 1) { $d.TablesOfContents.Item(1).Update() }
+  $d.SaveAs2($docx, 16)
+  if ($pdf) { $d.ExportAsFixedFormat($pdf, 17) }
+  $d.Close($false)
+} finally {
+  $w.Quit()
+  [System.Runtime.InteropServices.Marshal]::ReleaseComObject($w) | Out-Null
+}
+"""
+
+
+def version() -> str:
+    m = re.search(r'__version__\s*=\s*"([^"]+)"', (ROOT / "mailrouter" / "__init__.py").read_text(encoding="utf-8"))
+    return m.group(1) if m else "?"
+
+
+def symbol(m: re.Match) -> str:
+    """Symbols of the UI in a font that has them (Calibri lacks ⋯, ⇅, emoji …); tags stay untouched."""
+    if m.group(1):
+        return m.group(1)
+    font = "Segoe UI Emoji" if m.group(2) else "Segoe UI Symbol"
+    return f'<span style="font-family:\'{font}\'">{m.group(2) or m.group(3)}</span>'
+
+
+def to_html(md_text: str) -> str:
+    lines = md_text.splitlines()
+    title = lines[0].lstrip("# ").strip()          # first line: the title of the document
+    body = markdown.markdown("\n".join(lines[1:]), extensions=["tables", "sane_lists"])
+
+    n = 0
+
+    def figure(m: re.Match) -> str:
+        nonlocal n
+        n += 1
+        src, alt = m.group("src"), html.unescape(m.group("alt"))
+        width = int(m.group("w") or 574)          # ![alt](img/x.jpg "width=300") makes a picture smaller
+        path = (IMG / Path(src).name).resolve()
+        if not path.is_file():
+            sys.exit(f"picture not found: {path}")
+        return (f'<p class="figure"><img src="{path.as_uri()}" width="{width}" alt="{html.escape(alt)}"></p>'
+                f'<p class="caption">Abbildung {n}: {html.escape(alt)}</p>')
+
+    body = re.sub(r'<p><img alt="(?P<alt>[^"]*)" src="(?P<src>[^"]+)"(?: title="width=(?P<w>\d+)")?\s*/?></p>', figure, body)
+    body = re.sub(r"(<[^>]+>)|([\U0001F300-\U0001FAFF])|([⋯✓✉⇅↻↺⚠▶⧉✕▾→])", symbol, body)
+    body = body.replace("<p>[[TOC]]</p>", '<p class="tochead">Inhalt</p><p>[[TOC]]</p>')
+    # no page break before the first chapter: it follows the table of contents on a new page anyway
+    body = body.replace("<h1>", '<h1 style="page-break-before:always">', 1)
+    head = (f'<p class="title">{html.escape(title)}</p>'
+            f'<p class="subtitle">Version {version()} · Stand {dt.date.today():%d.%m.%Y}</p>')
+    return ('<!DOCTYPE html><html lang="de"><head>'
+            '<meta http-equiv="Content-Type" content="text/html; charset=utf-8">'
+            f'<title>{html.escape(title)}</title><style>{CSS}</style></head>'
+            f'<body>{head}{body}</body></html>')
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--pdf", help="also export a PDF to this path")
+    ap.add_argument("--out", default=str(OUT), help="target .docx (default: %(default)s)")
+    a = ap.parse_args()
+    out = Path(a.out).resolve()
+    with tempfile.TemporaryDirectory() as tmp:
+        page = Path(tmp) / "handbuch.html"
+        page.write_text(to_html(SRC.read_text(encoding="utf-8")), encoding="utf-8")
+        script = Path(tmp) / "build.ps1"
+        script.write_text(PS, encoding="utf-8-sig")
+        out.unlink(missing_ok=True)
+        cmd = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script),
+               "-html", str(page), "-docx", str(out), "-pdf", str(Path(a.pdf).resolve()) if a.pdf else ""]
+        subprocess.run(cmd, check=True)
+    print(f"written {out}")
+
+
+if __name__ == "__main__":
+    main()

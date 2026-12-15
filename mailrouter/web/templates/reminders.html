@@ -14,7 +14,7 @@
 <p class="muted">Sends reminder mails before a due date – from the mailbox of the reminder to the recipients you choose.
   Per reminder you set from when mails start and how often they come in up to five steps (e.g. from 30 days before:
   weekly, from 7 days before: daily). Each reminder is sent at its own time of day ({{ tz }}).
-  <strong>Done</strong> sets the next due date to today + time span.</p>
+  <strong>Done</strong> sets the next due date to today + the normal interval.</p>
 
 {% if only_as_recipient %}<div class="flash info">You see the reminders where you are a recipient. You can open them
   and mark them as <strong>done</strong>, but not change them.</div>{% endif %}
@@ -73,7 +73,7 @@
   </div>
   {% if grp.rows %}
   <table data-rowmenu class="table">
-    <thead><tr><th>Reminder</th><th class="fit">Due</th><th class="fit">Time span</th><th>Recipients</th>
+    <thead><tr><th>Reminder</th><th class="fit">Due</th><th class="fit">Interval</th><th>Recipients</th>
       <th class="fit">Next mail</th><th class="fit">Last mail</th><th class="right fit"></th></tr></thead>
     <tbody>
     {% for cg in grp.customers %}

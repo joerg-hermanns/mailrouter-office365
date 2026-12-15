@@ -12,6 +12,9 @@
 
 MailRouter reads one or more Office 365 mailboxes at regular intervals via Microsoft Graph and checks every new mail against your rules. For the matching rule it runs the actions. If all actions succeed, the mail is moved to the target folder (or deleted), otherwise to the error folder. Everything is operated through a **web UI** running in a Docker container.
 
+**User guide (German):** [docs/Benutzerhandbuch.docx](docs/Benutzerhandbuch.docx) – for new users, with screenshots.
+Source in `docs/handbuch/`, built with `tools/build_handbuch.py` (needs Microsoft Word on Windows).
+
 ```
 new mail ──► first matching rule of its mailbox (sender + keywords, by rule number)
                 ├─ no rule ──────────────► stays where it is (or "unmatched" folder)
@@ -514,7 +517,7 @@ Under **Reminders** you set up reminder mails for things with a due date – cer
 - **Preview:** the 👁 *Preview* button shows sender, recipients, subject and the mail as it would be sent today – including unsaved changes.
 - **Due date and normal interval** are independent: the due date is the next date the task is due, the *normal interval* (days) is how often it is normally due (e.g. 365 = once a year). Moving the due date does not change the interval. *Done* sets the next due date to the day of *Done* + interval.
 - **When mails are sent** is set per reminder: *start sending N days before the due date*, plus up to five rows *from X days before the due date: every Y days*. Each row needs fewer days than the row above, and the first row may not be earlier than *start sending* – the form checks this while typing and the server again when saving. Between *start sending* and the first row the first row's interval applies; after the due date the last row's. At most one mail per reminder and day. New reminders start with: from 60 days before; from 60: every 14 days, from 30: every 7, from 14: every 3, from 7: every 2, from 3: daily. Reminders created before 2.14 keep their former behaviour (start = time span; more than 60 days – every 14, more than 30 – every 7, more than 14 – every 3, more than 7 – every 2, then daily).
-- **Done** (every user who sees the reminder, read-only too): the new due date is today + time span; the next mail follows the schedule from there.
+- **Done** (every user who sees the reminder, read-only too): the new due date is today + the normal interval; the next mail follows the schedule from there.
 - **Send now:** *✉ Send now* in the reminder list and in the reminder form sends the reminder mail to its recipients right away, without waiting for the schedule (users who may change the reminder; the saved state is sent).
 - **Recipients see their reminders:** a user whose user name is an e-mail address (Microsoft accounts: the UPN) sees every reminder where this address is a recipient – reminder or escalation recipient from the recipient list – even without access to the reminder's mailbox. Read-only: they can open it and mark it as *Done* (and get it in the calendar file), but not change, send, disable or delete it.
 - **When:** every reminder has its own **send time** (HH:MM, container time, default 08:00). MailRouter checks every minute; on a day a mail is due it goes out from that time on – after a downtime later the same day. A failed mail is retried the next day (or with *✉ Send now*). *Pause* on the dashboard also holds back reminders. ✉ in a row sends the reminder right away.
