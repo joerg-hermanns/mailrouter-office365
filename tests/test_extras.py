@@ -271,6 +271,11 @@ def test_reminder_form_escalation_history_calendar_import_dashboard(app, tmp_pat
     ics = c.get("/reminders/calendar.ics").get_data(as_text=True)
     assert "BEGIN:VCALENDAR" in ics and f"DTSTART;VALUE=DATE:{target.replace('-', '')}" in ics
     assert "SUMMARY:⏰ SSL (ACME)" in ics and "\r\n" in ics
+    # 3.33.2: only the reminders shown (ids from the filtered list); "-" = none shown
+    assert "SSL" in c.get(f"/reminders/calendar.ics?id={e['id']}").get_data(as_text=True)
+    assert "SUMMARY" not in c.get("/reminders/calendar.ics?id=-").get_data(as_text=True)
+    page = c.get("/reminders").get_data(as_text=True)
+    assert f'data-id="{e["id"]}"' in page and "data-export-rows" in page
     # import: one good row, one with an unknown recipient
     csv_text = ("Postfach;Name;Kunde;Zieldatum;Zeitraum;Empfänger\n"
                 f"box@x.de;Domain;Beta;31.12.{date.today().year + 1};365;it@x.de\n"

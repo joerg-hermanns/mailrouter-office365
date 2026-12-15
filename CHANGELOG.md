@@ -2,6 +2,11 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 3.33.2 – 2026-12-15
+- Reminders: the calendar export (.ics) contains exactly the reminders shown – search, state, customer and mailbox
+  filters apply (before: all reminders of the selected mailboxes). Without a filter it still exports all; disabled
+  reminders stay out as before.
+
 ## 3.33.1 – 2026-12-15
 - Fix: the number of reminders in the customer list opened the reminders page without filter. It now shows the
   reminders of that customer (customer filter set, in all mailboxes, other filters cleared).

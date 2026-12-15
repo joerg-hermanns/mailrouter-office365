@@ -663,6 +663,12 @@ const MR = (() => {
       // export the selected mailboxes; "+ New rule" preselects the mailbox if exactly one is selected
       const params = new URLSearchParams();
       if (selected && selected.length < chips.length) selected.forEach((m) => params.append('mailbox', m));
+      if (exportLink && exportLink.hasAttribute('data-export-rows') && shown < total) {
+        // 3.33.2: a filter is active – export exactly the reminders shown
+        params.delete('mailbox');
+        const ids = [...document.querySelectorAll('.rule-group:not(.hidden) .rule-row:not(.hidden)')].map((r) => r.dataset.id);
+        if (ids.length) ids.forEach((i) => params.append('id', i)); else params.append('id', '-');
+      }
       if (exportLink) exportLink.href = exportLink.dataset.base + (params.toString() ? `?${params}` : '');
       if (newLink) newLink.href = newLink.dataset.base + (selected && selected.length === 1 ? `?mailbox=${encodeURIComponent(selected[0])}` : '');
       if (chips.length) {

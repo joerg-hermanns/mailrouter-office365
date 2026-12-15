@@ -5,8 +5,8 @@
 <div class="page-head">
   <h1>Reminders</h1>
   <div class="actions">
-    <a class="btn ghost" id="export-link" href="{{ url_for('reminders_ics') }}" data-base="{{ url_for('reminders_ics') }}"
-       title="Due dates of the selected mailboxes as a calendar file (.ics) – open it in Outlook or import it into a calendar">📅 Calendar (.ics)</a>
+    <a class="btn ghost" id="export-link" href="{{ url_for('reminders_ics') }}" data-base="{{ url_for('reminders_ics') }}" data-export-rows
+       title="Due dates of the reminders shown (with the filters set) as a calendar file (.ics) – open it in Outlook or import it into a calendar">📅 Calendar (.ics)</a>
     {% if can_write %}<button class="btn ghost" type="button" onclick="document.getElementById('rem-import').showModal()">Import …</button>{% endif %}
     {% if can_write %}<a class="btn primary" id="new-rule-link" data-base="{{ url_for('reminder_edit') }}" href="{{ url_for('reminder_edit') }}">+ New reminder</a>{% endif %}
   </div>
@@ -94,7 +94,7 @@
       <tr class="rule-row {{ 'inactive' if not e.active }} {{ 'has-error' if r.problems or e.last_error }}" data-search="{{ search }}"
           data-customer="{{ cg.key }}"
           data-state="{{ 'active' if e.active else 'inactive' }}" data-error="{{ '1' if r.problems or e.last_error else '' }}"
-          data-tags="{{ due|join(' ') }}">
+          data-tags="{{ due|join(' ') }}" data-id="{{ e.id }}">
         <td class="main"><a href="{{ url_for('reminder_edit', entry_id=e.id) }}"><strong>{{ e.name }}</strong></a>
           {% if not e.active %}<span class="pill muted">disabled</span>{% endif %}
           {% if r.as_recipient %}<span class="pill muted" title="You see this reminder because you are a recipient – read-only, “Done” is possible">read-only</span>{% endif %}
