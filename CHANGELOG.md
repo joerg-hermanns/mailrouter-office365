@@ -2,6 +2,12 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 3.31.4 – 2026-12-15
+- Fix: the drop-downs of the filter line (e.g. *Actions ▾* on the rules page) opened to the right and were cut off at
+  the edge of the window. Drop-downs and menus now open to the left when there is no room on the right.
+- Rules page: *⟳ Reprocess inbox …* is a button of its own again, next to *Simulate* (administrators), instead of
+  being in the **⋯** menu.
+
 ## 3.31.3 – 2026-12-14
 - Log file and console output without emoji or typographic symbols: the processing lines say *OK*, *FAILED*, *LIMIT*,
   *deleted: moved to 'Deleted Items'*, *deleted permanently* and *moved to '…'* instead of ✓ ✗ ⏸ 🗑 →. Symbols inside

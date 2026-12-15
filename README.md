@@ -589,7 +589,7 @@ PRTG takes the channel limits over when it creates a channel; change them in PRT
 - **No double execution:** if an action succeeded but moving failed, the next run only moves the mail – it does not send again.
 - **Multiple mailboxes** are checked one after the other in every run; each mail is only checked against the rules for its mailbox. Mails, replies and forwards are sent from the mailbox the mail arrived in.
 - **On first start** – and for every newly added mailbox – only mails from that point on are processed.
-- **Reprocess the whole inbox:** the button **⟳ Reprocess inbox …** on the dashboard checks *all* mails currently in the source folder against the rules again – for all active mailboxes or one – including older ones and those without a match earlier; the actions of matching rules are executed.
+- **Reprocess the whole inbox:** the button **⟳ Reprocess inbox …** (rules page next to *Simulate*, or the dashboard’s ⋯ menu) checks *all* mails currently in the source folder against the rules again – for all active mailboxes or one – including older ones and those without a match earlier; the actions of matching rules are executed.
   - *Preview (dry run)* in the same dialog shows under “Last run” what would happen, without changing anything.
   - Large folders are processed in portions of "max. mails per run" over several runs; the dashboard shows "Full scan in progress" with a *Stop full scan* button. A running scan continues after a restart.
   - Actions that already succeeded and are only waiting to be moved are not repeated.

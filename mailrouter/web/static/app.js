@@ -1594,6 +1594,15 @@ const MR = (() => {
       menus().forEach((d) => { if (!d.contains(ev.target)) d.open = false; });
     });
     const place = (d) => {                       // a menu inside a scrolling table: fixed, so the table does not cut it
+      const flex = d.querySelector(':scope > .menu-pop:not(.fixed)');
+      if (flex) {                                // 3.31.4: open to the left when there is no room on the right (and vice versa)
+        if (!flex.dataset.side) flex.dataset.side = flex.classList.contains('right') ? 'right' : 'left';
+        flex.classList.toggle('right', flex.dataset.side === 'right');
+        const r = flex.getBoundingClientRect();
+        if (flex.dataset.side === 'left' && r.right > window.innerWidth - 8) flex.classList.add('right');
+        if (flex.dataset.side === 'right' && r.left < 8) flex.classList.remove('right');
+        return;
+      }
       const pop = d.querySelector(':scope > .menu-pop.fixed');
       if (!pop) return;
       const r = d.querySelector('summary').getBoundingClientRect();

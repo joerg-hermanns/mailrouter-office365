@@ -124,7 +124,7 @@ code { background: color-mix(in srgb, var(--muted) 14%, transparent); padding: 1
 .menu-more > summary { list-style: none; } .menu-more > summary::-webkit-details-marker { display: none; }
 .menu-pop { position: absolute; top: calc(100% + 6px); left: 0; z-index: 40; min-width: 230px; padding: 6px; display: flex; flex-direction: column;
   background: var(--card); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 12px 32px rgba(0,0,0,.16); }
-.menu-pop.right { left: auto; right: 0; }
+.menu-pop.right { left: auto; right: 0; text-align: left; }
 .menu-pop form { margin: 0; display: block; }
 .menu-pop .menu-item, .menu-pop .btn { display: flex; width: 100%; justify-content: flex-start; text-align: left; gap: 8px; padding: 8px 10px;
   border: 0; border-radius: 7px; background: transparent; color: var(--text); font: inherit; font-weight: 500; cursor: pointer; white-space: nowrap; }

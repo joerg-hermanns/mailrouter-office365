@@ -7,6 +7,7 @@
   <h1>Rules</h1>
   <div class="actions">
     <a class="btn" href="{{ url_for('rules_simulate') }}" title="Which rule would match the newest real mails? Changes nothing.">▶ Simulate</a>
+    {% if is_admin %}{{ reprocess.button('btn') }}{% endif %}
     {% if can_write and all_mailboxes %}
     <a class="btn primary" id="new-rule-link" href="{{ url_for('rule_edit') }}" data-base="{{ url_for('rule_edit') }}">+ New rule</a>
     {% endif %}
@@ -27,7 +28,6 @@
           <button class="btn" title="Read the folders of all mailboxes again (e.g. after creating new folders in Outlook)">↻ Reload folders</button>
         </form>
         {% endif %}
-        {% if is_admin %}{{ reprocess.button() }}{% endif %}
       </div>
     </details>
   </div>

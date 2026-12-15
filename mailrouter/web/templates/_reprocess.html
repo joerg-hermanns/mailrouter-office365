@@ -1,7 +1,7 @@
 {# "Reprocess inbox" – shared by the dashboard and the rules page (administrators only).
    Needs: reprocess_boxes (active mailbox addresses), full_scans, max_per_run, back (URL to return to). #}
-{% macro button() %}
-<button type="button" class="btn ghost" onclick="document.getElementById('reprocess-dialog').showModal()"
+{% macro button(cls='btn ghost') %}
+<button type="button" class="{{ cls }}" onclick="document.getElementById('reprocess-dialog').showModal()"
         title="Check all mails in the source folder against the rules again">⟳ Reprocess inbox …</button>
 {% endmacro %}
 
