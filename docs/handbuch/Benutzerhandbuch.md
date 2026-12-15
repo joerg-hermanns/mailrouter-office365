@@ -17,7 +17,7 @@ Die Oberfläche ist auf Englisch. In diesem Handbuch stehen die Begriffe der Obe
 
 Öffne die Adresse von MailRouter im Browser. Deine Administratorin oder dein Administrator gibt sie dir zusammen mit deinem Benutzernamen.
 
-![Die Anmeldeseite](img/01-anmeldung.jpg "width=380")
+![Die Anmeldeseite](img/01-anmeldung.jpg "width=260")
 
 1. Gib unter **Username** deinen Benutzernamen ein, unter **Password** dein Passwort.
 2. Klicke auf **Log in**.

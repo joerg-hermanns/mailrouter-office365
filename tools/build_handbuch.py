@@ -18,12 +18,15 @@ import sys
 import tempfile
 from pathlib import Path
 
+import struct
+
 import markdown
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "docs" / "handbuch" / "Benutzerhandbuch.md"
 IMG = ROOT / "docs" / "handbuch" / "img"
 OUT = ROOT / "docs" / "Benutzerhandbuch.docx"
+TEXT_W, MAX_PIC_H = 471, 520      # pt: text width of the page (A4, margins 62 pt), highest picture
 
 CSS = """
 body { font-family: Calibri, sans-serif; font-size: 11pt; color: #1d2733; line-height: 1.25; }
@@ -70,8 +73,8 @@ try {
   }
   for ($i = 1; $i -le $d.InlineShapes.Count; $i++) {
     $s = $d.InlineShapes.Item($i)
+    if ([Math]::Abs($s.ScaleWidth - $s.ScaleHeight) -gt 0.5) { $s.ScaleHeight = $s.ScaleWidth }   # keep the aspect
     $s.LockAspectRatio = -1
-    if ($s.Width -gt 430) { $s.Width = 430 }
     $s.Line.Visible = -1; $s.Line.ForeColor.RGB = 0xC8BFB7; $s.Line.Weight = 0.75
   }
   foreach ($p in $d.Paragraphs) {
@@ -110,6 +113,21 @@ def version() -> str:
     return m.group(1) if m else "?"
 
 
+def picture_size(path: Path) -> tuple[int, int]:
+    """Width and height in pixels of a JPEG or PNG."""
+    data = path.read_bytes()
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return struct.unpack(">II", data[16:24])
+    i = 2
+    while i < len(data):
+        marker, size = data[i + 1], struct.unpack(">H", data[i + 2:i + 4])[0]
+        if marker in (0xC0, 0xC1, 0xC2):
+            h, w = struct.unpack(">HH", data[i + 5:i + 9])
+            return w, h
+        i += 2 + size
+    sys.exit(f"cannot read the size of {path}")
+
+
 def symbol(m: re.Match) -> str:
     """Symbols of the UI in a font that has them (Calibri lacks ⋯, ⇅, emoji …); tags stay untouched."""
     if m.group(1):
@@ -129,18 +147,24 @@ def to_html(md_text: str) -> str:
         nonlocal n
         n += 1
         src, alt = m.group("src"), html.unescape(m.group("alt"))
-        width = int(m.group("w") or 574)          # ![alt](img/x.jpg "width=300") makes a picture smaller
         path = (IMG / Path(src).name).resolve()
         if not path.is_file():
             sys.exit(f"picture not found: {path}")
-        return (f'<p class="figure"><img src="{path.as_uri()}" width="{width}" alt="{html.escape(alt)}"></p>'
+        pw, ph = picture_size(path)
+        w = min(TEXT_W, float(m.group("w") or TEXT_W))   # ![alt](img/x.jpg "width=300") – at most 300 pt wide
+        h = w * ph / pw
+        if h > MAX_PIC_H:
+            w, h = w * MAX_PIC_H / h, MAX_PIC_H
+        return (f'<p class="figure"><img src="{path.as_uri()}" width="{round(w / .75)}" height="{round(h / .75)}" '
+                f'alt="{html.escape(alt)}"></p>'
                 f'<p class="caption">Abbildung {n}: {html.escape(alt)}</p>')
 
     body = re.sub(r'<p><img alt="(?P<alt>[^"]*)" src="(?P<src>[^"]+)"(?: title="width=(?P<w>\d+)")?\s*/?></p>', figure, body)
     body = re.sub(r"(<[^>]+>)|([\U0001F300-\U0001FAFF])|([⋯✓✉⇅↻↺⚠▶⧉✕▾→])", symbol, body)
     body = body.replace("<p>[[TOC]]</p>", '<p class="tochead">Inhalt</p><p>[[TOC]]</p>')
-    # no page break before the first chapter: it follows the table of contents on a new page anyway
-    body = body.replace("<h1>", '<h1 style="page-break-before:always">', 1)
+    # every chapter (h1) and section (h2) starts on a new page – a section right below its chapter heading stays there
+    body = body.replace("<h2>", '<h2 style="page-break-before:always">')
+    body = re.sub(r'(</h1>\s*)<h2 style="page-break-before:always">', r"\1<h2>", body)
     head = (f'<p class="title">{html.escape(title)}</p>'
             f'<p class="subtitle">Version {version()} · Stand {dt.date.today():%d.%m.%Y}</p>')
     return ('<!DOCTYPE html><html lang="de"><head>'

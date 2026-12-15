@@ -2,6 +2,12 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 3.33.4 – 2026-12-15
+- User guide: sharp screenshots (double pixel density, cut to the part of the page that matters) shown in the full
+  text width and no longer distorted; every chapter and every section starts on a new page (40 pages).
+- New: `tools/handbuch_screenshots.py` takes all screenshots of the guide from the running demo (Microsoft Edge
+  headless) – rerun it after UI changes, then `tools/build_handbuch.py`.
+
 ## 3.33.3 – 2026-12-15
 - Fix: the dialog *Test a sample mail* on the rules page showed two close buttons (✕).
 - Reminders: the list says *Interval* instead of *Time span*, and the help of `{span}` / `{target}` speaks of the

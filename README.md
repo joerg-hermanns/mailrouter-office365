@@ -13,7 +13,8 @@
 MailRouter reads one or more Office 365 mailboxes at regular intervals via Microsoft Graph and checks every new mail against your rules. For the matching rule it runs the actions. If all actions succeed, the mail is moved to the target folder (or deleted), otherwise to the error folder. Everything is operated through a **web UI** running in a Docker container.
 
 **User guide (German):** [docs/Benutzerhandbuch.docx](docs/Benutzerhandbuch.docx) – for new users, with screenshots.
-Source in `docs/handbuch/`, built with `tools/build_handbuch.py` (needs Microsoft Word on Windows).
+Source in `docs/handbuch/`, built with `tools/build_handbuch.py` (needs Microsoft Word on Windows); the screenshots
+come from the demo via `tools/handbuch_screenshots.py` (Microsoft Edge).
 
 ```
 new mail ──► first matching rule of its mailbox (sender + keywords, by rule number)
