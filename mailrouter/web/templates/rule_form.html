@@ -299,7 +299,10 @@
       and <code>{regex-name}</code> for each
       named group <code>(?P&lt;name&gt;…)</code> of the search regex
       <span class="hidden" data-rx-list="placeholder">– this rule's search regex: <span class="rx-list"></span></span><br>
-      Maximum length: <code>{body:512}</code> inserts at most 512 characters (a longer text is cut and ends with “…”).</p>
+      Maximum length: <code>{body:512}</code> inserts at most 512 characters (a longer text is cut and ends with “…”).<br>
+      Only if it has a value: <button type="button" class="rx-chip rx-ins ph-wrap" data-wrap data-kind="text"
+        title="Only if it has a value: select a part of the text (e.g. Phone: {customer_phone}) and click – it becomes [[Phone: {customer_phone}]] and is left out completely when a placeholder in it is empty">[[ … ]]</button> – <code>[[Order: {regex-order}]]</code> shows the part only if every placeholder
+      in it has a value; otherwise it is left out completely (on a line of its own with the line).</p>
   </section>
 
   <section class="card" id="folders-card" data-nav="Folders">

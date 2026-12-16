@@ -1,4 +1,31 @@
 /* MailRouter – small helpers for the web UI (no external libraries) */
+/* conditional parts (3.34): [[Phone: {phone}]] – kept without the brackets if every placeholder in it has a value,
+   otherwise removed (same rules as placeholder_fill.resolve_blocks on the server; [[…]] without a placeholder stays).
+   Function declarations: usable everywhere in this file, also while the MR module below is being set up. */
+function mrBlocks(text, hasValue) {
+  const rx = /\[\[((?:(?!\[\[|\]\])[\s\S])*)\]\]/;
+  let t = String(text || ''), m;
+  while ((m = rx.exec(t)) !== null) {
+    const names = [...m[1].matchAll(/\{(\w+(?:-\w+)*)(?::\d{1,6})?\}/g)].map((x) => x[1]);
+    const inner = /[\ue002\ue003]/.test(m[1]);
+    const rep = !names.length && !inner ? '\ue000' + m[1] + '\ue001'
+      : (names.every(hasValue) && (names.length || m[1].includes('\ue002')) ? '\ue002' + m[1] : '\ue003');
+    t = t.slice(0, m.index) + rep + t.slice(m.index + m[0].length);
+  }
+  return t.replace(/\ue000/g, '[[').replace(/\ue001/g, ']]').replace(/[\ue002\ue003]/g, '');
+}
+/* a chip inserts its placeholder at the cursor – the [[ … ]] chip wraps the selected text (or opens an empty part) */
+function mrInsertOrWrap(field, chip, start, end) {
+  if (chip.dataset.wrap !== undefined) {
+    const sel = field.value.slice(start, end);
+    field.setRangeText(`[[${sel}]]`, start, end, 'end');
+    if (!sel) field.setSelectionRange(start + 2, start + 2);
+  } else {
+    field.setRangeText(chip.dataset.ph || chip.dataset.ins, start, end, 'end');
+  }
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
 const MR = (() => {
   const csrf = () => document.querySelector('meta[name=csrf-token]').content;
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -145,6 +172,7 @@ const MR = (() => {
     const before = field.value.slice(0, start);
     const nl = keyword && field.tagName === 'TEXTAREA' && before && !before.endsWith('\n') ? '\n' : '';
     field.focus();
+    if (b.dataset.wrap !== undefined) { mrInsertOrWrap(field, b, start, end); return; }
     field.setRangeText(nl + b.dataset.ins, start, end, 'end');
     field.dispatchEvent(new Event('input', { bubbles: true }));
   });
@@ -797,7 +825,9 @@ const MR = (() => {
         const shown = String(words.date_format || '%d.%m.%Y').replace('%Y', yy).replace('%m', mm).replace('%d', dd);
         const values = { name: name.value || 'Name', customer: cust ? cust.value : '', days: String(n), target: shown, status };
         const cut = (v, n) => (n === undefined || v.length <= +n ? v : (+n <= 1 ? v.slice(0, +n) : v.slice(0, +n - 1).trimEnd() + '…'));
-        preview.textContent = own ? own.replace(/\{(\w+)(?::(\d{1,6}))?\}/g, (m, k, n) => (k in values ? cut(values[k], n) : m))
+        values.appinstance = (document.title.split(' · ').pop() || '').trim();
+        const filled = mrBlocks(own, (k) => String(values[k] ?? '').trim() !== '');
+        preview.textContent = own ? filled.replace(/\{(\w+)(?::(\d{1,6}))?\}/g, (m, k, n) => (k in values ? cut(values[k], n) : m))
           : `${name.value || 'Name'} [${tag(n)}]`;
       }
     };
@@ -1090,7 +1120,6 @@ const MR = (() => {
     const btn = document.getElementById('preview-btn');
     const dlg = document.getElementById('preview-dialog');
     if (form && btn && dlg) {
-      dlg.querySelector('[data-close]').addEventListener('click', () => dlg.close());
       btn.addEventListener('click', async () => {
         const fd = new FormData();
         fd.append('_csrf', csrf());
@@ -1788,12 +1817,10 @@ document.addEventListener('click', (ev) => {
   const scope = chip.closest('form') || document;
   const field = scope.querySelector(`[name="${chip.closest('.ph-chips').dataset.field}"]`);
   if (!field || field.disabled || field.readOnly) return;
-  const text = chip.dataset.ph;
   const start = field.selectionStart ?? field.value.length;
   const end = field.selectionEnd ?? start;
   field.focus();
-  field.setRangeText(text, start, end, 'end');
-  field.dispatchEvent(new Event('input', { bubbles: true }));
+  mrInsertOrWrap(field, chip, start, end);
 });
 
 /* forms with data-confirm="…" ask before submitting (text is HTML-escaped by the template, so quotes are safe) */

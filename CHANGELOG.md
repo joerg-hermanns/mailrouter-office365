@@ -2,6 +2,19 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 3.34.0 – 2026-12-16
+- New: text only with a value – `[[Phone: {customer_phone}]]` shows the part only if every placeholder in it has a
+  value; otherwise it is left out completely (a part on a line of its own with the line, so no empty lines remain).
+  Everywhere placeholders work: reminder templates, instructions, subjects, done notification and the texts of the
+  rule actions. Parts can be nested; `[[…]]` without a placeholder stays unchanged (e.g. JSON in a webhook text).
+- The new button **[[ … ]]** next to the placeholders wraps the selected text (rule form, reminder form, templates).
+- Template preview: example values for the contact person of the customer as well.
+- User guide: section *Text nur bei vorhandenem Wert*, screenshots of the placeholder buttons updated.
+
+## 3.33.5 – 2026-12-16
+- Fix: the mail preview (reminders, templates) showed two close buttons (✕), slightly apart. Every dialog gets its
+  ✕ from the page script; a test now makes sure no dialog template brings its own.
+
 ## 3.33.4 – 2026-12-15
 - User guide: sharp screenshots (double pixel density, cut to the part of the page that matters) shown in the full
   text width and no longer distorted; every chapter and every section starts on a new page (40 pages).

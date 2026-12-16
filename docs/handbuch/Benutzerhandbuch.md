@@ -192,6 +192,8 @@ Mehrere Aktionen lassen sich kombinieren, z. B. **teams** + **move**. In Betreff
 
 Mit `{body:500}` begrenzt du einen Platzhalter auf 500 Zeichen.
 
+Mit doppelten eckigen Klammern erscheint ein Textteil nur, wenn seine Platzhalter einen Wert haben: `[[Auftrag: {regex-order}]]`. Mehr dazu unter *Text nur bei vorhandenem Wert* im Kapitel Mail-Reminder.
+
 Unten in jeder Aktion kannst du ein **Limit** setzen, z. B. höchstens 10 Weiterleitungen pro 60 Minuten. So verhinderst du eine Mailflut.
 
 ### Schritt 5: Folders
@@ -381,6 +383,28 @@ Ein Klick auf einen Platzhalter unter dem Textfeld fügt ihn ein. Zeigst du dara
 | `{link}` | Link zum Reminder in MailRouter, mit **Done**-Knopf |
 | `{customer_firstname}`, `{customer_lastname}`, `{customer_position}`, `{customer_phone}`, `{customer_mobile}`, `{customer_email}` | Ansprechpartner des Kunden aus der Kundenliste |
 | `{done_by}`, `{done_at}`, `{old_target}` | nur in der Done-Benachrichtigung: wer, wann, altes Datum |
+
+### Text nur bei vorhandenem Wert
+
+Manche Platzhalter sind nicht immer gefüllt, z. B. die Handynummer eines Ansprechpartners. Damit dann keine halbe Zeile wie „Handy: “ in der Mail steht, setzt du den Textteil in doppelte eckige Klammern:
+
+| Du schreibst | Handynummer vorhanden | Handynummer leer |
+|---|---|---|
+| `Handy: {customer_mobile}` | Handy: 0170 1234567 | Handy: |
+| `[[Handy: {customer_mobile}]]` | Handy: 0170 1234567 | *(nichts)* |
+
+So geht’s:
+
+1. Markiere im Textfeld den Teil, z. B. `Handy: {customer_mobile}`.
+2. Klicke bei den Platzhaltern auf **[[ … ]]**. Der Teil wird eingeklammert.
+
+Gut zu wissen:
+
+- Der Teil erscheint nur, wenn **alle** Platzhalter darin einen Wert haben.
+- Steht der Teil allein in einer Zeile, verschwindet die ganze Zeile. So entstehen keine Leerzeilen.
+- Das funktioniert überall, wo es Platzhalter gibt: in Vorlagen, Anweisungen, Betreffs, in der Done-Benachrichtigung und in den Aktionen der Regeln.
+- Klammern ohne Platzhalter darin bleiben unverändert stehen.
+- Prüfe das Ergebnis mit **👁 Preview**. In der Vorschau einer Vorlage sind alle Kontaktfelder mit Beispielwerten gefüllt.
 
 ## Vorlagen (Templates)
 

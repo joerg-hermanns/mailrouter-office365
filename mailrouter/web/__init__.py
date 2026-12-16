@@ -2897,6 +2897,10 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
             targets = targets or [("recipient@example.com", "Example Recipient")]
         e["user_display"] = targets[0][1]
         e = rm.with_customer(e, reminders_file())
+        if "body" in f and not e["customer_info"]:        # template form: an example contact person as well
+            e["customer_info"] = {"first_name": "Erika", "last_name": "Example", "position": "IT manager",
+                                  "phone": "+49 202 123456", "mobile": "+49 170 1234567",
+                                  "email": "erika.example@example.com"}
         if not e["target"]:
             return jsonify(error="please enter a due date first"), 400
         if e["format"] not in rm.FORMATS:
