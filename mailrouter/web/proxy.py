@@ -44,6 +44,11 @@ def parse_networks(value: str) -> list | None:
 class TrustedProxyMiddleware:
     def __init__(self, app, trusted: str | None = None, hops: int | None = None):
         self.app = app
+        if trusted is None and not os.environ.get("MAILROUTER_TRUSTED_PROXIES", "").strip():
+            log.warning("MAILROUTER_TRUSTED_PROXIES is not set – X-Forwarded-For is trusted from %s. Clients that "
+                        "reach the published port directly come from such an address too and could fake their IP "
+                        "(access list). Set the exact address of your reverse proxy, or 'none' without one.",
+                        DEFAULT_TRUSTED)
         trusted = os.environ.get("MAILROUTER_TRUSTED_PROXIES", DEFAULT_TRUSTED) if trusted is None else trusted
         self.networks = parse_networks(trusted)
         self.hops = max(1, int(os.environ.get("MAILROUTER_PROXY_HOPS", "1") if hops is None else hops))

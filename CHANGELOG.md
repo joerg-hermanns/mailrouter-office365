@@ -2,6 +2,39 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 3.35.0 – 2026-12-17
+Security fixes from a review of the whole project.
+- **Rules in foreign mailboxes:** a power user could put several mailboxes into the mailbox field of a request (or
+  an import file) and so create a rule in a mailbox not assigned to them; a rule saved without a mailbox was spread
+  into all mailboxes at the next start. Now one mailbox per rule, checked for every one; non-administrators must
+  choose a mailbox; only rule files from before 3.2 still get "no mailbox = all mailboxes".
+- **Extra JSON:** the search regex can no longer be set there (only administrators write regexes). Non-administrators
+  may not set an own executor command line (`inline`) or a sender (`from`) outside their own mailboxes.
+- **Stalling patterns (ReDoS):** patterns with nested repetitions like `(a+)+` are refused when a rule, a library
+  regex or a regex test is saved or run – for everybody. Rules saved before keep running. The regex test is only
+  available to administrators and power users.
+- **Webhooks / Teams:** non-administrators can no longer use addresses in the own network (private, loopback,
+  link-local such as 169.254.169.254); redirects are not followed; error texts no longer contain the URL (webhook
+  keys could end up in the log).
+- **XSS:** rule and user names are no longer put into inline JavaScript (delete confirmation) – a name with `'`
+  could run script in an administrator's browser.
+- **Login:** no redirect to other sites after the login (`?next=/\evil.com`); a user name is locked after 30 failed
+  logins in 10 minutes, whatever the IP; unknown user names take as long as known ones; sessions of the built-in
+  administrator end when its password changes.
+- **Cookies and headers:** the session cookie gets the Secure flag automatically when the page is opened via HTTPS
+  (`MAILROUTER_COOKIE_SECURE` empty = automatic, 1 = always, 0 = never); every page sends `X-Frame-Options`,
+  `X-Content-Type-Options`, `Referrer-Policy` and a CSP against framing.
+- **Proxy:** a warning at start when `MAILROUTER_TRUSTED_PROXIES` is not set (with the default, clients that reach
+  the published port directly could fake their IP and get past the access list); README and `.env.example`
+  explain how to set the proxy address.
+- **Mails:** *send_mail* with `"html": true` inserts values from the received mail as text, not as HTML; *reply*
+  does not answer automatic mails (out-of-office notes, bounces, newsletters, mailing lists, noreply senders).
+- **Reminders:** the preview, saving and the import no longer give access to customers (and their contact person)
+  that are not available to the user.
+- **Limits:** backup restore refuses archives over 200 MB unpacked; the Excel import stops reading after the row
+  limit; `/api/logs?lines=` is limited; settings.json is only readable by the owner.
+- Minimum versions of requests, Flask, waitress and cryptography raised past known vulnerabilities.
+
 ## 3.34.0 – 2026-12-16
 - New: text only with a value – `[[Phone: {customer_phone}]]` shows the part only if every placeholder in it has a
   value; otherwise it is left out completely (a part on a line of its own with the line, so no empty lines remain).

@@ -31,6 +31,16 @@ PASSWORD_MIN = 8
 _USERNAME = re.compile(r"^[A-Za-z0-9._@-]{2,64}$")
 
 
+_DUMMY: list[str] = []
+
+
+def _dummy_hash() -> str:
+    """A password hash of a random password – compared for unknown users so they take as long as known ones."""
+    if not _DUMMY:
+        _DUMMY.append(generate_password_hash(os.urandom(16).hex()))
+    return _DUMMY[0]
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -161,9 +171,9 @@ class UserStore:
 
     def check(self, username: str, password: str) -> dict | None:
         u = self.get(username)
-        if u and u["active"] and not u["sso"] and u["password_hash"] \
-                and check_password_hash(u["password_hash"], password):
-            return u
+        if u and u["active"] and not u["sso"] and u["password_hash"]:
+            return u if check_password_hash(u["password_hash"], password) else None
+        check_password_hash(_dummy_hash(), password)    # same time as a known user – names cannot be guessed
         return None
 
     def upsert(self, username: str, role: str, mailboxes: list[str], active: bool,

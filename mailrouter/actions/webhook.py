@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import requests
 
+from ..netguard import safe_error
 from ..templating import render
 from . import ActionContext, ActionError, register
 from .teams import resolve_url
@@ -43,9 +44,10 @@ class Webhook:
         headers = {k: render(str(v), ctx.template_vars) for k, v in (p.get("headers") or {}).items()}
         try:
             resp = ctx.http.request(str(p.get("method", "POST")).upper(), url, json=payload,
-                                    headers=headers, timeout=ctx.config.http_timeout_seconds)
+                                    headers=headers, timeout=ctx.config.http_timeout_seconds,
+                                    allow_redirects=False)       # a redirect could lead into the own network
         except requests.RequestException as exc:
-            raise ActionError(f"webhook not reachable: {exc}") from exc
+            raise ActionError(f"webhook not reachable: {safe_error(exc)}") from exc
         if resp.status_code >= 300:
             raise ActionError(f"webhook returned {resp.status_code}: {resp.text[:300]}")
         return f"webhook {resp.status_code}"

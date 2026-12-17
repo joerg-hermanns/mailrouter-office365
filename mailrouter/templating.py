@@ -148,7 +148,7 @@ def context_for(mail: MailView, rule: Rule, mailbox: str = "") -> dict[str, str]
     }
 
 
-def render(template: str, ctx: dict[str, str]) -> str:
+def render(template: str, ctx: dict[str, str], escape=None) -> str:
     """Replace known placeholders only – {name} or with a maximum length {name:512}; other curly braces stay
-    untouched."""
-    return fill(template, ctx, aliases=_ALIASES)
+    untouched. escape: applied to every value (e.g. html.escape for HTML mails)."""
+    return fill(template, ctx, aliases=_ALIASES, escape=escape)

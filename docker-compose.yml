@@ -11,8 +11,8 @@ services:
       TZ: Europe/Berlin
     networks: [backend]
     ports:
-      # Only reachable locally – put a reverse proxy with HTTPS in front (see README).
-      # For direct access in the LAN: "8080:8080"
+      # "8080:8080" = reachable in the whole LAN via plain HTTP.
+      # Only on this server (behind a reverse proxy with HTTPS, see README): "127.0.0.1:8080:8080"
       - "8080:8080"
     volumes:
       - ./data:/data

@@ -20,6 +20,8 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
+from . import regexguard
+
 FILE_NAME = "search_regexes.json"
 NAME_MAX = 200
 DESCRIPTION_MAX = 2000
@@ -65,7 +67,7 @@ def validate(r: dict, others: list[dict]) -> list[str]:
         problems.append(f"the pattern is too long ({len(r['pattern'])} characters, at most {PATTERN_MAX})")
     else:
         try:
-            re.compile(r["pattern"])
+            regexguard.check(r["pattern"])
         except re.error as exc:
             problems.append(f"invalid regex: {exc}")
     return problems

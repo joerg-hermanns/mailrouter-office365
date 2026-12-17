@@ -172,7 +172,7 @@ Hier legst du fest, **was mit der Mail passiert**. Jede Aktion ist eine Karte mi
 | **move** | Mail nur in den Zielordner verschieben |
 | **forward** | Mail mit Anhängen weiterleiten, dein Text steht oben |
 | **send_mail** | eine neue Mail schicken, z. B. eine Info an das Team |
-| **reply** | dem Absender antworten |
+| **reply** | dem Absender antworten (nicht bei automatischen Mails wie Abwesenheitsnotizen oder Newslettern) |
 | **teams** | eine Nachricht in einen Teams-Kanal posten |
 | **messagerouter** | ein Pop-up auf Windows-Rechnern anzeigen |
 | **webhook** | die Mail-Daten an ein anderes System schicken (z. B. Ticketsystem) |
@@ -193,6 +193,11 @@ Mehrere Aktionen lassen sich kombinieren, z. B. **teams** + **move**. In Betreff
 Mit `{body:500}` begrenzt du einen Platzhalter auf 500 Zeichen.
 
 Mit doppelten eckigen Klammern erscheint ein Textteil nur, wenn seine Platzhalter einen Wert haben: `[[Auftrag: {regex-order}]]`. Mehr dazu unter *Text nur bei vorhandenem Wert* im Kapitel Mail-Reminder.
+
+Gut zu wissen:
+
+- Suchmuster mit `re:` und verschachtelten Wiederholungen wie `(a+)+` lehnt MailRouter beim Speichern ab. Solche Muster können die Verarbeitung aller Postfächer minutenlang blockieren.
+- Nur Administratoren dürfen einen Absender (`from`) außerhalb deiner Postfächer eintragen und Webhooks oder Teams-Kanäle mit Adressen im eigenen Netz verwenden.
 
 Unten in jeder Aktion kannst du ein **Limit** setzen, z. B. höchstens 10 Weiterleitungen pro 60 Minuten. So verhinderst du eine Mailflut.
 

@@ -66,6 +66,26 @@ def has_loop_header(msg: dict) -> str | None:
     return None
 
 
+def automatic_mail(msg: dict) -> str | None:
+    """Why the mail must not get an automatic reply – an out-of-office note, a bounce, a newsletter or a sender that
+    asks for none (RFC 3834) – None for an ordinary mail. Answering those would create mail loops or backscatter."""
+    for h in msg.get("internetMessageHeaders") or []:
+        name = str(h.get("name") or "").strip().lower()
+        value = str(h.get("value") or "").strip().lower()
+        if name == "auto-submitted" and value and value != "no":
+            return f"Auto-Submitted: {value}"
+        if name == "precedence" and value in ("bulk", "junk", "list", "auto_reply"):
+            return f"Precedence: {value}"
+        if name == "x-auto-response-suppress" and any(v in value for v in ("all", "autoreply", "oof")):
+            return f"X-Auto-Response-Suppress: {value}"
+        if name in ("list-id", "list-unsubscribe"):
+            return "mailing list"
+    sender = str(((msg.get("from") or {}).get("emailAddress") or {}).get("address") or "").lower()
+    if sender.split("@")[0] in ("mailer-daemon", "postmaster", "noreply", "no-reply", "donotreply", "do-not-reply"):
+        return f"sender {sender}"
+    return None
+
+
 # HTTP 429 answers of Graph (throttling) since the start – the worker stores the increase per run (dashboard 3.22)
 _throttle_lock = threading.Lock()
 _throttled = 0

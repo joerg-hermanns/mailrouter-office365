@@ -740,7 +740,7 @@ def render_html(e: dict, today: date, base_url: str | None = None, logo_src: str
     import html as html_mod
     import markdown
     def esc(s: str) -> str:
-        return html_mod.escape(s, quote=False)
+        return html_mod.escape(s, quote=True)       # also safe inside attributes of raw HTML in a template
 
     # values are shortened ({name:N}) as text and escaped afterwards; these ones already are HTML
     values = _values(e, today, base_url)

@@ -181,7 +181,7 @@
               </form>
               <hr>
               <form method="post" action="{{ url_for('rule_op', rule_id=e.id, op='delete') }}"
-                    onsubmit="return confirm('Really delete rule “{{ e.name|e }}”?')">
+                    data-confirm="Really delete rule “{{ e.name }}”?">
                 <input type="hidden" name="_csrf" value="{{ csrf }}"><button class="menu-item danger">✕ Delete …</button>
               </form>
             </div>

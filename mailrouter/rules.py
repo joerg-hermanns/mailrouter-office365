@@ -136,6 +136,54 @@ ACTION_ALIASES = {
 # German keys in 'Extra JSON' from earlier versions
 EXTRA_ALIASES = {"absender": "from", "allen_antworten": "reply_all", "link_anzeigen": "show_link",
                  "methode": "method", "header": "headers"}
+# never taken from 'Extra JSON': the search regex has its own field (only administrators write regexes)
+EXTRA_IGNORED = frozenset({"search_regex", "search_regex_id", "search_regex_in"})
+
+
+def entry_regex_risks(entry: dict) -> list[str]:
+    """Patterns of the rule that can stall the worker (see regexguard) – refused when a rule is saved or imported.
+    Rules saved before keep running; they are only checked again when they are changed."""
+    from .regexguard import regex_risk
+    found: list[tuple[str, str]] = []
+
+    def collect(senders, keywords, names):
+        for p in list(senders) + list(names):
+            if p.lower().startswith("re:"):
+                found.append((p, p[3:]))
+        for k in keywords:
+            v = parse_value_keyword(k)
+            if v is not None:
+                if v.mode == "re":
+                    found.append((k, v.value))
+            elif k.lower().startswith("re:"):
+                found.append((k, k[3:]))
+
+    if entry.get("mode") == "detailed":
+        for n in condition_leaves(entry.get("condition")):
+            collect(n.get("senders") or [], n.get("keywords") or [], n.get("attachment_names") or [])
+    else:
+        collect(entry.get("senders") or [], entry.get("keywords") or [], entry.get("attachment_names") or [])
+    if entry.get("search_regex") and not entry.get("search_regex_id"):
+        found.append(("search regex", entry["search_regex"]))
+    problems = []
+    for label, pattern in found:
+        why = regex_risk(pattern)
+        if why:
+            problems.append(f"'{label}': {why}")
+    return problems
+
+
+def extra_dict(entry: dict | None) -> dict:
+    """'Extra JSON' of an entry as a dict (German keys of earlier versions translated); invalid -> {}."""
+    raw = (entry or {}).get("extra") or {}
+    if not isinstance(raw, dict):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return {}
+        if not isinstance(raw, dict):
+            return {}
+    return {EXTRA_ALIASES.get(k, k): v for k, v in raw.items()}
 
 
 def split_list(value: Any) -> list[str]:
@@ -989,13 +1037,13 @@ def entry_to_rule(e: dict, index: int, known_actions: dict[str, Any],
                                                         "messagerouter_severity", "messagerouter_timeout",
                                                         "search_regex", "search_regex_in")}
     if isinstance(e["extra"], dict):
-        params.update(e["extra"])
+        params.update({k: v for k, v in extra_dict(e).items() if k not in EXTRA_IGNORED})
     else:
         try:
             extra = json.loads(e["extra"])
             if not isinstance(extra, dict):
                 raise ValueError("must be a JSON object")
-            params.update({EXTRA_ALIASES.get(k, k): v for k, v in extra.items()})
+            params.update({k: v for k, v in extra_dict(e).items() if k not in EXTRA_IGNORED})
         except ValueError as exc:
             problems.append(f"extra JSON invalid: {exc}")
 
@@ -1081,6 +1129,7 @@ def read_table_entries(path: Path) -> list[dict]:
             continue
         data.setdefault("active", "no")
         entries.append(normalize_entry(data))
+    entries = expand_entries(entries)                   # several mailboxes in one row: one rule each
     return expand_entries(entries)
 
 
@@ -1228,12 +1277,15 @@ def migrate_mailboxes(path: Path, addresses: list[str]) -> list[str]:
         return []
     data = json.loads(path.read_text(encoding="utf-8") or "[]")
     items = data.get("rules", []) if isinstance(data, dict) else data
+    # "no mailbox = all mailboxes" only for files from before 3.2 – a current rule without a mailbox stays
+    # without one (and is skipped), so nobody can spread a rule into foreign mailboxes by leaving it empty
+    old_file = not isinstance(data, dict) or int(data.get("version") or 0) < 3
     notes: list[str] = []
     entries: list[dict] = []
     for raw in items:
         e = normalize_entry(raw)
         boxes = e.pop("_split", None) or ([e["mailbox"]] if e["mailbox"] else [])
-        if not boxes and addresses:
+        if not boxes and addresses and old_file:
             boxes = [a.lower() for a in addresses]
             notes.append(f"'{e['name']}' had no mailbox -> {', '.join(boxes)}")
         elif len(boxes) > 1:

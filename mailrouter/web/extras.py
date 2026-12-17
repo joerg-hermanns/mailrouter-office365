@@ -85,7 +85,11 @@ def read_table(filename: str, data: bytes) -> list[dict]:
     if suffix in (".xlsx", ".xlsm"):
         from openpyxl import load_workbook
         wb = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
-        rows = list(wb.worksheets[0].iter_rows(values_only=True))
+        rows = []
+        for r in wb.worksheets[0].iter_rows(values_only=True):
+            rows.append(r)
+            if len(rows) > IMPORT_MAX_ROWS + 1:          # header + one too many: enough to refuse the file
+                break
         wb.close()
         if not rows:
             return []
@@ -237,8 +241,9 @@ def register(app, h: SimpleNamespace) -> None:
         Config.write_overrides(h.config_path, ov)
         log.info("'Open mail' links: %s (changed by %s)", mode, h.current_user()["username"])
         flash(f"“Open mail” links now open {OPEN_MODES[mode]}.", "ok")
-        return redirect(request.form.get("back") if str(request.form.get("back", "")).startswith("/")
-                        and not str(request.form.get("back")).startswith("//") else url_for("settings"))
+        from . import local_path
+        back = str(request.form.get("back") or "")
+        return redirect(back if local_path(back) else url_for("settings"))
 
     # ------------------------------------------------------------- rule history
     @app.route("/rules/history")
@@ -379,6 +384,8 @@ def register(app, h: SimpleNamespace) -> None:
             mailbox = str(data.get("mailbox") or "").strip().lower() or (boxes[0] if len(boxes) == 1 else "")
             if mailbox not in boxes:
                 row_problems.append(f"you may not create reminders for mailbox “{mailbox or '(empty)'}”")
+            if not h.customer_allowed(data.get("customer")):
+                row_problems.append(f"customer “{data.get('customer')}” not available to you")
             target = parse_date(data.get("target"))
             if not target:
                 row_problems.append(f"due date “{data.get('target') or ''}” not understood (DD.MM.YYYY)")
@@ -474,8 +481,14 @@ def register(app, h: SimpleNamespace) -> None:
             if "manifest.json" not in z.namelist() or not names:
                 raise ValueError("this is not a MailRouter backup")
             contents = {}
+            limit = 200 * 1024 * 1024                    # unpacked – a small zip must not fill the memory
+            if sum(z.getinfo(n).file_size for n in names) > limit:
+                raise ValueError("the backup is larger than 200 MB unpacked")
             for n in names:
-                raw = z.read(n)
+                with z.open(n) as fh:
+                    raw = fh.read(limit + 1)
+                if len(raw) > limit:
+                    raise ValueError("the backup is larger than 200 MB unpacked")
                 if n.endswith(".json"):
                     json.loads(raw.decode("utf-8"))                     # must be valid JSON
                 elif n.endswith(".jsonl"):

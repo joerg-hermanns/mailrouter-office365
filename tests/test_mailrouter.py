@@ -119,11 +119,11 @@ class FakeHttp:
     def __init__(self, status=202):
         self.status, self.calls = status, []
 
-    def post(self, url, json=None, timeout=None):
+    def post(self, url, json=None, timeout=None, allow_redirects=True):
         self.calls.append((url, json))
         return FakeResp(self.status)
 
-    def request(self, method, url, json=None, headers=None, timeout=None):
+    def request(self, method, url, json=None, headers=None, timeout=None, allow_redirects=True):
         self.calls.append((url, json))
         return FakeResp(self.status)
 

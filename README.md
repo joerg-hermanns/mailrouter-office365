@@ -102,7 +102,7 @@ build date is written by `docker compose up -d --build`; started from a source c
 
 By default the port is only reachable on the server itself (`127.0.0.1:8080`). For access from other machines:
 
-- **With HTTPS (recommended):** put a reverse proxy in front and set `MAILROUTER_COOKIE_SECURE=1` in `.env`. Example with Caddy, which obtains the certificate automatically:
+- **With HTTPS (recommended):** put a reverse proxy in front. The session cookie gets the Secure flag automatically whenever the page is opened via HTTPS (`MAILROUTER_COOKIE_SECURE=1` forces it, `0` switches it off). Example with Caddy, which obtains the certificate automatically:
   ```
   mailrouter.your-company.com {
       reverse_proxy 127.0.0.1:8080
@@ -110,7 +110,7 @@ By default the port is only reachable on the server itself (`127.0.0.1:8080`). F
   ```
 - **Internal LAN only:** change the port line in `docker-compose.yml` to `"8080:8080"`.
 
-**Client IP behind the proxy:** the log (logins, failed logins) and the login lock-out use the client address from the proxy's `X-Forwarded-For` header (or `X-Real-IP`). This header is only accepted from trusted proxies – by default loopback and the Docker networks (`172.16.0.0/12`), i.e. a proxy on the Docker host or in another container. From anyone else it is ignored, so clients cannot fake their address. If the log still shows the proxy's address, set its IP or network in `.env`, e.g. `MAILROUTER_TRUSTED_PROXIES=192.168.10.5` (several separated by commas; `none` switches it off). With two proxies in a row (e.g. CDN + local proxy) also set `MAILROUTER_PROXY_HOPS=2`. nginx needs `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` – Caddy and Traefik send the header by default.
+**Client IP behind the proxy:** the log (logins, failed logins) and the login lock-out use the client address from the proxy's `X-Forwarded-For` header (or `X-Real-IP`). This header is only accepted from trusted proxies – by default loopback and the Docker networks (`172.16.0.0/12`), i.e. a proxy on the Docker host or in another container. From anyone else it is ignored, so clients cannot fake their address. **Set the exact address of your proxy** (`MAILROUTER_TRUSTED_PROXIES=172.20.0.5`, or `none` without a proxy): with the default, a client that reaches the published port directly also comes from a Docker address (172.x.0.1) and could claim any IP – the access list would then not protect anything. A user name is locked after 30 failed logins in 10 minutes regardless of the IP. If the log still shows the proxy's address, set its IP or network in `.env`, e.g. `MAILROUTER_TRUSTED_PROXIES=192.168.10.5` (several separated by commas; `none` switches it off). With two proxies in a row (e.g. CDN + local proxy) also set `MAILROUTER_PROXY_HOPS=2`. nginx needs `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` – Caddy and Traefik send the header by default.
 
 ## Setup in Microsoft 365
 
@@ -213,6 +213,8 @@ The login from `.env` (`MAILROUTER_WEB_USER` / `MAILROUTER_WEB_PASSWORD`) is the
 | **Read-only** | only view rules, processed mails, inbox check and logs of the **assigned** mailboxes |
 
 With [single sign-on](#single-sign-on-with-entra-id) the users come from Entra ID instead of being created with a password here. Each user can be assigned any number of mailboxes – or none (then they see nothing). Power users and read-only users only see the processed mails and the log entries (lines tagged `[mailbox]`) of their mailboxes; the dashboard, clean-up, settings and user management are hidden for them. Changes to a user (role, mailboxes, disabled, new password) apply to an open session immediately. Every user can change their own password by clicking their name in the top bar.
+
+What only administrators may put into a rule (since 3.35): an own search regex (also not via Extra JSON), an own executor command line (`inline`), a sender (`from`) outside their own mailboxes and webhook / Teams addresses that point into the own network (private, loopback or link-local addresses). Patterns with nested repetitions like `(a+)+` or `(\w+\s?)*` are refused for everybody when a rule or a library regex is saved – they can take minutes on a long mail and stop the processing of all mailboxes. Rules saved before keep running.
 
 ### Access list (allowed addresses)
 
@@ -347,7 +349,7 @@ history). An import with the old field names is converted the same way.
 - **trash** (default): moved to "Deleted Items", recoverable in Outlook or via *Process again*.
 - **permanent**: no longer visible in Outlook, cannot be processed again.
 
-*Advanced* takes additional parameters as JSON, e.g. `{"cc": ["boss@company.com"], "html": true}`, `{"reply_all": true}`, `{"from": "noreply@company.com"}` or `{"method": "PUT", "headers": {"X-Api-Key": "…"}}`.
+*Advanced* takes additional parameters as JSON, e.g. `{"cc": ["boss@company.com"], "html": true}`, `{"reply_all": true}`, `{"from": "noreply@company.com"}` or `{"method": "PUT", "headers": {"X-Api-Key": "…"}}`. With `"html": true` the values from the received mail ({subject}, {body}, …) are inserted as text, never as HTML. *reply* does not answer automatic mails (out-of-office notes, bounces, newsletters: `Auto-Submitted`, `Precedence: bulk`, mailing lists, `noreply@…`) – that would create mail loops. Webhooks and Teams posts do not follow redirects.
 
 **Limits** (optional, per rule – at the bottom of each action's settings): for *send_mail*, *forward*, *reply*, *teams*, *webhook*
 and *executor* each a switch and **at most N per X minutes** (1–10,000 per 1–10,080 minutes, i.e. up to 7 days;

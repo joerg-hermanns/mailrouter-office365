@@ -18,6 +18,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
+from flask.sessions import SecureCookieSessionInterface
 from flask import (Flask, Response, abort, flash, g, jsonify, redirect, render_template, request, send_file,
                    session, url_for)
 from markupsafe import escape
@@ -34,7 +35,9 @@ from ..rules import (ATTACHMENT, COND_MAX_DEPTH, COND_MAX_LEAVES, DELETE_MODES, 
                      KEYWORD_LOGIC, LIMIT_MAX_DEFAULT, LIMIT_MAX_MAX, LIMIT_MINUTES_DEFAULT, LIMIT_MINUTES_MAX,
                      LIMITED_ACTIONS, ACTION_TEXT_FIELDS, ACTION_TEXT_KEYS, TEXT_DEFAULTS, RULE_MODES, SEARCH_IN_LABELS, SEARCH_REGEX_MAX, SEARCH_REGEX_IN_LABELS, WEEKDAYS, MailView, build_ruleset,
                      condition_leaves, describe_condition, describe_time, migrate_action_texts, migrate_numbering, new_entry, next_number,
-                     normalize_entry, read_entries, read_table_entries, save_entries)
+                     normalize_entry, read_entries, read_table_entries, save_entries, entry_regex_risks, extra_dict)
+from ..netguard import internal_target
+from ..regexguard import check as regex_check
 from .. import numbering
 from .. import rule_history as rh
 from ..templating import PLACEHOLDERS, SEARCH_FLAGS, search_named
@@ -60,6 +63,33 @@ from ..branding import app_name
 from ..branding import image_path as branding_image
 
 log = logging.getLogger(__name__)
+
+
+class _SessionInterface(SecureCookieSessionInterface):
+    """Session cookie with the Secure flag also when MAILROUTER_COOKIE_SECURE is not set but the page came via
+    HTTPS – so it never travels unencrypted once HTTPS is used, and plain-HTTP access in the LAN still works."""
+
+    def get_cookie_secure(self, app) -> bool:
+        mode = str(app.config.get("SESSION_COOKIE_SECURE") or "").strip().lower()
+        if mode in ("1", "true", "yes", "on"):
+            return True
+        if mode in ("0", "false", "no", "off"):
+            return False
+        try:
+            return request.is_secure
+        except RuntimeError:                              # outside of a request
+            return False
+
+
+def local_path(target: str) -> bool:
+    """A redirect target on this server: "/rules?x=1" yes – "//evil.com", "/\\evil.com" (browsers read the
+    backslash as a slash), "https://…" and anything with control characters no."""
+    from urllib.parse import urlsplit
+    t = str(target or "")
+    if not t.startswith("/") or t.startswith("//") or "\\" in t or any(ord(c) < 32 or ord(c) == 127 for c in t):
+        return False
+    parts = urlsplit(t)
+    return not parts.scheme and not parts.netloc
 
 STATUS_LABELS = {
     st.DONE: ("Done", "ok"),
@@ -146,17 +176,20 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     except ConfigError:
         pass
     app = Flask(__name__)
+    app.session_interface = _SessionInterface()
     app.wsgi_app = TrustedProxyMiddleware(app.wsgi_app)   # real client IP from X-Forwarded-For of trusted proxies
     app.secret_key = _secret_key(data_dir)
     app.config.update(
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
-        SESSION_COOKIE_SECURE=os.environ.get("MAILROUTER_COOKIE_SECURE", "0") == "1",
+        # "1" always, "0" never, empty: whenever the page was opened via HTTPS (also behind a proxy)
+        SESSION_COOKIE_SECURE=os.environ.get("MAILROUTER_COOKIE_SECURE", "").strip(),
         PERMANENT_SESSION_LIFETIME=timedelta(hours=12),
         MAX_CONTENT_LENGTH=5 * 1024 * 1024,
     )
     rules_lock = threading.Lock()
-    failed_logins: dict[str, deque] = defaultdict(deque)
+    failed_logins: dict[str, deque] = defaultdict(deque)       # per client IP: 10 in 10 minutes
+    failed_names: dict[str, deque] = defaultdict(deque)        # per user name: 30 in 10 minutes, whatever the IP
     folder_cache: dict[str, tuple[float, list[str]]] = {}
 
     web_user = os.environ.get("MAILROUTER_WEB_USER", "admin")
@@ -165,6 +198,9 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     if not pw_hash and not pw_plain:
         pw_plain = secrets.token_urlsafe(12)
         log.warning("MAILROUTER_WEB_PASSWORD is not set – temporary password for '%s': %s", web_user, pw_plain)
+    # sessions of the built-in administrator end when its password changes
+    builtin_pwv = hmac.new(app.secret_key.encode() if isinstance(app.secret_key, str) else app.secret_key,
+                           (pw_hash or pw_plain or "").encode(), "sha256").hexdigest()[:16]
 
     # ------------------------------------------------------------- helpers
     def cfg() -> Config | None:
@@ -252,6 +288,31 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
             entry["search_regex"] = ""
         return entry
 
+    def guard_rule(entry: dict, existing: dict | None) -> list[str]:
+        """What the current user may not save in this rule – these problems cannot be overridden with "save anyway".
+        Non-administrators: a mailbox is required; in 'Extra JSON' no own command line (inline) and no sender
+        (from) outside their own mailboxes; webhooks / Teams channels only to public addresses. Everybody: no
+        pattern that can stall the worker."""
+        problems = entry_regex_risks(entry)
+        if is_admin():
+            return problems
+        if not entry["mailbox"]:
+            problems.append("choose a mailbox")
+        new, old = extra_dict(entry), extra_dict(existing)
+        if "inline" in new and new["inline"] != old.get("inline"):
+            problems.append("Extra JSON: only administrators may set an own command line ('inline')")
+        sender = str(new.get("from") or "").strip().lower()
+        if sender and sender != str(old.get("from") or "").strip().lower() and not can_edit(sender):
+            problems.append(f"Extra JSON: 'from' may only be a mailbox you may change – {sender} is not one")
+        for key, label in (("webhook_url", "Webhook"), ("teams_webhook", "Teams channel")):
+            for value, before in ((entry.get(key), (existing or {}).get(key)), (new.get(key), old.get(key))):
+                value = str(value or "").strip()
+                if value.lower().startswith("https://") and value != str(before or "").strip():
+                    why = internal_target(value)
+                    if why:
+                        problems.append(f"{label}: {why}")
+        return problems
+
     def check_password(user: str, pw: str) -> bool:
         ok_user = hmac.compare_digest(user.encode(), web_user.encode())
         if pw_hash:
@@ -300,7 +361,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
             return g.cu
         cu, name = None, session.get("user")
         if name and session.get("builtin"):
-            if name == web_user:
+            if name == web_user and hmac.compare_digest(str(session.get("pwv") or ""), builtin_pwv):
                 cu = {"username": web_user, "role": ADMIN, "mailboxes": [], "builtin": True, "sso": False,
                       "theme": users.builtin_theme()}
         elif name and session.get("oid"):
@@ -403,8 +464,18 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
             # header first: reading request.form parses the body, which an upload with its own size limit must
             # be able to do itself (see rules_regex_file)
             token = request.headers.get("X-CSRF-Token") or request.form.get("_csrf", "")
-            if not hmac.compare_digest(token, session["csrf"]):
+            if not hmac.compare_digest(token.encode(), session["csrf"].encode()):
                 abort(400, "Invalid form token – please reload the page.")
+
+    @app.after_request
+    def _security_headers(resp):
+        """No framing by other sites (clickjacking), no content sniffing, no full URLs in the Referer."""
+        resp.headers.setdefault("X-Frame-Options", "DENY")
+        resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+        resp.headers.setdefault("Referrer-Policy", "same-origin")
+        resp.headers.setdefault("Content-Security-Policy",
+                                "frame-ancestors 'none'; object-src 'none'; base-uri 'self'")
+        return resp
 
     @app.context_processor
     def _ctx():
@@ -459,12 +530,17 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     def login():
         if request.method == "POST":
             ip = client_ip()
-            q = failed_logins[ip]
-            while q and q[0] < time.time() - 600:
-                q.popleft()
             name, pw = request.form.get("username", "").strip(), request.form.get("password", "")
+            now = time.time()
+            for store_, key in ((failed_logins, ip), (failed_names, name.lower()[:200])):
+                for k in [k for k, v in store_.items() if not v or v[-1] < now - 600]:
+                    store_.pop(k, None)                  # forget old entries – the dicts must not grow forever
+                dq = store_[key]
+                while dq and dq[0] < now - 600:
+                    dq.popleft()
+            q, qn = failed_logins[ip], failed_names[name.lower()[:200]]
             method = "emergency login" if sso else "password"
-            if len(q) >= 10:
+            if len(q) >= 10 or len(qn) >= 30:
                 notifier.login(False, name, ip, method, "blocked – too many failed attempts")
                 flash("Too many failed attempts – please wait 10 minutes.", "err")
                 return render_template("login.html", sso=bool(sso), emergency=True), 429
@@ -474,15 +550,15 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                 session.clear()
                 session["user"] = web_user if builtin else u["username"]
                 session["builtin"] = builtin
-                if u:
-                    session["pwv"] = u["password_hash"][-12:]
+                session["pwv"] = builtin_pwv if builtin else u["password_hash"][-12:]
                 session["csrf"] = secrets.token_hex(16)
                 session.permanent = True
                 log.info("Web UI login: %s (%s)", session["user"], ip)
                 notifier.login(True, session["user"], ip, method, "built-in administrator" if builtin else "")
                 nxt = request.args.get("next", "")
-                return redirect(nxt if nxt.startswith("/") and not nxt.startswith("//") else url_for("dashboard"))
+                return redirect(nxt if local_path(nxt) else url_for("dashboard"))
             q.append(time.time())
+            qn.append(time.time())
             log.warning("Failed login from %s", ip)
             notifier.login(False, name, ip, method, "wrong user name or password")
             time.sleep(1)
@@ -491,7 +567,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
 
     def _next_url() -> str:
         nxt = session.pop("sso_next", "") or ""
-        return nxt if nxt.startswith("/") and not nxt.startswith("//") else url_for("dashboard")
+        return nxt if local_path(nxt) else url_for("dashboard")
 
     @app.route("/auth/login")
     def sso_login():
@@ -588,7 +664,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
 
     def _back(default_endpoint: str = "dashboard") -> str:
         nxt = request.form.get("next", "")
-        return nxt if nxt.startswith("/") and not nxt.startswith("//") else url_for(default_endpoint)
+        return nxt if local_path(nxt) else url_for(default_endpoint)
 
     @app.route("/")
     @login_required
@@ -871,8 +947,13 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
             if (existing and not can_edit(existing["mailbox"])) or not can_write():
                 abort(403)
             entry = guard_regex(_form_to_entry(request.form, rule_id), existing)
+            if entry.pop("_split", None):                 # one mailbox per rule – the form never sends several
+                abort(400)
             if entry["mailbox"] and not can_edit(entry["mailbox"]):
                 abort(403)
+            refused = guard_rule(entry, existing)
+            if refused:
+                return _render_form(entry, rule_id is None, refused)
             check = build_ruleset([{**entry, "active": True}], get_actions(), offset=1,
                                   known_mailboxes=mailbox_addresses(), regexes=regex_index())
             problems = check.entry_errors.get(entry["id"], [])
@@ -967,7 +1048,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         )
 
     @app.post("/rules/regex-test")
-    @login_required
+    @writer_required
     def rules_regex_test():
         """Rule form: what the search regex finds in a sample text ({regex-name} for its named groups)."""
         pattern = re.sub(r"[\r\n]+", "", request.form.get("pattern") or "").strip()[:SEARCH_REGEX_MAX]
@@ -979,6 +1060,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
             return jsonify(error="The search regex is empty.", values=[])
         try:
             re.compile(pattern, SEARCH_FLAGS)
+            regex_check(pattern)                         # nested repetitions could block this request thread
         except re.error as exc:
             return jsonify(error=f"Invalid regular expression: {exc}", values=[])
         m = re.search(pattern, text, SEARCH_FLAGS)
@@ -988,7 +1070,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     REGEX_FILE_MAX = 30 * 1024 * 1024
 
     @app.post("/rules/regex-file")
-    @login_required
+    @writer_required
     def rules_regex_file():
         """Rule form: subject and text of a dropped mail file (.eml, .msg) or text file for the search regex test."""
         from ..mailtext import mail_file_text
@@ -1054,6 +1136,12 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         if foreign:
             flash(f"{len(foreign)} rule(s) skipped – they belong to a mailbox you may not change"
                   f" or have none: {', '.join(e['name'] for e in foreign[:10])}", "warn")
+        refused = [(e, guard_rule(e, None)) for e in imported]
+        refused = [(e, why) for e, why in refused if why]
+        if refused:
+            imported = [e for e in imported if all(e is not r for r, _w in refused)]
+            flash(f"{len(refused)} rule(s) skipped – " + "; ".join(f"{e['name']}: {why[0]}" for e, why in refused[:5]),
+                  "warn")
         if not is_admin():                     # only administrators write search regexes (3.25)
             usable = {r["id"] for r in usable_regexes()}
             stripped = [e for e in imported if (e.get("search_regex") and not e.get("search_regex_id"))
@@ -1191,7 +1279,11 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @login_required
     def api_logs():
         level = request.args.get("level", "INFO")
-        lines = int(request.args.get("lines", 3000)) * (1 if is_admin() else 5)   # filtered view: look further back
+        try:
+            lines = min(max(int(request.args.get("lines", 3000)), 1), 50_000)
+        except ValueError:
+            lines = 3000
+        lines *= 1 if is_admin() else 5   # filtered view: look further back
         entries = read_log_entries(log_path(), max_lines=lines, min_level=level, text=request.args.get("q", ""),
                                    limit=1000, mailboxes=log_mailboxes())
         return jsonify(entries=entries)
@@ -1797,7 +1889,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                     flash(f"{m.address}: folders could not be read – {exc}", "err")
             log.info("Mailbox folders re-read via the web UI")
         nxt = request.form.get("next", "")
-        return redirect(nxt if nxt.startswith("/") and not nxt.startswith("//") else url_for("rules_list"))
+        return redirect(nxt if local_path(nxt) else url_for("rules_list"))
 
     @app.route("/api/folders")
     @login_required
@@ -2240,7 +2332,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
             abort(400)
         users.set_theme(None if me["builtin"] else me["username"], theme)
         nxt = request.form.get("next", "")
-        return redirect(nxt if nxt.startswith("/") and not nxt.startswith("//") else url_for("account"))
+        return redirect(nxt if local_path(nxt) else url_for("account"))
 
     # ------------------------------------------------------------- reminders
     def reminders_file() -> Path:
@@ -2467,6 +2559,8 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                                      {t["id"]: t for t in rt.load(templates_file())})
         if e["mailbox"] and not can_edit(e["mailbox"]):
             problems.append(f"you may not create reminders for {e['mailbox']}")
+        if not customer_allowed(e.get("customer"), (existing or {}).get("customer")):
+            problems.append(f"the customer “{e['customer']}” is not available to you")
         today = rm.today_local()
         left = rm.days_left(e, today)
         if left is not None and left < 1 and not (existing and existing["target"] == e["target"]):
@@ -2793,6 +2887,15 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         c = cfg()
         return cu_store.customers_path(c) if c else data_dir / cu_store.FILE_NAME
 
+    def customer_allowed(name: str | None, keep: str | None = None) -> bool:
+        """May the current user use this customer (and so its contact person in the mails)? Free-typed names: yes;
+        a customer of the list: if it is available to the user – or it is the one the reminder already had."""
+        key = " ".join(str(name or "").split()).lower()
+        if not key or is_admin() or key == " ".join(str(keep or "").split()).lower():
+            return True
+        c = cu_store.find(customers_file(), key)
+        return c is None or cu_store.usable_by(c, current_user()["username"], False)
+
     def customer_usage() -> dict[str, int]:
         """How many reminders use each customer name (lower case)."""
         counts: dict[str, int] = defaultdict(int)
@@ -2897,6 +3000,8 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
             targets = targets or [("recipient@example.com", "Example Recipient")]
         e["user_display"] = targets[0][1]
         e = rm.with_customer(e, reminders_file())
+        if not customer_allowed(e.get("customer"), (saved or {}).get("customer")):
+            e["customer_info"] = {}                       # no contact details of customers hidden from the user
         if "body" in f and not e["customer_info"]:        # template form: an example contact person as well
             e["customer_info"] = {"first_name": "Erika", "last_name": "Example", "position": "IT manager",
                                   "phone": "+49 202 123456", "mobile": "+49 170 1234567",
@@ -3045,5 +3150,5 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         store=store, reminders_file=reminders_file, recipients_file=recipients_file,
         recipient_index=recipient_index, default_template_id=default_template_id, templates_file=templates_file,
         my_templates=my_templates, reminder_schedule=reminder_schedule, config_path=config_path,
-        data_dir=data_dir, access=access, config_error=config_error))
+        data_dir=data_dir, access=access, config_error=config_error, customer_allowed=customer_allowed))
     return app

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import requests
 
+from ..netguard import safe_error
 from ..templating import render
 from . import ActionContext, ActionError, register
 
@@ -46,9 +47,9 @@ def adaptive_card(title: str, text: str, facts: list[tuple[str, str]], link: str
 
 def post_card(http: requests.Session, url: str, payload: dict, timeout: int) -> None:
     try:
-        resp = http.post(url, json=payload, timeout=timeout)
+        resp = http.post(url, json=payload, timeout=timeout, allow_redirects=False)
     except requests.RequestException as exc:
-        raise ActionError(f"Teams webhook not reachable: {exc}") from exc
+        raise ActionError(f"Teams webhook not reachable: {safe_error(exc)}") from exc
     if resp.status_code >= 300:
         raise ActionError(f"Teams webhook returned {resp.status_code}: {resp.text[:300]}")
 

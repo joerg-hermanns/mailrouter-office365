@@ -50,7 +50,7 @@
       <td class="right fit">
         <a class="btn small ghost" href="{{ url_for('user_edit', username=u.username) }}">Edit</a>
         <form method="post" action="{{ url_for('user_delete', username=u.username) }}" class="inline"
-              onsubmit="return confirm('Really delete user “{{ u.username|e }}”?')">
+              data-confirm="Really delete user “{{ u.username }}”?">
           <input type="hidden" name="_csrf" value="{{ csrf }}"><button class="btn small danger" title="Delete">✕</button>
         </form>
       </td>

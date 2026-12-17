@@ -1,7 +1,9 @@
 """Mail actions: send a new mail, forward / reply to the original, move only, delete."""
 from __future__ import annotations
 
-from ..graph import GraphError
+import html as _html
+
+from ..graph import GraphError, automatic_mail
 from ..templating import render
 from . import ActionContext, ActionError, register
 
@@ -31,7 +33,10 @@ class SendMail:
         p = ctx.rule.params
         to = [render(r, ctx.template_vars) for r in p["recipients"]]
         subject = render(p["subject"], ctx.template_vars)
-        body = render(p.get("message") or "Automatic notification for: {subject}", ctx.template_vars)
+        # an HTML mail: the values from the received mail (subject, text, sender …) as text, never as HTML –
+        # otherwise every sender could put links or buttons into the notification
+        body = render(p.get("message") or "Automatic notification for: {subject}", ctx.template_vars,
+                      escape=_html.escape if p.get("html") else None)
         try:
             ctx.graph.send_mail(to, subject, body, cc=p.get("cc"), html=bool(p.get("html")),
                                 sender=p.get("from") or ctx.config.send_as, **_importance(ctx))
@@ -72,6 +77,9 @@ class Reply:
         return [] if params.get("message") else ["'Message' is empty"]
 
     def run(self, ctx: ActionContext) -> str:
+        why = automatic_mail(ctx.mail.raw or {})
+        if why:                                  # no answer to out-of-office notes, bounces, newsletters …
+            return f"no reply – automatic mail ({why})"
         try:
             ctx.graph.reply_message(ctx.mail.id, render(ctx.rule.params["message"], ctx.template_vars),
                                     reply_all=bool(ctx.rule.params.get("reply_all")), **_importance(ctx))

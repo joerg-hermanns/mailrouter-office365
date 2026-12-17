@@ -217,6 +217,10 @@ class Config:
         p = Config.settings_path(config_path)
         tmp = p.with_suffix(".tmp")
         tmp.write_text(json.dumps(overrides, ensure_ascii=False, indent=2), encoding="utf-8")
+        try:
+            os.chmod(tmp, 0o600)                         # webhook keys, executor secrets, monitoring token
+        except OSError:
+            pass
         os.replace(tmp, p)
 
     @classmethod

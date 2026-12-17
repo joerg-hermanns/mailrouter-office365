@@ -320,7 +320,7 @@
 </form>
 {% include "_preview_dialog.html" %}
 <form method="post" action="{{ url_for('cleanup_now') }}" class="mt" data-tab="processing" style="margin-bottom:16px"
-      onsubmit="return confirm('Remove all history entries older than {{ c.retention_days }} days now?')">
+      data-confirm="Remove all history entries older than {{ c.retention_days }} days now?">
   <input type="hidden" name="_csrf" value="{{ csrf }}">
   <button class="btn ghost small">Clean up history now</button>
 </form>
