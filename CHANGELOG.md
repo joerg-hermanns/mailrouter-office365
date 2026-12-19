@@ -2,6 +2,10 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 3.35.1 – 2026-12-19
+- PRTG: the sensor message is only the state `0` / `1` / `2` instead of a long text; what is wrong is still listed
+  by `/api/health`, the dashboard and the log.
+
 ## 3.35.0 – 2026-12-17
 Security fixes from a review of the whole project.
 - **Rules in foreign mailboxes:** a power user could put several mailboxes into the mailbox field of a request (or

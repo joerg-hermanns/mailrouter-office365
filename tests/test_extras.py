@@ -352,7 +352,7 @@ def test_prtg_endpoint_and_settings(app, tmp_path):
     data = r.get_json()["prtg"]
     channels = {ch["channel"]: ch for ch in data["result"]}
     assert channels["Health"]["value"] == 2 and channels["Health"]["limitmaxerror"] == 1     # no worker in tests
-    assert "background service not running" in data["text"] and "Reminders overdue" in channels
+    assert data["text"] == "2" and "Reminders overdue" in channels                         # message: only the state
     assert anon.get("/api/prtg?format=xml", headers={"X-MailRouter-Token": token}).data.startswith(b"<?xml")
     h = anon.get(f"/api/health?token={token}")
     assert h.status_code == 503 and h.get_json()["status"] == "error"
@@ -411,12 +411,12 @@ def test_metrics_verdict(tmp_path):
     now = datetime.now().astimezone()
     status = WorkerStatus(running=True, last=RunRecord(started=now, finished=now - timedelta(seconds=30)))
     m = mon.collect(cfg, store, status, now=now, use_cache=False)
-    assert m.health == mon.OK and m.last_run_age == 30 and m.text.startswith("OK")
+    assert m.health == mon.OK and m.last_run_age == 30 and m.text == "0"
     status.paused = True
     assert mon.collect(cfg, store, status, now=now, use_cache=False).health == mon.WARNING
     status.paused, status.last = False, RunRecord(started=now, finished=now - timedelta(hours=2))
     m = mon.collect(cfg, store, status, now=now, use_cache=False)
-    assert m.health == mon.ERROR and "no run for 120 minutes" in m.text
+    assert m.health == mon.ERROR and any("no run for 120 minutes" in p for p in m.problems)
 
 
 # ------------------------------------------------------------------ executor watch (regular ping)
@@ -473,12 +473,12 @@ def test_executor_down_is_a_prtg_error(tmp_path):
     status.executors = w.snapshot()
     m = mon.collect(cfg, store, status, now=now, use_cache=False)
     assert m.health == mon.WARNING and m.executors_active == 2 and m.executors_down == 0  # 1 failure < threshold
-    assert "executor 'fs' did not answer 1 check(s) in a row: refused" in m.text
+    assert "executor 'fs' did not answer 1 check(s) in a row: refused" in m.warnings
     w.check(cfg.executors, 2)
     status.executors = w.snapshot()
     m = mon.collect(cfg, store, status, now=now, use_cache=False)
     assert m.health == mon.ERROR and m.executors_down == 1
-    assert "executor 'fs' not reachable (2× in a row" in m.text and "refused" in m.text
+    assert any("executor 'fs' not reachable (2× in a row" in p and "refused" in p for p in m.problems)
     ch = {c["channel"]: c for c in mon.channels(m)}
     assert ch["Executors not reachable"]["value"] == 1 and ch["Executors not reachable"]["limitmaxerror"] == 0
     assert ch["Executors active"]["value"] == 2
@@ -533,7 +533,7 @@ def test_metrics_client_secret_expiry(tmp_path):
     soon = (now + timedelta(days=10)).date().isoformat()
     (tmp_path / "settings.json").write_text(_json.dumps({"monitoring": {"secret_expires": soon}}), encoding="utf-8")
     m = mon.collect(cfg, store, status, now=now, use_cache=False)
-    assert m.health == mon.WARNING and m.secret_days_left == 10 and "client secret expires in 10 day(s)" in m.text
+    assert m.health == mon.WARNING and m.secret_days_left == 10 and any("client secret expires in 10 day(s)" in w for w in m.warnings) and m.text == "1"
     store.set_meta(sc.META_KEY, _json.dumps({"secret": {"expires": (now - timedelta(days=1)).isoformat()}}))
     m = mon.collect(cfg, store, status, now=now, use_cache=False)
-    assert m.health == mon.ERROR and "client secret expired" in m.text
+    assert m.health == mon.ERROR and any("client secret expired" in p for p in m.problems)

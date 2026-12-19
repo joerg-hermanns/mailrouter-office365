@@ -169,12 +169,8 @@ class Metrics:
 
     @property
     def text(self) -> str:
-        head = HEALTH_TEXT[self.health]
-        if self.problems or self.warnings:
-            head += ": " + "; ".join(self.problems + self.warnings)
-        else:
-            head += f" – {self.mails_processed} mails processed, {self.reminders_overdue} reminders overdue (24 h)"
-        return f"{head} · {app_name()} {self.version} ({self.instance})"[:2000]
+        """The sensor message in PRTG: only the state 0 / 1 / 2 (what is wrong: /api/health, dashboard, log)."""
+        return str(self.health)
 
 
 def collect(config, store, status=None, config_error: str | None = None, now: datetime | None = None,
