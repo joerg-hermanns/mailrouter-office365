@@ -3,6 +3,10 @@
 The server is set up under Settings → Message Router (MailRouter registers there as a sender and has to be approved
 once by the Message Router administrator). Per rule: recipients (UPNs and/or @groups), title, text, severity and
 display time.
+
+The protocol itself (UDP, ECDH key exchange, AES-GCM, key pinning) lives in mailrouter/messagerouter.py; this module
+only maps a rule to one mr.send() call. The settings are read fresh from settings.json on every run, so changes in
+the web UI apply without a restart.
 """
 from __future__ import annotations
 
@@ -20,13 +24,29 @@ TARGET = re.compile(r"^(@[\w.\-]+|[^@\s]+@[^@\s]+|\{[\w:\-]+\})$")      # UPN, @
 
 
 def router_settings(config) -> tuple[dict, Path]:
+    """(Message Router settings with defaults, data folder holding the sender key) – both next to settings.json."""
     sfile = getattr(config, "settings_file", None)
     overrides = Config.read_overrides(sfile) if sfile else {}
     return mr.settings(overrides), Path(sfile).parent if sfile else Path(".")
 
 
+_ZWSP = "\u200b"
+_MARKUP_CHARS = re.compile(r"([*_`\[\]~|])")
+_LINE_START = re.compile(r"(?m)^(\s*)([#>\-+]|\d+\.)")
+
+
+def defuse_markup(value: str) -> str:
+    """A placeholder value for a text with Message Router markup: the text of a mail (subject, sender …) must not
+    be able to add formatting such as **bold**, [red]…[/red] or a heading. A zero-width space after every markup
+    character and before a line-leading #, >, -, + or "1." keeps the text readable but breaks the markup."""
+    value = _MARKUP_CHARS.sub(lambda m: m.group(1) + _ZWSP, str(value))
+    return _LINE_START.sub(lambda m: m.group(1) + _ZWSP + m.group(2), value)
+
+
 @register
 class MessageRouterPopup:
+    """Show a pop-up to Windows users. Without an own 'Message' the mail's plain text is shown (format "plain"),
+    with one the rendered text may use the Message Router's markup."""
     name = "messagerouter"
     label = "Pop-up via Message Router"
     fields = ["messagerouter_recipients", "messagerouter_subject", "messagerouter_message",
@@ -72,7 +92,7 @@ class MessageRouterPopup:
         to = [t for t in to if t]
         title = render(p.get("subject") or "{subject}", ctx.template_vars)
         if (p.get("message") or "").strip():                 # own text: formatting (markup) allowed
-            text, fmt = render(p["message"], ctx.template_vars), "markup"
+            text, fmt = render(p["message"], ctx.template_vars, escape=defuse_markup), "markup"
         else:                                                # the mail's text, shown unchanged
             text, fmt = ctx.mail.body or ctx.mail.subject or "(no text)", "plain"
         if len(text) > mr.MAX_TEXT:

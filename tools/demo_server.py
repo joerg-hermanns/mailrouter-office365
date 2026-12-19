@@ -1,6 +1,19 @@
 """Demo mode: starts the web UI with simulated mailboxes (no Microsoft 365 needed).
 
-    python tools/demo_server.py /tmp/mailrouter-demo     # then http://localhost:8080, admin / demo
+    .venv/Scripts/python tools/demo_server.py [DATA_DIR]       # then http://localhost:8080, admin / demo
+
+DATA_DIR defaults to /tmp/mailrouter-demo (on Windows: \\tmp\\mailrouter-demo on the current drive); the user guide
+screenshots and .claude/launch.json use data/demo. Environment: PORT (default 8080), MAILROUTER_WEB_PASSWORD
+(password of the built-in admin login, default "demo"). Prerequisite: the project's virtualenv with its requirements.
+
+Writes into DATA_DIR: config.yaml (overwritten on every start – two demo mailboxes, Teams channel names),
+rules.xlsx (copied from the project root once, as long as there is no rules.json yet, so the app imports it) and
+folder_cleanup.json (sample clean-up jobs, once). Everything else (rules.json, reminders, users …) is created by the
+app itself as usual.
+
+How it works: DemoGraph replaces GraphClient (every run "receives" 1–4 random sample mails, send_mail fails at
+random to show error handling) and DemoSession replaces the HTTP session of the Teams / webhook actions; then the
+normal command line "serve" is started. Folders listed in DATA_DIR/new_folders.txt appear as if created in Outlook.
 """
 import os
 import random
@@ -13,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from mailrouter import graph as graph_mod  # noqa: E402
 from mailrouter.graph import GraphError  # noqa: E402
 
+# (sender address, sender name, subject, body, inbox tab) – match the example rules of rules.xlsx
 SAMPLES = [
     ("invoice@supplier-example.com", "Supplier Example Ltd", "Invoice INV-2026-1187", "Please find our invoice attached.", "focused"),
     ("monitoring@your-company.com", "Monitoring", "CRITICAL: server srv-db01 down", "Ping timeout for 3 minutes.", "focused"),
@@ -25,7 +39,12 @@ SAMPLES = [
 
 
 class DemoGraph:
-    """Replaces GraphClient – creates a few new mails in every run."""
+    """Replaces GraphClient – creates a few new mails in every run.
+
+    Keeps the mails of one mailbox in memory (lost on restart): msgs = {id: Graph message}, folder = {id: folder
+    path}. Folder ids are simply the paths. for_mailbox() returns one instance per further mailbox. Only the methods
+    the worker and the web UI call are implemented, with the same signatures as GraphClient.
+    """
 
     def __init__(self, *a, **kw):
         self.mailbox = "inbox@your-company.com"
@@ -71,7 +90,7 @@ class DemoGraph:
     def resolve_folder(self, path, create=False):
         return path
 
-    extra_folders: list = []   # demo: folders "created in Outlook" later (see /tmp/<demo>/new_folders.txt)
+    extra_folders: list = []   # unused – folders "created in Outlook" later come from $DEMO_DIR/new_folders.txt
 
     def list_folder_paths(self, max_depth=50):
         if self.mailbox.startswith("support"):
@@ -87,6 +106,7 @@ class DemoGraph:
         return sorted([p for p in paths if p.count("/") < max_depth], key=str.lower)
 
     def list_message_ids(self, folder_id, since):
+        # every poll "receives" 1–4 new random sample mails, then lists the folder like Graph would
         for _ in range(random.randint(1, 4)):
             addr, name, subj, body, tab = random.choice(SAMPLES)
             self._add(addr, name, subj, body, tab, datetime.now(timezone.utc))
@@ -143,6 +163,7 @@ class DemoGraph:
         return len(ids), []
 
     def send_mail(self, *a, **kw):
+        # every 4th mail fails on average – so the demo shows error folders, failed reminders and retries
         if random.random() < 0.25:
             raise GraphError("ErrorSendAsDenied: no permission (simulated)", 403)
 
@@ -154,6 +175,8 @@ class DemoGraph:
 
 
 class DemoSession:
+    """Replaces requests.Session of the Teams / webhook actions: no network, every 5th call fails on average."""
+
     def post(self, *a, **kw):
         return type("R", (), {"status_code": 202 if random.random() > 0.2 else 500, "text": "simulated"})()
 
@@ -161,6 +184,7 @@ class DemoSession:
 
 
 def main():
+    """Write the demo configuration and sample data, patch the Graph client / HTTP session, start "serve"."""
     data = Path(sys.argv[1] if len(sys.argv) > 1 else "/tmp/mailrouter-demo")
     data.mkdir(parents=True, exist_ok=True)
     os.environ["DEMO_DIR"] = str(data)
@@ -183,6 +207,7 @@ def main():
             {**fc.new_entry(), "mailbox": "support@your-company.com", "folder": "Inbox/Tickets/Closed", "days": 180,
              "active": False}]})
     os.environ.setdefault("MAILROUTER_WEB_PASSWORD", "demo")
+    # patch every place that already imported the real classes by name
     graph_mod.GraphClient = DemoGraph
     import mailrouter.worker as worker_mod
     worker_mod.GraphClient = DemoGraph

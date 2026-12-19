@@ -2,6 +2,39 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 3.35.3 – 2026-12-20
+Fixes for what turned up while commenting the code.
+- **Process again** goes back only to a page of MailRouter (the Referer of another site is ignored); an unknown mail
+  gives 404 instead of being "requeued" without a mailbox check.
+- `/api/folders` and `/api/message-sender` check the mailbox permission first – users no longer learn which
+  mailboxes are configured.
+- PRTG: a failed push no longer writes the sensor token to the log or the settings page.
+- Message Router pop-ups with an own text: values from the mail (subject, sender …) can no longer add formatting
+  (`**bold**`, `[red]`, headings) – they are shown as plain text.
+- No more server errors or start failures for `?page=abc`, a non-numeric `MAILROUTER_PROXY_HOPS`, an invalid log
+  level in the settings form or a `Retry-After` date from Microsoft Graph (the wait is also capped at 2 minutes).
+- A mail without a matching rule whose move to the "unmatched" folder failed is now retried in the next run.
+- Deleting a mail recipient also removes it as escalation and done-notification recipient of all reminders.
+- Reminder preview uses the same visibility as the reminder list (recipients included); the log line when saving
+  a reminder lists the real recipients.
+- Placeholder buttons outside a button bar no longer cause a script error.
+- `tools/create_rules_template.py` lists the Message Router and executor actions; `tools/handbuch_screenshots.py`
+  no longer adds a second demo customer on every run.
+
+## 3.35.2 – 2026-12-20
+Documentation and code comments – no change in behaviour.
+- Source code: every module explains its role, data and callers; docstrings for classes, functions and routes
+  (with who may call each route); section headers in long files; outdated comments corrected.
+- New developer guide `docs/ARCHITECTURE.md`: runtime, module map, life of a mail, reminders, data files, web UI and
+  security, how to extend (actions, placeholders, settings, rule fields), development workflow.
+- README checked against the code: corrected port/LAN exposure, Docker network `backend`, login lock-out, `/healthz`,
+  roles and menus; new quick start, configuration reference (all environment variables, `config.yaml`, data files,
+  HTTP endpoints), Extra JSON keys per action and all command-line commands. `.env.example` and
+  `config.example.yaml` list every supported setting; SECURITY.md has a hardening checklist.
+- User guide checked against the UI and extended: search and filters, history/restore, export/import, simulation,
+  logs, reminder import, Done and history; chapter "Für Administratoren"; more FAQ and glossary entries; four new
+  screenshots, all others retaken.
+
 ## 3.35.1 – 2026-12-19
 - PRTG: the sensor message is only the state `0` / `1` / `2` instead of a long text; what is wrong is still listed
   by `/api/health`, the dashboard and the log.

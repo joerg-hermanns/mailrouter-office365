@@ -14,6 +14,8 @@ from . import ActionContext, ActionError, register
 
 
 def resolve_url(value: str, named: dict[str, str]) -> str | None:
+    """A rule may hold an https:// URL directly or the name of a URL stored in the settings (Teams channels /
+    webhooks). Returns the URL, or None if the name is unknown. Plain http:// is never accepted."""
     value = (value or "").strip()
     if value.lower().startswith("https://"):
         return value
@@ -21,6 +23,9 @@ def resolve_url(value: str, named: dict[str, str]) -> str | None:
 
 
 def adaptive_card(title: str, text: str, facts: list[tuple[str, str]], link: str | None) -> dict:
+    """The webhook payload: a "message" with one Adaptive Card (title, text, a fact table, optional "Open mail"
+    button) – the format the Teams Workflows trigger expects. Also used for error notifications (processor.py) and the
+    channel test in the settings."""
     body = [
         {"type": "TextBlock", "text": title, "weight": "Bolder", "size": "Medium", "wrap": True},
         {"type": "TextBlock", "text": text, "wrap": True},
@@ -46,6 +51,8 @@ def adaptive_card(title: str, text: str, facts: list[tuple[str, str]], link: str
 
 
 def post_card(http: requests.Session, url: str, payload: dict, timeout: int) -> None:
+    """POST the card; ActionError on network errors or any non-2xx answer. Redirects are not followed – a redirect
+    could point into the internal network (SSRF); safe_error keeps the URL with its secret token out of the log."""
     try:
         resp = http.post(url, json=payload, timeout=timeout, allow_redirects=False)
     except requests.RequestException as exc:
@@ -56,6 +63,7 @@ def post_card(http: requests.Session, url: str, payload: dict, timeout: int) -> 
 
 @register
 class TeamsMessage:
+    """Post a card with title, text and the mail's key data (mailbox, sender, subject, received, rule)."""
     name = "teams"
     label = "Post to a Teams channel"
     fields = ["teams_webhook", "teams_subject", "teams_message"]

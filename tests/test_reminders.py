@@ -747,3 +747,14 @@ def test_placeholder_max_length_in_reminders():
     html = rm.render_html({**e, "format": "markdown", "body": "{customer:12} / {instructions:8} / {instructions}"},
                           TODAY)
     assert "ACME &lt;Holdi… / Bei ACM… / Bei ACM… anrufen" in html            # cut as text, then escaped
+
+
+def test_removed_recipient_disappears_everywhere(tmp_path):
+    path = tmp_path / "reminders.json"
+    e = rm.normalize_entry({"id": "r1", "mailbox": "a@x.de", "name": "N", "recipient_ids": ["x", "y"],
+                            "escalate_after": 2, "escalate_ids": ["x"], "done_notify_ids": ["x", "y"]})
+    rm.save(path, {"entries": [e]})
+    assert rm.remove_recipient(path, "x") == 1
+    e = rm.load(path)["entries"][0]
+    assert e["recipient_ids"] == ["y"] and e["escalate_ids"] == [] and e["done_notify_ids"] == ["y"]
+    assert rm.remove_recipient(path, "x") == 0

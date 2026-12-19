@@ -8,7 +8,11 @@ Who sees a template (and may use it in a reminder): the owner, administrators, a
 everybody or the chosen users. Only the owner and administrators may change or delete it.
 
 Every reminder is based on exactly one template: subject, text and format are taken from it when a mail is sent, so a
-changed template changes all its reminders. A template that is still used by a reminder cannot be deleted.
+changed template changes all its reminders. A template that is still used by a reminder cannot be deleted (checked
+by the web UI before it calls delete()). An empty subject means the built-in one "<name> [Noch N Tage]"; format is a
+key of reminders.FORMATS ("text" or "markdown"). Placeholders: see reminders.PLACEHOLDERS.
+
+Shares reminders.LOCK, so templates and reminders are never written at the same time.
 """
 from __future__ import annotations
 
@@ -31,6 +35,7 @@ VISIBILITY = {
 
 
 def templates_path(config) -> Path:
+    """reminder_templates.json next to the rules file of the configuration."""
     return Path(config.rules_file).parent / FILE_NAME
 
 
@@ -39,11 +44,14 @@ def _now() -> str:
 
 
 def new_template(owner: str = "") -> dict:
+    """A new, empty template (Markdown, private to its owner) – also the complete list of stored fields."""
     return {"id": uuid.uuid4().hex[:12], "name": "", "subject": "", "body": "", "format": "markdown", "owner": owner,
             "visibility": "private", "users": [], "created": None, "updated": None}
 
 
 def normalize(raw: dict) -> dict:
+    """A template from the file or the form in its stored shape (types, lengths, known visibility; "users" only
+    kept for visibility "users"). An unknown format is kept – validate() reports it."""
     t = new_template()
     t["id"] = str(raw.get("id") or t["id"])
     t["name"] = str(raw.get("name") or "").strip()[:NAME_MAX]
@@ -64,6 +72,7 @@ def normalize(raw: dict) -> dict:
 
 
 def validate(t: dict) -> list[str]:
+    """Problems of a template as messages for the form (empty list = valid)."""
     problems = []
     if not t.get("name"):
         problems.append("the template needs a name")
@@ -77,6 +86,7 @@ def validate(t: dict) -> list[str]:
 
 
 def load(path: Path) -> list[dict]:
+    """All templates of the file (normalized, file order); [] if it does not exist."""
     if not path.exists():
         return []
     raw = json.loads(path.read_text(encoding="utf-8") or "{}")
@@ -84,6 +94,7 @@ def load(path: Path) -> list[dict]:
 
 
 def save(path: Path, templates: list[dict]) -> None:
+    """Write the file atomically (temp file + os.replace). Not locked itself – upsert() / delete() hold LOCK."""
     out = {"version": 1, "templates": [normalize(t) for t in templates]}
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".templates-", suffix=".json")
@@ -92,11 +103,14 @@ def save(path: Path, templates: list[dict]) -> None:
     os.replace(tmp, path)
 
 
+# ------------------------------------------------------------------ permissions
+# (user names are compared case-insensitively)
 def is_owner(t: dict, username: str) -> bool:
     return bool(username) and t.get("owner", "").lower() == username.lower()
 
 
 def visible_to(t: dict, username: str, admin: bool = False) -> bool:
+    """May this user see the template and use it in a reminder?"""
     if admin or is_owner(t, username):
         return True
     if t.get("visibility") == "all":
@@ -105,6 +119,7 @@ def visible_to(t: dict, username: str, admin: bool = False) -> bool:
 
 
 def editable_by(t: dict, username: str, admin: bool = False) -> bool:
+    """May this user change or delete the template? (owner and administrators only)"""
     return admin or is_owner(t, username)
 
 
@@ -120,6 +135,7 @@ def upsert(path: Path, t: dict) -> dict:
 
 
 def delete(path: Path, template_id: str) -> bool:
+    """Remove a template; False if there was none with this id. Does not check whether reminders still use it."""
     with LOCK:
         items = load(path)
         rest = [x for x in items if x["id"] != template_id]

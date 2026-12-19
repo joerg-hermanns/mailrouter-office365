@@ -4,6 +4,11 @@ Python's re has no time limit, and rule patterns run against mail texts that out
 body is itself an unbounded repetition plus nothing that must match – (a+)+, (\\w+\\s?)*, (.*)* – needs exponential
 time on a text that almost matches. Such patterns are refused when a rule, a library regex or a regex test is saved
 or run from the web UI. (\\w+\\.)+ stays allowed: the dot must match between two repetitions.
+
+Callers: rules.entry_regex_risks (rule save / import), search_regexes (library), the regex test in the web UI
+(check). The check works on the parse tree of Python's own regex parser (re._parser, an internal module), so it sees
+the pattern exactly as re does. It is a heuristic: it catches the common nested-repetition shapes, not every slow
+pattern (e.g. overlapping alternatives like (a|a)* are not detected).
 """
 from __future__ import annotations
 
@@ -20,10 +25,12 @@ _UNBOUNDED = 50                                         # {0,50} and more counts
 
 
 def _unbounded(av) -> bool:
+    """av = (min, max, body) of a repeat node: is the maximum unlimited (or large)?"""
     return av[1] is _c.MAXREPEAT or av[1] >= _UNBOUNDED
 
 
 def _min_width(state, items) -> int:
+    """The minimum number of characters the items must match (0 = they can match the empty string)."""
     if not items:
         return 0
     return _p.SubPattern(state, list(items)).getwidth()[0]
@@ -53,6 +60,10 @@ def _flat(items) -> list:
 
 
 def _check(state, items) -> bool:
+    """True if the items contain a risky nested repetition: an unbounded repetition whose body (groups dissolved)
+    holds another unbounded repetition while the rest of the body can be empty – then the regex engine can split
+    the text between inner and outer repetition in exponentially many ways. Searches groups, alternatives,
+    lookarounds and repetition bodies recursively."""
     for op, av in items:
         if op in _REPEATS:
             body = list(av[2])
@@ -85,7 +96,7 @@ def regex_risk(pattern: str) -> str | None:
     try:
         risky = _check(tree.state, list(tree))
     except (RecursionError, OverflowError):
-        risky = True
+        risky = True                                    # too deeply nested to check: refuse to be safe
     if risky:
         return ("nested repetition like (a+)+ or (\\w+\\s?)* – it can take minutes on a long mail and stop the "
                 "processing; write it without the outer repetition or put something fixed between the parts")

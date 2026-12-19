@@ -1,11 +1,19 @@
 """Take the screenshots of the user guide (docs/handbuch/img/) from a running demo – sharp, at double pixel density.
 
-    1. back up data/demo, start the demo:  python tools/demo_server.py      (http://localhost:8080, admin / demo)
+    1. back up data/demo, start the demo:  .venv/Scripts/python tools/demo_server.py data/demo
+                                           (http://localhost:8080, admin / demo – as in .claude/launch.json)
     2. .venv/Scripts/python tools/handbuch_screenshots.py [--only 05-regel-allgemein,...]
+         [--url http://localhost:8080] [--user admin] [--password demo] [--data data/demo]
     3. restore data/demo (the script adds a sample customer and a recipient login)
+    4. .venv/Scripts/python tools/build_handbuch.py – puts the new pictures into the Word document
 
-Drives Microsoft Edge headless through the DevTools protocol (stdlib only, Windows). Every shot is cut to the part
-of the page that matters, so the pictures stay readable in the Word document.
+Prerequisites: Windows with Microsoft Edge (EDGE paths), the demo server running with the sample data the shots
+expect (rule "Supplier invoices", a reminder "mail.example.com", a template "Zertifikat erneuern"), DevTools port
+PORT free. Drives Edge headless through the DevTools protocol (stdlib only, own throw-away profile). Every shot is
+cut to the part of the page that matters, so the pictures stay readable in the Word document.
+
+Writes docs/handbuch/img/<name>.jpg (overwritten), and in the demo data directory (--data) customers.json (sample
+customer "ACME GmbH"); through the web UI it creates the user it@your-company.com (shot 20).
 """
 from __future__ import annotations
 
@@ -29,8 +37,8 @@ sys.path.insert(0, str(ROOT))
 IMG = ROOT / "docs" / "handbuch" / "img"
 EDGE = [r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
         r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"]
-PORT = 9333
-VIEW_W, VIEW_H, DPR = 1100, 720, 2
+PORT = 9333                        # Edge remote debugging port
+VIEW_W, VIEW_H, DPR = 1100, 720, 2  # window in CSS px; device pixel ratio 2 -> sharp pictures in Word
 MAX_H = 1000                       # CSS px – taller clips are cut
 
 
@@ -83,7 +91,10 @@ class WebSocket:
                 return b"".join(parts).decode()
 
 
+# ------------------------------------------------------------------ browser
 class Browser:
+    """Headless Edge with a temporary profile, controlled over one DevTools WebSocket (one page)."""
+
     def __init__(self):
         exe = next((e for e in EDGE if Path(e).is_file()), None)
         if not exe:
@@ -93,7 +104,7 @@ class Browser:
                                       f"--user-data-dir={self.profile}", "--no-first-run", "--disable-extensions",
                                       "--hide-scrollbars", "about:blank"],
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        for _ in range(100):
+        for _ in range(100):                    # wait up to ~20 s until DevTools lists the first page
             try:
                 with urllib.request.urlopen(f"http://127.0.0.1:{PORT}/json/list") as r:
                     pages = [t for t in json.load(r) if t["type"] == "page"]
@@ -110,6 +121,7 @@ class Browser:
         self.cmd("Emulation.setEmulatedMedia", features=[{"name": "prefers-color-scheme", "value": "light"}])
 
     def cmd(self, method: str, **params):
+        """Send one DevTools command and wait for its reply (events in between are skipped)."""
         self.n += 1
         self.ws.send(json.dumps({"id": self.n, "method": method, "params": params}))
         while True:
@@ -120,12 +132,14 @@ class Browser:
                 return msg.get("result", {})
 
     def js(self, expr: str):
+        """Evaluate JavaScript in the page (promises awaited) and return the value."""
         r = self.cmd("Runtime.evaluate", expression=expr, awaitPromise=True, returnByValue=True)
         if "exceptionDetails" in r:
             raise RuntimeError(f"JS error in {expr[:80]!r}: {r['exceptionDetails'].get('exception', {}).get('description')}")
         return r.get("result", {}).get("value")
 
     def settle(self, extra: float = 0.6) -> None:
+        """Wait until the page has loaded and its scripts have built the UI."""
         time.sleep(0.3)
         for _ in range(100):
             if self.js("document.readyState") == "complete":
@@ -157,6 +171,7 @@ class Browser:
                      mobile=False)
 
     def _rect(self, clip: str):
+        """[x, y, w, h] in page coordinates of the box around all visible elements matching the selector."""
         rect = self.js("""(() => { const els = [...document.querySelectorAll(%s)].filter(e => e.offsetParent || e.open);
               if (!els.length) return null; let x1=1e9, y1=1e9, x2=0, y2=0;
               for (const e of els) { const r = e.getBoundingClientRect(); x1=Math.min(x1,r.left); y1=Math.min(y1,r.top);
@@ -167,6 +182,7 @@ class Browser:
         return rect
 
     def _capture(self, name: str, rect, pad: int) -> None:
+        """Save the area (rect plus pad, at most MAX_H high) as docs/handbuch/img/<name>.jpg."""
         if rect:
             x, y, w, h = rect
             x, y, w, h = max(0, x - pad), max(0, y - pad), w + 2 * pad, min(h + 2 * pad, MAX_H)
@@ -186,7 +202,9 @@ class Browser:
         shutil.rmtree(self.profile, ignore_errors=True)
 
 
+# ------------------------------------------------------------------ helpers for the app
 def login(b: Browser, base: str, user: str, password: str) -> None:
+    """Log in through the login form (exits if it fails)."""
     b.go(f"{base}/login")
     b.js("""(() => { const f = document.querySelector('input[name=username]').form;
       f.username.value = %s; f.password.value = %s; f.submit(); })()""" % (json.dumps(user), json.dumps(password)))
@@ -229,10 +247,15 @@ def post_form(b: Browser, path: str, fields: dict) -> int:
                 % (json.dumps(fields), json.dumps(path)))
 
 
+# ------------------------------------------------------------------ the shots
 def run(base: str, user: str, password: str, data: Path, only: set[str]) -> None:
+    """Take all shots (or only those named in `only`) in the order of the user guide. The picture names are the
+    file names referenced in docs/handbuch/Benutzerhandbuch.md."""
+    # the customer shot (17) needs a customer with contact person – written directly into the demo data
     from mailrouter import customers as cs
-    cust, _ = cs.upsert(data / "customers.json", cs.normalize({
-        "name": "ACME GmbH", "note": "Kd.-Nr. 4711", "first_name": "Erika", "last_name": "Muster",
+    existing = next((c for c in cs.load(data / "customers.json") if c["name"] == "ACME GmbH"), None)
+    cust, _ = cs.upsert(data / "customers.json", cs.normalize({    # same id again: no duplicate on a second run
+        **({"id": existing["id"]} if existing else {}), "name": "ACME GmbH", "note": "Kd.-Nr. 4711", "first_name": "Erika", "last_name": "Muster",
         "position": "Leitung IT", "phone": "0202 123456", "mobile": "0170 1234567",
         "email": "erika.muster@acme.example"}))
     want = (lambda n: not only or n in only)
@@ -295,7 +318,23 @@ def run(base: str, user: str, password: str, data: Path, only: set[str]) -> None
         if want("19-einstellungen"):
             b.go(f"{base}/settings")
             b.shot("19-einstellungen", "main", pad=-2)
+        if want("21-historie"):
+            b.go(f"{base}/rules/history")
+            b.shot("21-historie", "main", pad=-2)
+        if want("22-simulation"):
+            b.go(f"{base}/rules/simulate")
+            b.js("(() => { const f = document.querySelector('main form'); if (f) f.requestSubmit(); })()")
+            b.settle(2.0)
+            b.shot("22-simulation", "main", pad=-2)
+        if want("23-logs"):
+            b.go(f"{base}/logs")
+            b.settle(1.0)
+            b.shot("23-logs", "main", pad=-2)
+        if want("24-konto"):
+            b.go(f"{base}/account")
+            b.shot("24-konto", "main", pad=-2)
         if want("20-empfaenger"):
+            # the reminder page as a reminder recipient sees it: new read-only login, random password
             recipient, pw = "it@your-company.com", secrets.token_urlsafe(12)
             b.go(f"{base}/users/new")
             post_form(b, "/users/new", {"username": recipient, "role": "readonly", "active": "on",

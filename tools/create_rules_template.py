@@ -1,4 +1,13 @@
-"""Create the template rules.xlsx (sheet 'Rules' + sheet 'Help')."""
+"""Create the template rules.xlsx (sheet 'Rules' + sheet 'Help').
+
+    .venv/Scripts/python tools/create_rules_template.py [OUT.xlsx]        # default: rules.xlsx in the current dir
+
+Prerequisite: openpyxl (in the project requirements). Writes only OUT.xlsx (overwritten): a header row with a hint
+per column (cell comments), five example rules, drop-down lists for the fixed values and a help sheet. The file is
+an import template for Rules → Import in the web UI, and tools/demo_server.py copies the project's rules.xlsx into a
+new demo. It covers the classic columns only – newer rule fields (sub-rules, search regex, flags, executor …) are
+edited in the web UI.
+"""
 import sys
 from pathlib import Path
 
@@ -7,6 +16,7 @@ from openpyxl.comments import Comment
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.worksheet.datavalidation import DataValidation
 
+# (column title, column width, hint shown as cell comment) – the titles are the names the importer recognizes
 HEADERS = [
     ("Active", 8, "yes / no – only active rules are evaluated"),
     ("Priority", 10, "Lower number = evaluated first. The first matching rule wins."),
@@ -16,7 +26,7 @@ HEADERS = [
     ("Search in", 14, "subject / body / subject+body"),
     ("Keyword logic", 14, "ANY = at least one keyword, ALL = all keywords must occur"),
     ("Inbox tab", 12, "any / focused / other – only relevant if Focused Inbox is enabled"),
-    ("Actions", 18, "send_mail, forward, reply, teams, webhook, move, delete. Several with ; – all must succeed"),
+    ("Actions", 18, "send_mail, forward, reply, teams, webhook, messagerouter, executor, move, delete. Several with ; – all must succeed"),
     ("Recipients", 28, "For send_mail / forward. Several with ;"),
     ("Subject", 30, "For send_mail (required) and teams (title). Placeholders: {subject} {sender} {sender_name} {received} {rule} {mailbox}"),
     ("Message", 40, "Text for send_mail / reply / teams / comment when forwarding. Placeholders: also {preview} {body} {link}"),
@@ -51,6 +61,7 @@ EXAMPLES = [
      "", "https://tickets.your-company.com/api/inbound", "Inbox/Done/Applications", "", "", "", ""],
 ]
 
+# rows of the sheet 'Help': (column A, column B) – None in B = one-column text row
 HELP = [
     ("How the table works", None),
     ("1. Each row in the sheet 'Rules' is one rule. Only rows with Active = yes are used.", None),
@@ -69,6 +80,8 @@ HELP = [
     ("reply – reply to the sender", "Message"),
     ("teams – post a card to a Teams channel", "Teams webhook, (Subject as title, Message)"),
     ("webhook – send the mail data as JSON to a URL", "Webhook URL, (Extra JSON: method, headers)"),
+    ("messagerouter – Windows pop-up via the Message Router", "Recipients (UPN or @group), (Subject, Message); best set up in the web UI"),
+    ("executor – run a program on a Windows server", "set it up in the web UI (rule form → Actions)"),
     ("move – no action, just file the mail", "Target folder"),
     ("delete – delete the mail instead of moving it", "Delete mode (trash / permanent); no target folder"),
     ("", None),
@@ -92,6 +105,7 @@ for _row in EXAMPLES:   # example mailboxes (adjust to your own)
 
 
 def build(path: Path) -> None:
+    """Write the workbook to path (overwrites an existing file)."""
     wb = Workbook()
     ws = wb.active
     ws.title = "Rules"
@@ -120,6 +134,7 @@ def build(path: Path) -> None:
     last_col = ws.cell(row=1, column=len(HEADERS)).column_letter
     ws.auto_filter.ref = f"A1:{last_col}200"
 
+    # drop-down lists for the first 199 rule rows (column letters follow the order of HEADERS)
     for formula, col in (('"yes,no"', "A"), ('"subject,body,subject+body"', "F"), ('"ANY,ALL"', "G"),
                          ('"any,focused,other"', "H"), ('"trash,permanent"', "R")):
         dv = DataValidation(type="list", formula1=formula, allow_blank=True)

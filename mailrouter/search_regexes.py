@@ -7,7 +7,13 @@
 A rule refers to a library regex by id (field search_regex_id): the pattern is taken from the library when the rules
 are loaded, so a changed regex applies to all its rules. Who may pick a regex in a rule: all users, or only the chosen
 users (administrators always). Only administrators can write their own regex directly into a rule.
-A regex that is still used by a rule cannot be deleted.
+A regex that is still used by a rule cannot be deleted (checked by the web UI before it calls delete()).
+
+Named groups ((?P<ticket>…)) become the placeholders {regex-ticket} in the rule's action texts. Every pattern is
+checked with regexguard (syntax and constructs prone to catastrophic backtracking) before it is saved.
+rules.load_rules() resolves the ids with index(load(library_path(rules_file))).
+
+Has its own LOCK (not reminders.LOCK) – the library is independent of the reminder files.
 """
 from __future__ import annotations
 
@@ -31,6 +37,7 @@ LOCK = threading.Lock()
 
 
 def library_path(rules_file) -> Path:
+    """search_regexes.json next to the rules file (takes the rules file path, not the config)."""
     return Path(rules_file).parent / FILE_NAME
 
 
@@ -39,6 +46,7 @@ def _now() -> str:
 
 
 def normalize(raw: dict) -> dict:
+    """A library regex from the file or the form in its stored shape (the pattern is checked by validate())."""
     vis = str(raw.get("visibility") or "all").strip().lower()
     vis = vis if vis in VISIBILITY else "all"
     users = raw.get("users") or []
@@ -56,6 +64,8 @@ def normalize(raw: dict) -> dict:
 
 
 def validate(r: dict, others: list[dict]) -> list[str]:
+    """Problems as messages for the form (empty = valid): unique name, pattern set, not too long, compiles and
+    passes the ReDoS guard."""
     problems = []
     if not r.get("name"):
         problems.append("the regex needs a name")
@@ -74,6 +84,7 @@ def validate(r: dict, others: list[dict]) -> list[str]:
 
 
 def load(path: Path) -> list[dict]:
+    """All library regexes, normalized and sorted by name; [] if the file does not exist."""
     if not path.exists():
         return []
     raw = json.loads(path.read_text(encoding="utf-8") or "{}")
@@ -82,6 +93,7 @@ def load(path: Path) -> list[dict]:
 
 
 def save(path: Path, items: list[dict]) -> None:
+    """Write the file atomically (temp file + os.replace). Not locked itself – upsert() / delete() hold LOCK."""
     out = {"version": 1, "regexes": [normalize(r) for r in items]}
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".regexes-", suffix=".json")
@@ -91,6 +103,7 @@ def save(path: Path, items: list[dict]) -> None:
 
 
 def index(items: list[dict]) -> dict[str, dict]:
+    """{id: regex} – what the rules loader looks search_regex_id up in."""
     return {r["id"]: r for r in items}
 
 
@@ -102,6 +115,7 @@ def usable_by(r: dict, username: str, admin: bool = False) -> bool:
 
 
 def upsert(path: Path, r: dict) -> dict:
+    """Create or replace a regex (by id) – keeps 'created', sets 'updated'. Returns the stored regex."""
     with LOCK:
         items = load(path)
         old = next((x for x in items if x["id"] == r["id"]), None)
@@ -112,6 +126,7 @@ def upsert(path: Path, r: dict) -> dict:
 
 
 def delete(path: Path, regex_id: str) -> dict | None:
+    """Remove a regex; returns it (None if unknown). Does not check whether rules still use it."""
     with LOCK:
         items = load(path)
         gone = next((x for x in items if x["id"] == regex_id), None)

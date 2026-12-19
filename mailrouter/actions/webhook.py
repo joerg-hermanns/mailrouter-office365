@@ -1,5 +1,9 @@
 """Generic HTTP webhook: sends the mail data as JSON to any system
-(ticketing, Power Automate, n8n, your own backend …)."""
+(ticketing, Power Automate, n8n, your own backend …).
+
+The URL is either given in the rule (https:// only) or a name from Settings → Webhooks. Extra JSON can set
+"method" (POST / PUT / PATCH) and "headers" (an object; the values may contain placeholders).
+"""
 from __future__ import annotations
 
 import requests
@@ -12,6 +16,8 @@ from .teams import resolve_url
 
 @register
 class Webhook:
+    """Send the mail's data (sender, subject, body, link …) plus the rule's rendered 'Message' as one JSON object;
+    any answer other than 2xx makes the action fail."""
     name = "webhook"
     label = "HTTP webhook (JSON)"
     fields = ["webhook_url", "webhook_message"]

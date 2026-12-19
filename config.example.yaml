@@ -23,6 +23,10 @@ mailboxes:
   #   error: Inbox/MailRouter-Errors
   #   unmatched: Inbox/No rule
   #   active: true
+# (The old single key "mailbox: inbox@your-company.com" from early versions is still read.)
+
+# Name of the application in the web UI and in mails, placeholder {appinstance} (usually set under Settings → General)
+# app_name: MailRouter
 
 # Rules – maintained in the web UI.
 # If a rules.xlsx is next to this file on first start, it is imported automatically.
@@ -35,8 +39,11 @@ folders:
   # unmatched: Inbox/No rule            # optional: move mails without a matching rule here
   create_missing: true
 
-poll_interval_seconds: 300
-max_messages_per_run: 200
+poll_interval_seconds: 300               # interval between two runs (web UI: at least 30)
+max_messages_per_run: 200               # per mailbox and run (web UI: 1–5000)
+
+# Sender of the action "send_mail" when the rule sets no "from" (empty = the mailbox the mail arrived in)
+# send_as: noreply@your-company.com
 
 # Mails received before this point are ignored. Empty = from the first start on.
 # process_since: 2026-11-01T00:00:00Z
@@ -47,9 +54,9 @@ max_messages_per_run: 200
 #   none = only mails that arrive after the restart
 # To reprocess the whole inbox use the button "Reprocess inbox" on the dashboard.
 catch_up: all
-catch_up_days: 7
+catch_up_days: 7                        # only used with catch_up: days (1–3650)
 
-state_db: mailrouter_state.sqlite
+state_db: mailrouter_state.sqlite       # processing history (SQLite), relative to this file
 # How many folder levels the folder lists in the web UI show (1–50). Moving into deeper folders always works.
 folder_list_depth: 10
 
@@ -57,12 +64,27 @@ folder_list_depth: 10
 retention_days: 365
 
 logging:
-  file: mailrouter.log
-  level: INFO
+  file: mailrouter.log                  # rotates at 5 MB, 5 old files are kept
+  level: INFO                           # DEBUG, INFO, WARNING, ERROR
 
-# Teams channels by name (can be maintained in the web UI under Settings)
+# Teams channels by name: name -> Workflows webhook URL (https). Rules only use the name.
+# (can be maintained in the web UI under Settings → Notifications)
 teams_webhooks: {}
+#   IT alerts: https://example.invalid/workflows/...
+# Other webhooks by name: name -> https URL (action "webhook")
 webhooks: {}
+#   Ticket system: https://tickets.example.com/api/mail
+
+# E-mail notifications (usually set under Settings → Notifications). Sent via Graph from "sender".
+# notifications:
+#   sender: inbox@your-company.com      # one of the mailboxes above
+#   login_enabled: false                # mail on every login
+#   login_to: [admin@your-company.com]
+#   error_enabled: false                # mail on logged errors
+#   error_to: [admin@your-company.com]
+#   status_enabled: false               # daily status mail
+#   status_to: [admin@your-company.com]
+#   status_time: "07:00"                # HH:MM, container time (TZ)
 # MailRouter Executor instances (Windows service that runs commands, see "Run commands on Windows" in the README).
 # Create the values on the executor with:  python -m executor add-client <name>
 # executors:
@@ -72,11 +94,13 @@ webhooks: {}
 #     secret: ${EXECUTOR_FILESERVER_SECRET}      # put the value into .env
 #     fingerprint: "12:73:78:54:…:0E:78"         # SHA-256 of the executor's TLS certificate
 #     timeout: 120                               # seconds to wait for the command
+#     active: true                               # false = rules skip this executor (maintenance)
 #   workstation-7:
 #     url: https://ws7.example.com
 #     client_id: mailrouter-prod
 #     secret: ${EXECUTOR_WS7_SECRET}
 #     fingerprint: "…"
+# Teams channel (name from teams_webhooks or a URL) that gets a message when a rule's actions fail
 # error_notification_webhook: IT alerts
 
-http_timeout_seconds: 30
+http_timeout_seconds: 30                # timeout of Graph, webhook and Teams requests

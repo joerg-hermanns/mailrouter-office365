@@ -237,3 +237,62 @@ def test_backup_restore_refuses_zip_bombs(app, admin):
 def test_log_lines_parameter(app, admin):
     assert admin.get("/api/logs?lines=abc").status_code == 200
     assert admin.get("/api/logs?lines=999999999999").status_code == 200
+
+
+def test_messagerouter_markup_defused_in_placeholder_values():
+    from mailrouter.actions.messagerouter import defuse_markup
+    from mailrouter.templating import render
+    out = render("Alarm: {subject}", {"subject": "**fake** [red]x[/red]\n# head"}, escape=defuse_markup)
+    assert "**" not in out and "[red]" not in out and "\n# " not in out
+    assert out.replace("\u200b", "") == "Alarm: **fake** [red]x[/red]\n# head"
+
+
+def test_graph_retry_after_seconds_date_and_cap():
+    from email.utils import format_datetime
+    from datetime import datetime, timedelta, timezone
+    from mailrouter.graph import MAX_RETRY_WAIT, retry_after
+
+    class R:
+        def __init__(self, v):
+            self.headers = {"Retry-After": v} if v is not None else {}
+    assert retry_after(R("7"), 0) == 7
+    assert retry_after(R(None), 3) == 8
+    assert retry_after(R("99999"), 0) == MAX_RETRY_WAIT
+    assert retry_after(R("garbage"), 1) == 2
+    later = format_datetime(datetime.now(timezone.utc) + timedelta(seconds=30), usegmt=True)
+    assert 20 <= retry_after(R(later), 0) <= 30
+
+
+def test_prtg_push_error_does_not_keep_token():
+    from mailrouter.monitoring import Pusher
+
+    class Http:
+        def post(self, url, **kw):
+            raise RuntimeError(f"connection failed for url: {url}")
+    p = Pusher()
+    s = {"push_url": "https://prtg.example/SECRETTOKEN123", "push_interval": 60, "push_verify_tls": True}
+    with pytest.raises(RuntimeError):
+        p.push(Http(), s, {})
+    assert "SECRETTOKEN123" not in p.last_error
+
+
+def test_proxy_hops_not_a_number(monkeypatch):
+    from mailrouter.web.proxy import TrustedProxyMiddleware
+    monkeypatch.setenv("MAILROUTER_PROXY_HOPS", "two")
+    assert TrustedProxyMiddleware(lambda e, s: [], trusted="none").hops == 1
+
+
+def test_requeue_redirect_and_unknown_id(app, admin):
+    r = admin.post("/messages/m-a/requeue", data={"_csrf": admin.csrf},
+                   headers={"Referer": "https://evil.example/phish"})
+    assert r.status_code == 302 and "evil.example" not in r.headers["Location"]
+    r = admin.post("/messages/m-a/requeue", data={"_csrf": admin.csrf},
+                   headers={"Referer": "http://localhost/messages?status=failed"})
+    assert r.headers["Location"].endswith("/messages?status=failed")
+    assert admin.post("/messages/unknown/requeue", data={"_csrf": admin.csrf}).status_code == 404
+
+
+def test_bad_page_number_is_no_server_error(app, admin):
+    assert admin.get("/messages?page=abc").status_code == 200
+    assert admin.get("/logs/data?lines=x").status_code in (200, 404)
+

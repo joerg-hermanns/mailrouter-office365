@@ -11,7 +11,11 @@ reminders.CUSTOMER_PLACEHOLDERS) – filled from the customer of the list whose 
 Who may pick a customer from the list: all users, or only the chosen users (administrators always).
 
 A reminder stores the customer *name* as text (it can also be typed in freely), so deleting a customer from the list
-never changes reminders. Renaming can optionally update the reminders that use the old name.
+never changes reminders. Renaming can optionally update the reminders that use the old name
+(upsert() returns the old name, the web UI then calls reminders.rename_customer()). When a reminder mail is sent,
+reminders.with_customer() looks the name up here with find().
+
+Shares reminders.LOCK for writing, like the other reminder lists.
 """
 from __future__ import annotations
 
@@ -35,6 +39,7 @@ CONTACT_FIELDS = {"last_name": "Last name", "first_name": "First name", "positio
 
 
 def customers_path(config) -> Path:
+    """customers.json next to the rules file of the configuration."""
     return Path(config.rules_file).parent / FILE_NAME
 
 
@@ -42,6 +47,8 @@ VISIBILITY = {"all": "all users", "users": "only chosen users"}
 
 
 def normalize(raw: dict) -> dict:
+    """A customer from the file or the form in its stored shape: whitespace collapsed, lengths cut, unknown visibility
+    -> "all", "users" only kept for visibility "users" (also accepted as text separated by , or ;)."""
     vis = str(raw.get("visibility") or "all").strip().lower()
     vis = vis if vis in VISIBILITY else "all"
     users = raw.get("users") or []
@@ -64,6 +71,8 @@ def usable_by(c: dict, username: str, admin: bool = False) -> bool:
 
 
 def validate(c: dict, others: list[dict]) -> list[str]:
+    """Problems as messages for the form (empty = valid). Names must be unique (case-insensitive), because reminders
+    refer to the customer by name."""
     problems = []
     if not c.get("name"):
         problems.append("the customer needs a name")
@@ -75,6 +84,7 @@ def validate(c: dict, others: list[dict]) -> list[str]:
 
 
 def load(path: Path) -> list[dict]:
+    """All customers, normalized and sorted by name; [] if the file does not exist."""
     if not path.exists():
         return []
     raw = json.loads(path.read_text(encoding="utf-8") or "{}")
@@ -82,6 +92,7 @@ def load(path: Path) -> list[dict]:
 
 
 def save(path: Path, customers: list[dict]) -> None:
+    """Write the file atomically (temp file + os.replace). Not locked itself – upsert() / delete() hold LOCK."""
     out = {"version": 1, "customers": [normalize(c) for c in customers]}
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".customers-", suffix=".json")
@@ -110,6 +121,7 @@ def find(path: Path, name: str | None) -> dict | None:
 
 
 def delete(path: Path, customer_id: str) -> dict | None:
+    """Remove a customer; returns it (None if unknown). Reminders keep the name as free text."""
     with LOCK:
         items = load(path)
         gone = next((x for x in items if x["id"] == customer_id), None)

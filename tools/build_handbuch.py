@@ -1,11 +1,19 @@
 """Build the German user guide docs/Benutzerhandbuch.docx from docs/handbuch/Benutzerhandbuch.md.
 
 Markdown -> HTML (python-markdown) -> Microsoft Word (COM via PowerShell): embeds the pictures, inserts the table
-of contents and page numbers, saves as .docx. Needs Windows with Microsoft Word installed.
+of contents and page numbers, saves as .docx. Needs Windows with Microsoft Word installed (Word.Application COM
+object, started invisibly) and Windows PowerShell; the pictures come from docs/handbuch/img/ (taken with
+tools/handbuch_screenshots.py).
 
-    .venv/Scripts/python tools/build_handbuch.py [--pdf out.pdf]
+    .venv/Scripts/python tools/build_handbuch.py [--pdf out.pdf] [--out other.docx]
 
---pdf additionally exports a PDF (to check the layout).
+Writes docs/Benutzerhandbuch.docx (or --out; an existing file is replaced). --pdf additionally exports a PDF (to
+check the layout). Temporary HTML and PowerShell files live in a temp directory that is removed afterwards.
+
+Markdown conventions of the source: the first line is the title; a paragraph "[[TOC]]" becomes the table of contents;
+a picture alone in a paragraph becomes a numbered figure with its alt text as caption, ![alt](img/x.jpg "width=300")
+limits its width to 300 pt. Every chapter (#) and section (##) starts on a new page. The version on the title page
+is read from mailrouter/__init__.py.
 """
 from __future__ import annotations
 
@@ -28,6 +36,7 @@ IMG = ROOT / "docs" / "handbuch" / "img"
 OUT = ROOT / "docs" / "Benutzerhandbuch.docx"
 TEXT_W, MAX_PIC_H = 471, 520      # pt: text width of the page (A4, margins 62 pt), highest picture
 
+# Word imports these styles with the HTML (it understands only simple CSS, so sizes are in pt)
 CSS = """
 body { font-family: Calibri, sans-serif; font-size: 11pt; color: #1d2733; line-height: 1.25; }
 p { margin: 3pt 0 6pt 0; }
@@ -51,6 +60,10 @@ p.subtitle { font-size: 14pt; color: #5a6b7d; margin: 0 0 4pt 0; }
 p.tochead { font-size: 20pt; color: #1f4e79; page-break-before: always; margin: 0 0 10pt 0; }
 """
 
+# PowerShell script that drives Word: open the HTML, A4 page, embed the linked pictures (BreakLink – otherwise the
+# .docx only points to the temp files), frame the pictures, keep headings/pictures with what follows, repeat table
+# headers, replace [[TOC]] with a real table of contents, page numbers in the footer, save as .docx (16) / PDF (17).
+# The numbers are Word constants (View.Type 3 = print layout, Information(12) = inside a table, style ids -1/-20/-21).
 PS = r"""
 param([string]$html, [string]$docx, [string]$pdf)
 $ErrorActionPreference = 'Stop'
@@ -109,6 +122,7 @@ try {
 
 
 def version() -> str:
+    """__version__ of mailrouter/__init__.py (read as text – the package is not imported)."""
     m = re.search(r'__version__\s*=\s*"([^"]+)"', (ROOT / "mailrouter" / "__init__.py").read_text(encoding="utf-8"))
     return m.group(1) if m else "?"
 
@@ -118,7 +132,7 @@ def picture_size(path: Path) -> tuple[int, int]:
     data = path.read_bytes()
     if data[:8] == b"\x89PNG\r\n\x1a\n":
         return struct.unpack(">II", data[16:24])
-    i = 2
+    i = 2                               # JPEG: walk the segments up to the start-of-frame (SOF0/1/2) with the size
     while i < len(data):
         marker, size = data[i + 1], struct.unpack(">H", data[i + 2:i + 4])[0]
         if marker in (0xC0, 0xC1, 0xC2):
@@ -137,6 +151,8 @@ def symbol(m: re.Match) -> str:
 
 
 def to_html(md_text: str) -> str:
+    """The complete HTML page Word opens: title page, figures with captions, page breaks, UI symbols in a font
+    that has them."""
     lines = md_text.splitlines()
     title = lines[0].lstrip("# ").strip()          # first line: the title of the document
     body = markdown.markdown("\n".join(lines[1:]), extensions=["tables", "sane_lists"])
@@ -155,6 +171,7 @@ def to_html(md_text: str) -> str:
         h = w * ph / pw
         if h > MAX_PIC_H:
             w, h = w * MAX_PIC_H / h, MAX_PIC_H
+        # width/height in CSS px (1 pt = 1/0.75 px) and both set, so Word does not distort the picture
         return (f'<p class="figure"><img src="{path.as_uri()}" width="{round(w / .75)}" height="{round(h / .75)}" '
                 f'alt="{html.escape(alt)}"></p>'
                 f'<p class="caption">Abbildung {n}: {html.escape(alt)}</p>')
@@ -174,6 +191,7 @@ def to_html(md_text: str) -> str:
 
 
 def main() -> None:
+    """Command line: build the HTML, run the PowerShell/Word script on it, report the written file."""
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--pdf", help="also export a PDF to this path")
     ap.add_argument("--out", default=str(OUT), help="target .docx (default: %(default)s)")
@@ -183,7 +201,7 @@ def main() -> None:
         page = Path(tmp) / "handbuch.html"
         page.write_text(to_html(SRC.read_text(encoding="utf-8")), encoding="utf-8")
         script = Path(tmp) / "build.ps1"
-        script.write_text(PS, encoding="utf-8-sig")
+        script.write_text(PS, encoding="utf-8-sig")     # with BOM – Windows PowerShell 5.1 reads it as UTF-8 then
         out.unlink(missing_ok=True)
         cmd = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script),
                "-html", str(page), "-docx", str(out), "-pdf", str(Path(a.pdf).resolve()) if a.pdf else ""]

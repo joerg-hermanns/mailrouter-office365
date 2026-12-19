@@ -1,4 +1,7 @@
-"""Kommandozeile.
+"""Command line.
+
+The Docker image runs `serve` (web UI + background worker, see worker.Worker). The other commands are for running
+without the web UI and for diagnostics; they read the same config.yaml (-c / --config) and state database.
 
   python -m mailrouter run                 # continuous operation, checks every poll_interval_seconds
   python -m mailrouter run --once          # a single run (for cron / task scheduler)
@@ -28,6 +31,7 @@ log = logging.getLogger("mailrouter")
 
 
 def setup_logging(cfg: Config | None, level: str = "INFO") -> None:
+    """Log to stdout and (if configured) a rotating log file – 5 files of 5 MB; the web UI reads that file."""
     handlers: list[logging.Handler] = [logging.StreamHandler(sys.stdout)]
     if cfg and cfg.log_file:
         handlers.append(RotatingFileHandler(cfg.log_file, maxBytes=5_000_000, backupCount=5, encoding="utf-8"))
@@ -41,6 +45,7 @@ def setup_logging(cfg: Config | None, level: str = "INFO") -> None:
 
 
 def cmd_check_rules(cfg: Config) -> int:
+    """Print the valid rules in order of evaluation and the invalid ones; exit code 1 if any rule is invalid."""
     rs = load_rules(cfg.rules_file, get_actions(), known_mailboxes=[m.address for m in cfg.mailboxes])
     print(f"{len(rs.rules)} valid active rules (in order of evaluation):")
     for r in rs.rules:
@@ -57,6 +62,8 @@ def cmd_check_rules(cfg: Config) -> int:
 
 
 def cmd_test_rule(cfg: Config, sender: str, subject: str, body: str) -> int:
+    """Which rule would match a made-up mail? No mailbox is given, so the rules of every mailbox are tried
+    (mailbox=None); time window, tab and attachments see an empty test mail. Exit code 0 = a rule matches."""
     rs = load_rules(cfg.rules_file, get_actions())
     mail = MailView(id="test", sender=sender.lower(), sender_name="", subject=subject, body=body,
                     received="", raw={})
@@ -70,6 +77,8 @@ def cmd_test_rule(cfg: Config, sender: str, subject: str, body: str) -> int:
 
 
 def cmd_run(cfg: Config, once: bool, dry_run: bool) -> int:
+    """Process the mailboxes without the web UI: once (exit code 2 if a mail failed) or in a loop every
+    poll_interval_seconds until SIGINT/SIGTERM. Reminders, clean-up and monitoring only run in `serve`."""
     from .graph import GraphClient
     from .processor import Processor
     from .state import StateStore
@@ -110,7 +119,11 @@ def cmd_run(cfg: Config, once: bool, dry_run: bool) -> int:
 
 
 def _migrate_rules(cfg: Config) -> None:
-    """On first start with rules.json, import an existing rules.xlsx/.csv; migrate old German rule files."""
+    """On first start with rules.json, import an existing rules.xlsx/.csv; migrate old German rule files.
+
+    Runs the one-time migrations of rules.json in order (each does nothing if the file is already new enough):
+    German format -> English, one mailbox per rule, numbers per mailbox, texts per action. Without any rules file an
+    empty rules.json is created."""
     from .rules import migrate_action_texts, migrate_file, migrate_mailboxes, migrate_numbering, read_table_entries, save_entries
     if cfg.rules_file.suffix.lower() != ".json":
         return
@@ -137,6 +150,9 @@ def _migrate_rules(cfg: Config) -> None:
 
 
 def cmd_serve(config_path: str, host: str, port: int) -> int:
+    """Web UI (waitress) plus the background worker. If the configuration is broken, the web UI still starts and
+    shows the error, so it can be fixed in the browser. SIGTERM (docker stop) stops the worker and sends waiting
+    error mails before exiting."""
     from waitress import serve
     from .web import create_app
     from .worker import Worker
@@ -174,6 +190,7 @@ def cmd_serve(config_path: str, host: str, port: int) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Parse the arguments and run the command; returns the exit code."""
     ap = argparse.ArgumentParser(prog="mailrouter", description="Rule-based processing of Office 365 mailboxes")
     ap.add_argument("-c", "--config", default="config.yaml")
     sub = ap.add_subparsers(dest="cmd", required=True)

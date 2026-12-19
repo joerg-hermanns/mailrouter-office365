@@ -3,6 +3,9 @@
 Log messages – and the subjects, names and folders they contain – may hold characters such as 🗑, ✓, ⚠, “ ”, – or →.
 PlainFormatter writes them as plain text: known symbols become ASCII (– -> -, → -> ->, … -> ..., “” -> ", ✓ -> OK),
 any other symbol or emoji is left out. Letters of all languages (ä, ö, ü, é …) stay as they are.
+
+Installed for every log handler (stdout and the log file) by __main__.setup_logging. Only the log output is
+changed – the messages shown in the web UI (e.g. RunStats.details) keep their symbols.
 """
 from __future__ import annotations
 

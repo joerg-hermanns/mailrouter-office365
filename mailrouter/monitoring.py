@@ -4,9 +4,15 @@
 * Push:  the worker POSTs the same JSON to a PRTG "HTTP Push Data Advanced" sensor
          (http(s)://<probe>:5050/<sensor token>) at a set interval.
 
-Both deliver the PRTG format {"prtg": {"result": [channels…], "text": "…"}}. The channel "Health" is 0 = OK,
+Both deliver the PRTG format {"prtg": {"result": [channels…], "text": "0"}}. The channel "Health" is 0 = OK,
 1 = warning, 2 = error, with limits so the sensor turns yellow / red by itself (PRTG takes the limits over when a
-channel is created). Settings live in settings.json under "monitoring".
+channel is created). The sensor message ("text") is only that state – the reasons are listed by /api/health
+(health_json), the dashboard and the log. Settings live in settings.json under "monitoring".
+
+Flow: the web route / the worker call collect() -> Metrics (cached CACHE_SECONDS, reading the log file and the
+state database is not free) -> prtg_json / prtg_xml / health_json. The figures of the last 24 hours come from
+status_report.collect(), the same source as the daily status mail. ExecutorWatch (executor reachability) runs in
+its own worker thread; its snapshot arrives here via the WorkerStatus.
 """
 from __future__ import annotations
 
@@ -66,12 +72,14 @@ def settings(overrides: dict) -> dict:
 
 
 def new_token() -> str:
+    """A random token for the pull URL (?token=…) – created on the settings page."""
     return secrets.token_urlsafe(24)
 
 
 # ------------------------------------------------------------ executor watch
 @dataclass
 class ExecutorHealth:
+    """Reachability of one executor as seen by ExecutorWatch."""
     name: str
     url: str = ""
     failures: int = 0                     # failed checks in a row
@@ -94,7 +102,9 @@ class ExecutorWatch:
         self._state: dict[str, ExecutorHealth] = {}
 
     def check(self, executors: dict, threshold: int, now: datetime | None = None) -> None:
-        if self._ping is None:
+        """Ping every active executor once and update its health. The lock is only held while updating the state,
+        not during the (possibly slow) ping, so snapshot() never waits for the network."""
+        if self._ping is None:                # injected in tests; imported late to avoid an import cycle
             from .actions.executor import ping
             self._ping = ping
         active = {n: t for n, t in (executors or {}).items() if getattr(t, "active", True)}
@@ -129,12 +139,14 @@ class ExecutorWatch:
                               name, h.failures, error)
 
     def snapshot(self) -> list[ExecutorHealth]:
+        """Copies of the current health entries (safe to read in another thread)."""
         with self._lock:
             return [ExecutorHealth(**h.__dict__) for _, h in sorted(self._state.items())]
 
 
 @dataclass
 class Metrics:
+    """All figures of one check; `problems` make the health ERROR, `warnings` WARNING."""
     health: int = OK
     problems: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
@@ -175,7 +187,9 @@ class Metrics:
 
 def collect(config, store, status=None, config_error: str | None = None, now: datetime | None = None,
             use_cache: bool = True) -> Metrics:
-    """Everything PRTG shows. status = WorkerStatus (None = background service not running)."""
+    """Everything PRTG shows. status = WorkerStatus (None = background service not running).
+    Cached per configuration for CACHE_SECONDS unless use_cache=False; never raises for missing parts – they
+    become warnings."""
     key = str(getattr(config, "settings_file", "") or id(config))
     if use_cache:
         with _cache_lock:
@@ -322,6 +336,7 @@ def _collect(config, store, status, config_error, now: datetime) -> Metrics:
 
 # ---------------------------------------------------------------- PRTG format
 def _ch(name: str, value, unit: str = "Count", **extra) -> dict:
+    """One PRTG channel; floats need "float" / "decimalmode", `extra` are PRTG keys such as limitmaxwarning."""
     c = {"channel": name, "value": value, "unit": unit}
     if isinstance(value, float):
         c["float"] = 1
@@ -331,6 +346,8 @@ def _ch(name: str, value, unit: str = "Count", **extra) -> dict:
 
 
 def channels(m: Metrics, poll_seconds: int = 300) -> list[dict]:
+    """The PRTG channels. Names must stay stable – PRTG identifies existing channels by name. The limits are
+    only applied by PRTG when a channel is created."""
     age_limit = max(3 * poll_seconds, poll_seconds + 600)
     return [
         _ch("Health", m.health, "Custom", customunit="0=OK 1=Warn 2=Err", limitmode=1, limitmaxwarning=0,
@@ -366,10 +383,12 @@ def channels(m: Metrics, poll_seconds: int = 300) -> list[dict]:
 
 
 def prtg_json(m: Metrics, poll_seconds: int = 300) -> dict:
+    """Answer for "HTTP Data Advanced" (pull) and the push sensor."""
     return {"prtg": {"result": channels(m, poll_seconds), "text": m.text}}
 
 
 def prtg_xml(m: Metrics, poll_seconds: int = 300) -> str:
+    """The same as XML (&format=xml) – PRTG expects CamelCase tags there, hence the renaming."""
     parts = ['<?xml version="1.0" encoding="UTF-8"?>', "<prtg>"]
     for c in channels(m, poll_seconds):
         parts.append("  <result>")
@@ -403,6 +422,7 @@ class Pusher:
         self.last_error: str | None = None
 
     def due(self, s: dict) -> bool:
+        """Is pushing switched on and the interval since the last attempt over?"""
         return bool(s["push_enabled"] and s["push_url"]) and time.monotonic() >= self.next_at
 
     def push(self, http, s: dict, payload: dict, timeout: int = 15) -> None:
@@ -416,9 +436,14 @@ class Pusher:
                 raise RuntimeError(f"HTTP {resp.status_code}: {(resp.text or '')[:200]}")
         except Exception as exc:
             first = self.last_error is None
-            self.last_error = str(exc)[:300]
+            # the error text of requests may contain the push URL – and with it the sensor token: mask it
+            text = str(exc).replace(s["push_url"], _safe(s["push_url"]))
+            token = s["push_url"].rstrip("/").rpartition("/")[2]
+            if token:
+                text = text.replace(token, "…")
+            self.last_error = text[:300]
             if first:          # log once per failure streak, not every minute
-                log.warning("PRTG push to %s failed: %s", _safe(s["push_url"]), exc)
+                log.warning("PRTG push to %s failed: %s", _safe(s["push_url"]), self.last_error)
             raise
         if self.last_error:
             log.info("PRTG push works again (%s)", _safe(s["push_url"]))
@@ -433,4 +458,5 @@ def _safe(url: str) -> str:
 
 
 def mask(url: str) -> str:
+    """The push URL for display on the settings page, without the sensor token."""
     return _safe(url) if url else ""

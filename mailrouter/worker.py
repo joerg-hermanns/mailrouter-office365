@@ -1,4 +1,23 @@
-"""Background worker: runs mailbox processing at an interval, controllable from the web UI."""
+"""Background worker: runs mailbox processing at an interval, controllable from the web UI.
+
+Created by `python -m mailrouter serve` (__main__.cmd_serve) and handed to the Flask app (web.create_app), which
+calls its methods from request threads (buttons: run now, dry run, pause, reprocess inbox, clean-up, test mails …).
+
+Threads
+-------
+- "mailrouter-worker" (_loop): every few seconds it looks at what is due – button requests (_pending,
+  _pending_cleanup), the scheduled folder clean-up, reminders and the status mail, a mailbox run every
+  poll_interval_seconds, the PRTG push and the daily system checks. A button sets _wake so it reacts at once.
+- "executor-watch" (_exec_loop): pings the executors and checks the Message Router.
+- "system-checks": a short-lived thread per daily check (client secret expiry, update check).
+
+Locking: self._lock makes sure only one thing touches the mailboxes at a time – a run, a clean-up, the reminder
+service, or the diagnostics (inspect / simulate / requeue) started from the web UI. SQLite connections are not
+shared between threads: the extra threads open their own StateStore.
+
+Settings changed in the web UI apply without a restart: run_now() / run_cleanup() reload the configuration first,
+and the processor reads the rules again at the start of every run.
+"""
 from __future__ import annotations
 
 import logging
@@ -30,19 +49,21 @@ def _now() -> datetime:
 
 @dataclass
 class RunRecord:
+    """One run as shown on the dashboard (the last 20 are kept in memory, every run in the state store's run log)."""
     started: datetime
     finished: datetime | None = None
     dry_run: bool = False
     stats: RunStats | None = None
-    error: str | None = None
-    trigger: str = "schedule"
+    error: str | None = None                  # the run itself failed (not single mails – those are in stats)
+    trigger: str = "schedule"                 # schedule / manual / dry run … (label shown on the dashboard)
 
 
 @dataclass
 class WorkerStatus:
-    running: bool = False
-    busy: bool = False
-    paused: bool = False
+    """What the dashboard and the monitoring (PRTG) show about the background service."""
+    running: bool = False                     # the worker thread is alive
+    busy: bool = False                        # a mailbox run is in progress
+    paused: bool = False                      # automatic processing paused (stored as meta "paused", survives restarts)
     cleanup_busy: bool = False
     cleanup_started: datetime | None = None
     next_run: datetime | None = None
@@ -52,6 +73,8 @@ class WorkerStatus:
 
 
 class Worker:
+    """The background service: owns the configuration, the Graph client, the state store and the processor."""
+
     def __init__(self, config_path: str | Path):
         self.config_path = Path(config_path)
         self.config = Config.load(self.config_path)
@@ -61,10 +84,11 @@ class Worker:
         self.processor = Processor(self.config, self.graph, self.store)
         self.status = WorkerStatus(paused=self.store.get_meta("paused") == "1")
         self._lock = threading.Lock()          # only one run at a time
-        self._wake = threading.Event()
+        self._wake = threading.Event()         # set by buttons: the loop reacts at once instead of after its wait
         self._stop = threading.Event()
+        # requested run: (trigger label, dry_run, mailboxes for a dry-run full scan) – set by trigger()
         self._pending: tuple[str, bool] | None = None
-        self._pending_cleanup: tuple[bool, str | None] | None = None
+        self._pending_cleanup: tuple[bool, str | None] | None = None   # (dry_run, entry id) – trigger_cleanup()
         self._thread: threading.Thread | None = None
         self._next_reminder_check = 0.0
         self.pusher = mon.Pusher()
@@ -78,6 +102,7 @@ class Worker:
 
     # -------------------------------------------------------------- control
     def start(self) -> None:
+        """Apply the restart policy (how far back to catch up) and start the worker and executor-watch threads."""
         if self.config.reprocess_inbox_on_start:
             log.warning("The option 'reprocess the whole source folder on start' was removed in 2.6 – use the button "
                         "'Reprocess inbox' on the dashboard instead. Nothing is reprocessed automatically.")
@@ -88,6 +113,7 @@ class Worker:
         threading.Thread(target=self._exec_loop, name="executor-watch", daemon=True).start()
 
     def stop(self) -> None:
+        """Ask both threads to end (a run in progress is finished first)."""
         self._stop.set()
         self._wake.set()
         self._exec_wake.set()
@@ -170,13 +196,15 @@ class Worker:
         self._wake.set()
 
     def trigger(self, dry_run: bool = False, full_scan: list[str] | None = None) -> None:
-        """Start a run right away (in the worker thread). full_scan = mailboxes to reprocess completely."""
+        """Start a run right away (in the worker thread). full_scan = mailboxes to reprocess completely – only used
+        by a dry run (preview of "Reprocess inbox"); a real full scan is requested with start_full_scan()."""
         label = ("dry run" if dry_run else "manual") + (" – full scan" if full_scan else "")
         self._pending = (label, dry_run, full_scan or [])
         self._wake.set()
 
     @property
     def cleaner(self) -> fc.FolderCleaner:
+        """A new FolderCleaner with the current settings (built on every use, so changed settings apply)."""
         return fc.FolderCleaner(self.graph, self.store, fc.cleanup_path(self.config),
                                 [m.address for m in self.config.mailboxes])
 
@@ -186,6 +214,7 @@ class Worker:
         self._wake.set()
 
     def run_cleanup(self, dry_run: bool = False, trigger: str = "manual", entry_id: str | None = None) -> fc.CleanupRun:
+        """Folder clean-up (delete old mails in configured folders) under the lock; entry_id = only that folder."""
         with self._lock:
             self.status.cleanup_busy, self.status.cleanup_started = True, _now()
             try:
@@ -208,6 +237,7 @@ class Worker:
 
     @property
     def reminders(self) -> rm.ReminderService:
+        """A new ReminderService with the current settings and recipient list (built on every use)."""
         rpath = rc.recipients_path(self.config)
         return rm.ReminderService(self.graph, self.store, rm.reminders_path(self.config),
                                   [m.address for m in self.config.mailboxes],
@@ -223,7 +253,7 @@ class Worker:
                 self.reminders.run(datetime.now().astimezone())
         except Exception as exc:
             log.exception("Reminder check failed: %s", exc)
-        self._status_mail_if_due()
+        self._status_mail_if_due()          # piggybacks on the reminder check: once a minute, not while paused
 
     # ------------------------------------------------------- status mail
     def status_report(self, now: datetime | None = None) -> tuple[list[str], str, str, str | None]:
@@ -254,6 +284,7 @@ class Worker:
         return ", ".join(to)
 
     def _status_mail_if_due(self) -> None:
+        """Send the daily status mail if it is due (time and recipients in the notification settings)."""
         now = datetime.now().astimezone()
         try:
             if not sr.is_due(nt.Settings.from_config(self.config), self.store, now):
@@ -265,12 +296,14 @@ class Worker:
 
     # ------------------------------------------------------- PRTG push
     def monitoring_settings(self) -> dict:
+        """Monitoring settings (PRTG push, executor checks) read fresh from the settings overrides file."""
         try:
             return mon.settings(Config.read_overrides(self.config_path))
         except ConfigError:
             return mon.settings({})
 
     def metrics(self, use_cache: bool = True) -> mon.Metrics:
+        """Health figures for monitoring (PRTG push and the monitoring pages) – see monitoring.collect."""
         return mon.collect(self.config, self.store, self.status, use_cache=use_cache)
 
     def push_metrics(self, s: dict | None = None) -> None:
@@ -301,7 +334,9 @@ class Worker:
         self.config = cfg
         self.processor.config = cfg
 
+    # the following wrappers only call the processor under the lock, so they never overlap with a run
     def cleanup(self) -> int:
+        """History clean-up now (retention) – returns the number of removed entries."""
         with self._lock:
             return self.processor.cleanup(force=True) or 0
 
@@ -323,6 +358,11 @@ class Worker:
 
     # ------------------------------------------------------------------ run
     def run_now(self, dry_run: bool = False, trigger: str = "manual", preview_full: list[str] | None = None) -> RunRecord:
+        """One processing run over all mailboxes (see processor.Processor.run_once) under the lock.
+
+        Reloads the settings first (invalid settings: the previous ones stay), switches the processor into dry-run
+        mode for this run only and always switches it back. Records the run for the dashboard (history, run log with
+        duration and Graph throttling). Never raises – a failure is stored in RunRecord.error."""
         rec = RunRecord(started=_now(), dry_run=dry_run, trigger=trigger)
         throttled_before, t0 = throttle_count(), time.monotonic()
         with self._lock:
@@ -356,10 +396,13 @@ class Worker:
         return rec
 
     def _loop(self) -> None:
+        """Main loop of the worker thread (see the module doc). Order per pass: requested clean-up, scheduled
+        clean-up and reminders (not while paused), requested or scheduled run, PRTG push, system checks, wait."""
         self.status.running = True
         log.info("Worker started for %s", ", ".join(m.address for m in self.config.active_mailboxes))
-        next_at = time.monotonic()
+        next_at = time.monotonic()                     # monotonic clock: not affected by clock / DST changes
         while not self._stop.is_set():
+            # take the requests and clear them – a button pressed meanwhile is seen in the next pass
             pending, self._pending = self._pending, None
             pending_cleanup, self._pending_cleanup = self._pending_cleanup, None
             if pending_cleanup:
@@ -369,7 +412,7 @@ class Worker:
             if not self.status.paused:
                 self._cleanup_if_due()
                 self._reminders_if_due()
-            if pending:
+            if pending:                                # a button run does not move the schedule
                 self.run_now(dry_run=pending[1], trigger=pending[0], preview_full=pending[2])
             elif not self.status.paused and time.monotonic() >= next_at:
                 self.run_now(trigger="schedule")
@@ -381,6 +424,7 @@ class Worker:
             else:
                 wait = max(0.0, next_at - time.monotonic())
                 self.status.next_run = datetime.fromtimestamp(time.time() + wait, timezone.utc)
+            # wake up at least every 5 s: reminders, push and system checks have their own schedules
             self._wake.wait(timeout=min(5.0, max(0.5, next_at - time.monotonic())) if not self.status.paused else 5.0)
             self._wake.clear()
         self.status.running = False

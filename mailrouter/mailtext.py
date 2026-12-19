@@ -1,5 +1,9 @@
 """Subject and text of a mail file (.eml) – as close as possible to what MailRouter gets from Graph (the text version
-of the body), so a search regex can be tried on an original mail in the rule form."""
+of the body), so a search regex can be tried on an original mail in the rule form.
+
+Only used by the web UI (rule form: a mail file dropped onto the search regex test, see mail_file_text). Supports
+.eml (MIME), Outlook .msg (OLE compound file, via olefile) and plain text. The file is only read, never stored.
+The HTML-to-text conversion is an approximation of Graph's text body – line breaks may differ slightly."""
 from __future__ import annotations
 
 import html
@@ -13,6 +17,8 @@ _SKIP = {"script", "style", "head", "title"}
 
 
 class _Text(HTMLParser):
+    """Collects the text of an HTML body: block tags -> line break, table cells -> tab, script/style/head skipped."""
+
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.parts: list[str] = []
@@ -77,7 +83,10 @@ def eml_subject_and_text(data: bytes) -> dict:
 
 
 def _msg_prop(ole, prop: str) -> str:
-    """A string property of an Outlook .msg (unicode 001F, else 8-bit 001E)."""
+    """A string property of an Outlook .msg (unicode 001F, else 8-bit 001E).
+
+    prop is the MAPI property tag in hex: 0037 subject, 0C1A sender name, 0C1F sender address, 5D01 sender SMTP
+    address, 1000 plain-text body; 1013 (binary 0102) is the HTML body, read in msg_subject_and_text."""
     for suffix, enc in (("001F", "utf-16-le"), ("001E", "cp1252")):
         name = f"__substg1.0_{prop}{suffix}"
         if ole.exists(name):
@@ -95,6 +104,7 @@ def msg_subject_and_text(data: bytes) -> dict:
         text, source = _msg_prop(ole, "1000"), "text/plain"
         if not text.strip() and ole.exists("__substg1.0_10130102"):
             raw = ole.openstream("__substg1.0_10130102").read()
+            # the HTML body is stored as bytes – charset from its <meta> tag (else UTF-8), cp1252 as last resort
             m = re.search(rb'charset=["\']?([\w-]+)', raw[:4000], re.IGNORECASE)
             try:
                 content = raw.decode(m.group(1).decode() if m else "utf-8")
@@ -108,6 +118,7 @@ def msg_subject_and_text(data: bytes) -> dict:
             "sender": sender}
 
 
+# content sniffing for files without .eml extension: a header line "Name: value" and well-known mail header names
 _HEADER_LINE = re.compile(rb"^[A-Za-z][A-Za-z0-9-]*:[ \t]", re.MULTILINE)
 _MAIL_HEADERS = (b"from:", b"subject:", b"date:", b"message-id:", b"mime-version:", b"received:", b"to:",
                  b"return-path:", b"content-type:")

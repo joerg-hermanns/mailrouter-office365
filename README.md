@@ -26,6 +26,7 @@ new mail ──► first matching rule of its mailbox (sender + keywords, by rul
 
 ## Contents
 
+- [Quick start](#quick-start)
 - [Installation on Ubuntu with Docker](#installation-on-ubuntu-with-docker)
   - [1. Install Docker (if not yet installed)](#1-install-docker-if-not-yet-installed)
   - [2. Unpack and configure](#2-unpack-and-configure)
@@ -55,8 +56,25 @@ new mail ──► first matching rule of its mailbox (sender + keywords, by rul
 - [E-mail notifications (logins, errors, daily status)](#e-mail-notifications-logins-errors-daily-status)
 - [Monitoring with PRTG](#monitoring-with-prtg)
 - [Backup and restore](#backup-and-restore)
+- [Configuration reference](#configuration-reference)
+  - [Environment variables (`.env`)](#environment-variables-env)
+  - [config.yaml](#configyaml)
+  - [Data files (`data/`)](#data-files-data)
+  - [HTTP endpoints](#http-endpoints)
 - [Behaviour in detail](#behaviour-in-detail)
 - [Without Docker / command line](#without-docker--command-line)
+
+## Quick start
+
+1. Register an app in Entra ID with `Mail.ReadWrite` and `Mail.Send` for your mailboxes – see
+   [App registration](#app-registration-entra-id).
+2. `cp .env.example .env` and fill in tenant ID, client ID, client secret and a web password.
+3. `mkdir -p data && cp config.example.yaml data/config.yaml` and enter your mailbox(es) under `mailboxes:`.
+4. `docker network create backend` (once – see the note below), then `docker compose up -d --build`.
+5. Open **http://localhost:8080**, log in with `MAILROUTER_WEB_USER` / `MAILROUTER_WEB_PASSWORD`, check
+   *Settings → Test connection* and create your first rule under *Mail-Rules → Rules*.
+
+Details follow below; every setting is listed in the [Configuration reference](#configuration-reference).
 
 ## Installation on Ubuntu with Docker
 
@@ -80,11 +98,20 @@ cp rules.xlsx data/                           # optional: use the example rules
 ### 3. Start
 
 ```bash
+docker network create backend                 # once – the compose file uses this existing network
 docker compose up -d --build
 docker compose logs -f                        # watch the start
 ```
 
-The UI then runs at **http://localhost:8080** (user and password from `.env`). All data lives in `./data`: `config.yaml`, `rules.json`, `settings.json`, `folder_cleanup.json`, `users.json`, `access.txt`, the state database, the log and the backups. Backing up this folder is enough.
+`docker-compose.yml` attaches the container to an **external Docker network `backend`** (handy to share it with a
+reverse proxy container). It must exist before the start – create it once as above, or remove the `networks:` lines
+from `docker-compose.yml` if you don't need it.
+
+The UI then runs at **http://localhost:8080** (user and password from `.env`; if no password is set, a temporary
+one is written to the log at every start). If `data/config.yaml` is missing, the container creates it from
+`config.example.yaml` at the first start. The container runs as the unprivileged user `mailrouter` (UID 1000) and
+has a Docker health check on `/healthz`. All data lives in `./data` – see [Data files](#data-files-data). Backing up
+this folder (plus `.env`) is enough.
 
 At every start the log shows the version and when the image was built, e.g.
 `MailRouter 3.11.0 (build 2026-12-09 21:10 UTC, Python 3.12.7) – starting` – handy to check that an update is
@@ -96,21 +123,21 @@ build date is written by `docker compose up -d --build`; started from a source c
 - An old `mailbox:` in `config.yaml` keeps working.
 - The state database is migrated on start.
 - A `rules.json` from an earlier (German) version is converted to the English format once; a backup is kept in `data/backups/`.
-- Since 2.3 every rule has exactly one mailbox. On start, rules from earlier versions are rewritten once so that nothing changes: a rule with several mailboxes – or none, which meant "all" before 2.1 – becomes one rule per mailbox, named "Rule name (mailbox)". The log lists them; delete the copies you don't need.
+- Since 2.3 every rule has exactly one mailbox. On start, rules from earlier versions are rewritten once so that nothing changes: a rule with several mailboxes – or none, which meant "all" before 2.1 – becomes one rule per mailbox, named "Rule name (mailbox)". The log lists them; delete the copies you don't need. Since 3.35 "no mailbox = all mailboxes" only applies to rule files from before 3.2; a current rule without a mailbox stays without one and is skipped.
 
 ### Access from the network / HTTPS
 
-By default the port is only reachable on the server itself (`127.0.0.1:8080`). For access from other machines:
+The supplied `docker-compose.yml` publishes the port on all interfaces (`"8080:8080"`), i.e. the UI is reachable from the whole LAN via **plain HTTP**. Decide which way you want it:
 
-- **With HTTPS (recommended):** put a reverse proxy in front. The session cookie gets the Secure flag automatically whenever the page is opened via HTTPS (`MAILROUTER_COOKIE_SECURE=1` forces it, `0` switches it off). Example with Caddy, which obtains the certificate automatically:
+- **With HTTPS (recommended):** put a reverse proxy in front and change the port line in `docker-compose.yml` to `"127.0.0.1:8080:8080"`, so the port is only reachable on the server itself. The session cookie gets the Secure flag automatically whenever the page is opened via HTTPS (`MAILROUTER_COOKIE_SECURE=1` forces it, `0` switches it off). Example with Caddy, which obtains the certificate automatically:
   ```
   mailrouter.your-company.com {
       reverse_proxy 127.0.0.1:8080
   }
   ```
-- **Internal LAN only:** change the port line in `docker-compose.yml` to `"8080:8080"`.
+- **Internal LAN only, without HTTPS:** keep `"8080:8080"`.
 
-**Client IP behind the proxy:** the log (logins, failed logins) and the login lock-out use the client address from the proxy's `X-Forwarded-For` header (or `X-Real-IP`). This header is only accepted from trusted proxies – by default loopback and the Docker networks (`172.16.0.0/12`), i.e. a proxy on the Docker host or in another container. From anyone else it is ignored, so clients cannot fake their address. **Set the exact address of your proxy** (`MAILROUTER_TRUSTED_PROXIES=172.20.0.5`, or `none` without a proxy): with the default, a client that reaches the published port directly also comes from a Docker address (172.x.0.1) and could claim any IP – the access list would then not protect anything. A user name is locked after 30 failed logins in 10 minutes regardless of the IP. If the log still shows the proxy's address, set its IP or network in `.env`, e.g. `MAILROUTER_TRUSTED_PROXIES=192.168.10.5` (several separated by commas; `none` switches it off). With two proxies in a row (e.g. CDN + local proxy) also set `MAILROUTER_PROXY_HOPS=2`. nginx needs `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` – Caddy and Traefik send the header by default.
+**Client IP behind the proxy:** the log (logins, failed logins) and the login lock-out use the client address from the proxy's `X-Forwarded-For` header (or `X-Real-IP`). This header is only accepted from trusted proxies – by default loopback and the Docker networks (`172.16.0.0/12`), i.e. a proxy on the Docker host or in another container. From anyone else it is ignored, so clients cannot fake their address. **Set the exact address of your proxy** (`MAILROUTER_TRUSTED_PROXIES=172.20.0.5`, or `none` without a proxy): with the default, a client that reaches the published port directly also comes from a Docker address (172.x.0.1) and could claim any IP – the access list would then not protect anything. Failed logins are limited to 10 per client address and 30 per user name (regardless of the IP) within 10 minutes; after that the login is refused for 10 minutes. If the log still shows the proxy's address, set its IP or network in `.env`, e.g. `MAILROUTER_TRUSTED_PROXIES=192.168.10.5` (several separated by commas; `none` switches it off). With two proxies in a row (e.g. CDN + local proxy) also set `MAILROUTER_PROXY_HOPS=2`. nginx needs `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` – Caddy and Traefik send the header by default.
 
 ## Setup in Microsoft 365
 
@@ -183,7 +210,7 @@ The old "Incoming Webhook" connectors (Office 365 connectors) were switched off 
 
 ## Web UI
 
-Side menu on the left (on a phone it opens with ☰): **Dashboard** · **Mail-Rules** (Rules, Processed mails, Inbox check, Regex library, Clean-up) · **Mail-Reminders** (Reminders, Templates, Customers, Mail recipients) · **App-Settings** (Settings, Executors, Logs, Users, Access). Power users see Mail-Rules, Mail-Reminders (without Customers and Mail recipients) and App-Settings → Logs; read-only users the same without Templates.
+Side menu on the left (on a phone it opens with ☰): **Dashboard** · **Mail-Rules** (Rules, Processed mails, Inbox check, Regex library, Clean-up) · **Mail-Reminders** (Reminders, Templates, Customers, Mail recipients) · **App-Settings** (Settings, Logs, Users, Access, Executors). Power users see Mail-Rules (without Regex library and Clean-up), Mail-Reminders (without Customers and Mail recipients) and App-Settings → Logs; read-only users the same without Templates.
 
 | Page | What you do there |
 |---|---|
@@ -191,7 +218,7 @@ Side menu on the left (on a phone it opens with ☰): **Dashboard** · **Mail-Ru
 | **Mail-Rules → Rules** | Rules grouped by mailbox, with a mailbox selection (remembered in the browser), search and a filter for active / disabled / faulty rules and rules without hits. Per rule the hits of the last 30 days, failed ones and the last hit. Create, edit, duplicate, enable/disable and delete rules – each for exactly one mailbox, with the target folders of that mailbox to choose from. Export/import as JSON (the export contains the selected mailboxes). Test a sample mail against the rules of a mailbox (⋯ menu); **▶ Simulate** on the newest real mails; **History** of all changes with restore. |
 | **Mail-Rules → Processed mails** | All processed mails with state, rule, folder and error text, with filters and search. **Process again** (⋯ menu of the row) moves a mail from the error folder back to the inbox. |
 | **Mail-Rules → Inbox check** | The newest mails currently in the source folder – Focused *and* Other – and how MailRouter sees each of them (processed, not yet processed, ignored because received before the start date, …). |
-| **Clean-up** | Per mailbox: folders whose mails are deleted after a chosen age (e.g. *Inbox/Monitoring* after 30 days). Runs daily at a chosen hour; *Preview* only counts, *Run clean-up now* deletes right away – for all folders or one. Grouped by mailbox with mailbox selection, search and a filter (disabled, with errors, permanently, with subfolders, …). |
+| **Mail-Rules → Clean-up** | Per mailbox (administrators only): folders whose mails are deleted after a chosen age (e.g. *Inbox/Monitoring* after 30 days). Runs daily at a chosen hour; *Preview* only counts, *Run clean-up now* deletes right away – for all folders or one. Grouped by mailbox with mailbox selection, search and a filter (disabled, with errors, permanently, with subfolders, …). |
 | **Mail-Reminders → Templates** | The templates every reminder mail is based on (name, subject, text, plain text or Markdown) – a changed template changes the next mail of all its reminders; each template lists the reminders using it. Each owner decides who may use a template – only them, chosen users or all users. See [Reminders](#reminders). |
 | **Mail-Reminders → Mail recipients** | The addresses reminders can be sent to – address, display name (for `{username}`), active, and who may use it (administrators only). See [Reminders](#reminders). |
 | **Mail-Reminders → Customers** | The customer list offered in the reminder form (administrators only; per customer they decide who may pick it – all users or chosen users). See [Reminders](#reminders). |
@@ -204,17 +231,17 @@ Side menu on the left (on a phone it opens with ☰): **Dashboard** · **Mail-Ru
 
 ### Users and roles
 
-The login from `.env` (`MAILROUTER_WEB_USER` / `MAILROUTER_WEB_PASSWORD`) is the **built-in administrator** – it always works and cannot be locked out. Under **Users** administrators create further logins (stored with hashed passwords in `data/users.json`):
+The login from `.env` (`MAILROUTER_WEB_USER` / `MAILROUTER_WEB_PASSWORD`) is the **built-in administrator** – it always works and cannot be disabled or deleted in the UI (like every login it is only refused for 10 minutes after too many failed attempts). Under **Users** administrators create further logins (stored with hashed passwords in `data/users.json`):
 
 | Role | May do |
 |---|---|
-| **Administrator** | everything: all mailboxes, settings (incl. adding mailboxes), users, clean-up, runs, full scans |
-| **Power user** | create, change, duplicate, delete, import and export rules for the **assigned** mailboxes; *Process again* for their mails; reload folders |
-| **Read-only** | only view rules, processed mails, inbox check and logs of the **assigned** mailboxes |
+| **Administrator** | everything: all mailboxes, dashboard, settings (incl. adding mailboxes), users, access list, executors, regex library, customers, mail recipients, clean-up, runs, full scans |
+| **Power user** | create, change, duplicate, delete, import and export rules for the **assigned** mailboxes; *Process again* for their mails; reload folders; test search regexes; reminders and templates of their mailboxes |
+| **Read-only** | only view rules, processed mails, inbox check, reminders and logs of the **assigned** mailboxes; mark reminders as *Done* |
 
 With [single sign-on](#single-sign-on-with-entra-id) the users come from Entra ID instead of being created with a password here. Each user can be assigned any number of mailboxes – or none (then they see nothing). Power users and read-only users only see the processed mails and the log entries (lines tagged `[mailbox]`) of their mailboxes; the dashboard, clean-up, settings and user management are hidden for them. Changes to a user (role, mailboxes, disabled, new password) apply to an open session immediately. Every user can change their own password by clicking their name in the top bar.
 
-What only administrators may put into a rule (since 3.35): an own search regex (also not via Extra JSON), an own executor command line (`inline`), a sender (`from`) outside their own mailboxes and webhook / Teams addresses that point into the own network (private, loopback or link-local addresses). Patterns with nested repetitions like `(a+)+` or `(\w+\s?)*` are refused for everybody when a rule or a library regex is saved – they can take minutes on a long mail and stop the processing of all mailboxes. Rules saved before keep running.
+What only administrators may put into a rule (since 3.35): an own search regex (also not via Extra JSON), an own executor command line (`inline`), a sender (`from`) outside their own mailboxes and webhook / Teams addresses that point into the own network (private, loopback or link-local addresses). Patterns with nested repetitions like `(a+)+` or `(\w+\s?)*` are refused for everybody when a rule or a library regex is saved – they can take minutes on a long mail and stop the processing of all mailboxes. Rules saved before keep running. *Try it on a sample text* (regex test) is available to administrators and power users only.
 
 ### Access list (allowed addresses)
 
@@ -342,6 +369,7 @@ history). An import with the old field names is converted the same way.
 | `teams` | post a card to a Teams channel | Teams channel |
 | `webhook` | send the mail data as JSON to a URL (ticket system, n8n, …) | Webhook |
 | `executor` | run a command on a Windows machine via MailRouter Executor, the mail is sent along as `.eml` – see [Run commands on Windows](#run-commands-on-windows-mailrouter-executor) | Executor, Executor command |
+| `messagerouter` | show a pop-up to logged-on Windows users – see [Pop-ups via Message Router](#pop-ups-via-message-router) | Recipients, Message Router set up in the settings |
 | `move` | just file the mail | Target folder |
 | `delete` | delete the mail instead of moving it | Delete mode |
 
@@ -349,7 +377,17 @@ history). An import with the old field names is converted the same way.
 - **trash** (default): moved to "Deleted Items", recoverable in Outlook or via *Process again*.
 - **permanent**: no longer visible in Outlook, cannot be processed again.
 
-*Advanced* takes additional parameters as JSON, e.g. `{"cc": ["boss@company.com"], "html": true}`, `{"reply_all": true}`, `{"from": "noreply@company.com"}` or `{"method": "PUT", "headers": {"X-Api-Key": "…"}}`. With `"html": true` the values from the received mail ({subject}, {body}, …) are inserted as text, never as HTML. *reply* does not answer automatic mails (out-of-office notes, bounces, newsletters: `Auto-Submitted`, `Precedence: bulk`, mailing lists, `noreply@…`) – that would create mail loops. Webhooks and Teams posts do not follow redirects.
+*Advanced* (**Extra JSON**) takes additional parameters as JSON, e.g. `{"cc": ["boss@company.com"], "html": true}`, `{"reply_all": true}`, `{"from": "noreply@company.com"}` or `{"method": "PUT", "headers": {"X-Api-Key": "…"}}`. The keys per action:
+
+| Action | Extra JSON keys |
+|---|---|
+| `send_mail` | `cc` (list of addresses), `html` (`true` = message is HTML), `from` (sender mailbox; default: *Settings → Processing → Sender for action “send_mail”*, otherwise the mailbox the mail arrived in) |
+| `reply` | `reply_all` (`true` = reply to all) |
+| `teams` | `show_link` (`false` = no *Open mail* button on the card) |
+| `webhook` | `method` (default `POST`), `headers` (object; placeholders allowed) |
+| `executor` | `params` (object, sent as `{param:NAME}`), `send_eml` (`false` = no `.eml`), `inline` (own command line – administrators only) |
+
+The search regex cannot be set via Extra JSON. With `"html": true` the values from the received mail ({subject}, {body}, …) are inserted as text, never as HTML. *reply* does not answer automatic mails (out-of-office notes, bounces, newsletters: `Auto-Submitted`, `Precedence: bulk`, mailing lists, `noreply@…`) – that would create mail loops. Webhooks and Teams posts do not follow redirects.
 
 **Limits** (optional, per rule – at the bottom of each action's settings): for *send_mail*, *forward*, *reply*, *teams*, *webhook*
 and *executor* each a switch and **at most N per X minutes** (1–10,000 per 1–10,080 minutes, i.e. up to 7 days;
@@ -361,7 +399,7 @@ successful runs count; the actions are counted even while a limit is switched of
 applies right away. In the JSON export and the table import the field is `limits`, e.g.
 `{"forward": {"enabled": true, "max": 10, "minutes": 60}}`.
 
-**Adding your own action:** create a file in `mailrouter/actions/` with a class that has `name`, `label`, `fields`, `validate()` and `run(ctx)`, decorate it with `@register` and import it in `actions/__init__.py` – it then shows up in the form automatically.
+**Adding your own action:** create a file in `mailrouter/actions/` with a class that has `name`, `label`, `fields`, `validate()` and `run(ctx)`, decorate it with `@register`, import it in `actions/__init__.py` and add its form fields to `web/templates/rule_form.html` – the docstring of `mailrouter/actions/__init__.py` and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) describe the details.
 
 ### Hits, history and simulation
 
@@ -490,7 +528,7 @@ installation needs no new approval). *New key* creates another one – it has to
 
 **In the rule** (settings of the action): *Recipients* – UPNs and/or `@groups` separated by `;` (placeholders allowed),
 *Title* (default `{subject}`), *Message* – empty: the text of the mail, shown unchanged; own text: placeholders and the
-Message Router formatting (`**bold**`, `# heading`, `- list`, `[red]…[/red]`), up to 8000 characters –, *Severity*
+Message Router formatting (`**bold**`, `# heading`, `- list`, `[red]…[/red]`), up to 8000 characters; formatting inside placeholder values from the mail is shown as plain text –, *Severity*
 (LOW / MEDIUM / HIGH / CRITICAL) and *Display time* (0 = until the user confirms). The action fails – the mail goes to
 the error folder – if the server is not reachable, MailRouter is not approved or the server refuses the message
 (e.g. unknown group) – unless *Ignore send errors* is ticked in the settings; users who are offline get the message when they log on (server setting `offlineQueueHours`).
@@ -566,8 +604,8 @@ Under *Settings → Monitoring (PRTG)*. MailRouter delivers its state in the PRT
 
 Channels: **Health** (0 = OK, 1 = warning, 2 = error – with limits, so the sensor turns yellow / red by itself), service running, paused, last run age, mails processed / deleted / without rule / failed in 24 h, mails waiting to be moved, rule hits today, errors and warnings logged in 24 h, active mailboxes, mailbox errors, active rules, rules with errors, reminders active / overdue / due in 7 days / escalated / failed, clean-up problems, executors active / not reachable, database size. The sensor message is only the state (`0`, `1` or `2`); what is wrong is listed by `/api/health` (same token, `problems` / `warnings`), the dashboard and the log.
 
-- **Error:** configuration invalid, background service not running, last run failed, no run for more than 3 × the interval (at least interval + 10 minutes), an executor not reachable.
-- **Warning:** paused, a mailbox could not be read, failed mails or logged errors in the last 24 h, failed reminder mails, rules with errors, clean-up problems.
+- **Error:** configuration invalid, background service not running, last run failed, no run for more than 3 × the interval (at least interval + 10 minutes), an executor not reachable, client secret expired.
+- **Warning:** paused, a mailbox could not be read, failed mails or logged errors in the last 24 h, failed reminder mails, rules with errors, rules or reminders file unreadable, clean-up problems, an executor missed a check, client secret expires soon, Message Router not reachable / not approved.
 
 **Executors:** every *active* executor is checked regularly with the same check as *Test* (connection, certificate,
 client id / secret, clock) – in its own thread, so a slow executor never holds up mail processing. Settings under
@@ -588,11 +626,96 @@ the one in use is found). Without that permission enter the expiry date. Within 
 **error**. The same daily check reads the latest release from the public GitHub release list (an anonymous request,
 nothing about the installation is sent; can be switched off) – the dashboard then shows *X available*.
 
-PRTG takes the channel limits over when it creates a channel; change them in PRTG afterwards if needed. For other tools there is `/api/health?token=…` – plain JSON with `status` ok / warning / error and all figures, HTTP 503 on error (e.g. Uptime Kuma). `/healthz` (no token, only `ok`) stays for the Docker health check.
+PRTG takes the channel limits over when it creates a channel; change them in PRTG afterwards if needed. For other tools there is `/api/health?token=…` – plain JSON with `status` ok / warning / error and all figures, HTTP 503 on error (e.g. Uptime Kuma). Without a token (never created, or *Switch off*) both endpoints are switched off (HTTP 403). `/healthz` (no token, not subject to the access list) answers `{"ok": true}`, or HTTP 503 when the configuration is invalid or the background service is not running – it is meant for the Docker health check.
 
 ## Backup and restore
 
-*Settings → Backup & restore*: **⬇ Download backup** creates one ZIP file with `settings.json`, the rules and their history, reminders, templates, customers, mail recipients, clean-up folders, users, the access list and the uploaded logo / favicon. Not included: `config.yaml` / environment variables (Graph secret), the session key and the processing history database. **Restore** checks the file first (nothing is changed if it is not a valid MailRouter backup), keeps the current files under `data/backups/before-restore-<time>/` and then replaces exactly the files contained in the backup; settings apply right away.
+*Settings → Backup & restore*: **⬇ Download backup** creates one ZIP file with `settings.json`, the rules and their history, the regex library, reminders, templates, customers, mail recipients, clean-up folders, users, the access list, the Message Router sender key and the uploaded logo / favicon. Not included: `config.yaml` / environment variables (Graph secret), the session key and the processing history database. **Restore** checks the file first (nothing is changed if it is not a valid MailRouter backup), keeps the current files under `data/backups/before-restore-<time>/` and then replaces exactly the files contained in the backup; settings apply right away. Archives larger than 200 MB unpacked are refused.
+
+## Configuration reference
+
+MailRouter is configured in three places: **environment variables** (`.env` – secrets and things needed before the
+start), **`data/config.yaml`** (base configuration) and the **web UI** (stored in `data/settings.json`, which takes
+precedence over `config.yaml`). Templates: [`.env.example`](.env.example) and
+[`config.example.yaml`](config.example.yaml).
+
+### Environment variables (`.env`)
+
+Don't put comments at the end of a line in `.env` – Docker treats them as part of the value. After a change run
+`docker compose up -d`.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `MAILROUTER_TENANT_ID` | – | Entra tenant ID (used in `config.yaml` as `${MAILROUTER_TENANT_ID}`, and for SSO) |
+| `MAILROUTER_CLIENT_ID` | – | client ID of the MailRouter app registration (via `config.yaml`) |
+| `MAILROUTER_CLIENT_SECRET` | – | client secret of that app registration (via `config.yaml`) |
+| `MAILROUTER_WEB_USER` | `admin` | user name of the built-in administrator |
+| `MAILROUTER_WEB_PASSWORD` | – | its password in plain text; if neither this nor the hash is set, a temporary password is written to the log at every start |
+| `MAILROUTER_WEB_PASSWORD_HASH` | – | instead of the plain password: a Werkzeug hash (see `.env.example`); wins over `MAILROUTER_WEB_PASSWORD` |
+| `MAILROUTER_COOKIE_SECURE` | empty | Secure flag of the session cookie: empty = whenever the page is opened via HTTPS, `1` = always, `0` = never |
+| `MAILROUTER_TRUSTED_PROXIES` | `127.0.0.1/8, ::1, 172.16.0.0/12` | proxies whose `X-Forwarded-For` / `X-Real-IP` / `X-Forwarded-Proto` / `X-Forwarded-Host` are trusted: IPs or networks separated by commas, `none` = no proxy, `*` = every peer (not recommended). A warning is logged at the start while it is not set. See [Access from the network](#access-from-the-network--https) |
+| `MAILROUTER_PROXY_HOPS` | `1` | number of proxies in a row that append to `X-Forwarded-For` |
+| `MAILROUTER_BASE_URL` | – | public address of the UI, e.g. `https://mailrouter.your-company.com` – needed for SSO (redirect URI), `{link}` via MailRouter, reminder links and links in notification mails |
+| `MAILROUTER_INSTANCE_NAME` | host of `MAILROUTER_BASE_URL` | name of this installation in notification and status mails |
+| `MAILROUTER_SSO_CLIENT_ID` | – | client ID of the sign-in app registration; set = [single sign-on](#single-sign-on-with-entra-id) on |
+| `MAILROUTER_SSO_CLIENT_SECRET` | – | its client secret |
+| `MAILROUTER_SSO_TENANT_ID` | `MAILROUTER_TENANT_ID` | tenant of the sign-in app |
+| `MAILROUTER_SSO_GROUP` | – | object ID of the Entra group whose members may sign in (required for SSO) |
+| `MAILROUTER_SSO_ADMIN_GROUP` | – | optional: object ID of the group whose members are always administrators |
+| `MAILROUTER_SECRET_KEY` | `data/.secret_key` | key that signs the session cookie; without it a random key is created once in `data/.secret_key`. Changing it logs everybody out |
+| `MAILROUTER_WEB_HOST` | `0.0.0.0` | address the web server listens on (inside the container) |
+| `MAILROUTER_WEB_PORT` | `8080` | port the web server listens on (inside the container; also used by the health check) |
+| `MAILROUTER_BUILD_DATE` | build time of the image | overrides the build date shown at the start and in the footer |
+| `TZ` | `Europe/Berlin` | time zone (set in `docker-compose.yml`): clean-up hour, reminder send times, time windows of rules, dates in mails |
+
+Further variables can be used inside `config.yaml` as `${NAME}`, e.g. executor secrets (`${EXECUTOR_FILESERVER_SECRET}`).
+
+### config.yaml
+
+The base configuration; [`config.example.yaml`](config.example.yaml) lists every key with a comment. Most keys
+(mailboxes, folders, interval, history, log level, Teams channels, webhooks, notifications …) can also be changed in
+the web UI under *Settings*; those values are stored in `settings.json` and override `config.yaml`. Name and logo,
+reminder defaults, monitoring, Message Router and executors created in the UI only live in `settings.json`.
+Changes to `config.yaml` are picked up at the next run, without a restart.
+
+### Data files (`data/`)
+
+| File | Content |
+|---|---|
+| `config.yaml` | base configuration (created from `config.example.yaml` at the first start if missing) |
+| `settings.json` | everything changed under *Settings* (incl. webhook URLs, executor secrets, monitoring token) – readable by the owner only |
+| `rules.json` | the rules (a `rules.xlsx` / `rules.csv` next to it is imported at the very first start) |
+| `rule_history.jsonl` | history of rule changes (last 5,000) |
+| `search_regexes.json` | regex library |
+| `reminders.json` | reminders with their send state and history |
+| `reminder_templates.json` | reminder templates |
+| `reminder_recipients.json` | mail recipients for reminders |
+| `customers.json` | customer list |
+| `folder_cleanup.json` | clean-up folders |
+| `users.json` | further users (hashed passwords), theme of every user |
+| `access.txt` | access list (plain text, editable while MailRouter is stopped) |
+| `messagerouter_sender.key` | MailRouter's key as Message Router sender |
+| `branding/` | uploaded logo and favicon |
+| `mailrouter_state.sqlite` | processing history, hit counters, limits, run log (`state_db`) |
+| `mailrouter.log` | log file, rotates at 5 MB (5 old files kept) |
+| `.secret_key` | session key (unless `MAILROUTER_SECRET_KEY` is set) |
+| `backups/` | copies of `rules.json` before every change (last 20) and the files replaced by a restore (`before-restore-<time>/`) |
+
+The JSON files of rules, rule history, regex library, reminders, templates, recipients, customers and clean-up live
+next to the rules file (`rules_file`), i.e. also in `data/` by default.
+
+### HTTP endpoints
+
+| Path | Access | Purpose |
+|---|---|---|
+| `/healthz` | anybody, also outside the access list | Docker health check: `{"ok": true}` or HTTP 503 |
+| `/api/prtg?token=…` | monitoring token (`?token=` or header `X-MailRouter-Token`) | PRTG *HTTP Data Advanced* (JSON, `&format=xml` for XML) |
+| `/api/health?token=…` | monitoring token | plain JSON state, HTTP 503 on error |
+| `/auth/callback` | – | redirect URI of the SSO app registration |
+| `/open/<mailbox>/<id>` | login | `{link}` of rule actions: opens the mail in Outlook on the web wherever it is now |
+| `/reminders/<id>` | login | `{link}` of reminder mails |
+
+All paths except `/healthz` are only reachable from addresses on the access list (if it is on).
 
 ## Behaviour in detail
 
@@ -628,7 +751,18 @@ PRTG takes the channel limits over when it creates a channel; change them in PRT
 pip install -r requirements.txt
 python -m mailrouter -c data/config.yaml serve                 # web UI + service
 python -m mailrouter -c data/config.yaml run --once --dry-run  # single dry run
-python -m mailrouter -c data/config.yaml check-rules
+python -m mailrouter -c data/config.yaml check-rules           # validate the rules without mailbox access
+python -m mailrouter -c data/config.yaml test-rule --from a@b.com --subject "Invoice 42"   # which rule matches
+python -m mailrouter -c data/config.yaml status                # recently processed mails
+python -m mailrouter -c data/config.yaml recheck-unmatched     # check mails without a rule again in the next run
 python tools/demo_server.py /tmp/demo                          # demo with two simulated mailboxes (admin/demo)
+python tools/create_rules_template.py                          # create the example rules.xlsx
 python -m pytest tests                                         # test suite
 ```
+
+`serve` listens on `MAILROUTER_WEB_HOST` / `MAILROUTER_WEB_PORT` (default `0.0.0.0:8080`; also `--host` / `--port`).
+`run` (without `--once`) processes mails continuously without the web UI. The environment variables from the
+[Configuration reference](#environment-variables-env) have to be set in the shell.
+
+**For developers:** structure of the code, data flow and how to extend MailRouter – see
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).

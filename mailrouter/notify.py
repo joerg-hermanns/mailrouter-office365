@@ -7,6 +7,11 @@ fails in every run does not flood the inbox:
     ERROR_REPEAT seconds (repeats are counted and mentioned).
 Errors are taken from the log (level ERROR and above), so every error MailRouter logs is covered.
 Mails are sent via Microsoft Graph from the configured sender mailbox.
+
+Wiring: the web package creates one Notifier, passes Settings.from_config of the current Config as `settings` and
+a Graph send function as `send` and calls login() from the login routes; __main__ adds log_handler() to the
+root logger. A background thread (flush every 5 s) sends the collected events. Nothing here keeps state on disk:
+collected events are lost on a hard crash, stop() sends them on a normal shutdown.
 """
 from __future__ import annotations
 
@@ -33,6 +38,7 @@ MAX_ITEMS = 200            # per mail; the rest is only counted
 
 @dataclass
 class Settings:
+    """The notification part of the Config (Settings page → E-mail notifications), incl. the daily status mail."""
     sender: str | None = None
     login_enabled: bool = False
     login_to: list[str] = field(default_factory=list)
@@ -44,6 +50,7 @@ class Settings:
 
     @classmethod
     def from_config(cls, c) -> "Settings":
+        """From a Config; without an explicit sender the first mailbox sends. None (config invalid) = all off."""
         if c is None:
             return cls()
         return cls(sender=c.notify_sender or (c.mailbox if c.mailboxes else None),
@@ -55,6 +62,7 @@ class Settings:
 
 @dataclass
 class _Bucket:
+    """Events waiting for the next mail of one kind; `first` = clock time of the oldest."""
     items: list = field(default_factory=list)
     first: float | None = None
     dropped: int = 0
@@ -75,10 +83,12 @@ def instance_name() -> str:
 
 
 def base_url() -> str | None:
+    """MAILROUTER_BASE_URL without the trailing slash – for links in mails; None if not set."""
     return (os.environ.get("MAILROUTER_BASE_URL") or "").strip().rstrip("/") or None
 
 
 def _tz() -> ZoneInfo:
+    """Time zone for times in mails: the container's TZ, Europe/Berlin by default, UTC if TZ is invalid."""
     try:
         return ZoneInfo(os.environ.get("TZ", "Europe/Berlin"))
     except Exception:
@@ -113,6 +123,7 @@ class Notifier:
 
     # ------------------------------------------------------------ events
     def login(self, ok: bool, username: str, ip: str, method: str, detail: str = "") -> None:
+        """Collect one login attempt (method: password / SSO …) if login notifications are on."""
         s = self.settings()
         if not (s.login_enabled and s.login_to):
             return
@@ -120,6 +131,7 @@ class Notifier:
                                 "method": method, "detail": detail})
 
     def error(self, logger: str, level: str, message: str) -> None:
+        """Collect one logged error; repeats of the same error (see _error_key) are only counted."""
         s = self.settings()
         if not (s.error_enabled and s.error_to):
             return
@@ -148,6 +160,7 @@ class Notifier:
 
     # ------------------------------------------------------------ sending
     def flush(self, force: bool = False) -> None:
+        """Send every bucket whose window is over (force: all at once). Sending happens outside the lock."""
         now = self.clock()
         with self._lock:                                   # forget errors not seen for a long time
             for k in [k for k, t in self._error_sent.items() if now - t > 2 * ERROR_REPEAT]:
@@ -252,6 +265,7 @@ class Notifier:
         self.flush(force=True)
 
     def log_handler(self) -> logging.Handler:
+        """A logging handler that feeds ERROR/CRITICAL records into error()."""
         return _ErrorHandler(self)
 
 
@@ -263,12 +277,12 @@ class _ErrorHandler(logging.Handler):
         self.notifier = notifier
 
     def emit(self, record: logging.LogRecord) -> None:
-        if record.name.startswith(__name__):
+        if record.name.startswith(__name__):      # own records: a failing error mail must not report itself
             return
         try:
             msg = record.getMessage()
             if record.exc_info:
                 msg += "\n" + logging.Formatter().formatException(record.exc_info)
             self.notifier.error(record.name, record.levelname, msg)
-        except Exception:
+        except Exception:                         # a logging handler must never raise
             pass

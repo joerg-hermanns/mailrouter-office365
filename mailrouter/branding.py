@@ -6,6 +6,11 @@
   the web UI and is the placeholder {applogo} in Markdown reminders (sent as inline image).
 
 Kept in one place so modules without a config object (notifications, status mail, reminders …) use the same values.
+Module-wide state: Config.load() sets the name and the data folder on every (re)load; the web package may set them
+earlier, so the login page shows them even with an invalid config.yaml.
+
+Uploads are checked by size, extension and magic bytes (_looks_valid). An SVG may contain scripts – the web route
+that serves the files therefore sends a sandboxing Content-Security-Policy.
 """
 from __future__ import annotations
 
@@ -37,12 +42,14 @@ def clean(value) -> str:
 
 
 def set_app_name(value) -> str:
+    """Set the name for the whole process (empty -> DEFAULT_NAME); returns the name in use."""
     global _name
     _name = clean(value) or DEFAULT_NAME
     return _name
 
 
 def app_name() -> str:
+    """The configured application name ({appinstance})."""
     return _name
 
 
@@ -65,6 +72,7 @@ def image_path(kind: str) -> Path | None:
 
 
 def mime_type(path: Path) -> str:
+    """MIME type by file extension (only the allowed image types)."""
     for types, _max in IMAGES.values():
         if path.suffix.lower().lstrip(".") in types:
             return types[path.suffix.lower().lstrip(".")]
@@ -72,6 +80,7 @@ def mime_type(path: Path) -> str:
 
 
 def _looks_valid(ext: str, data: bytes) -> bool:
+    """Does the content match the extension (file signature)? Stops e.g. an HTML file renamed to .png."""
     head = data[:512].lstrip()
     if ext == "png":
         return data.startswith(b"\x89PNG\r\n\x1a\n")
@@ -104,7 +113,7 @@ def save_image(kind: str, filename: str, data: bytes) -> Path:
     if not _looks_valid(ext, data):
         raise ValueError(f"the file is not a valid {ext.upper()} image")
     _dir.mkdir(parents=True, exist_ok=True)
-    remove_image(kind)
+    remove_image(kind)                                  # an old logo.png must not win over a new logo.svg
     target = _dir / f"{kind}.{'jpg' if ext == 'jpeg' else ext}"
     tmp = target.with_suffix(".tmp")
     tmp.write_bytes(data)
@@ -113,6 +122,7 @@ def save_image(kind: str, filename: str, data: bytes) -> Path:
 
 
 def remove_image(kind: str) -> bool:
+    """Delete the uploaded file(s) of this kind; True if something was removed."""
     removed = False
     while (p := image_path(kind)) is not None:
         p.unlink()

@@ -2,6 +2,9 @@
 actions per type, rules at their rate limit, week comparison, heat map and the reminder timeline.
 
 Everything here only reads – from the state database (state.StateStore), the rule entries and the reminders.
+The functions are pure helpers called by the dashboard route of the web package; they return plain dicts / lists
+that the template dashboard.html renders. Rule statistics are keyed by the rule's "id" (older rules: name), see
+_key. Times in the database are UTC ISO strings; everything shown is converted to local (container) time.
 """
 from __future__ import annotations
 
@@ -22,10 +25,12 @@ QUIET_HOURS = 48               # a mailbox without any processed mail this long 
 
 
 def _key(entry: dict) -> str:
+    """The key rule_stats / action_log use for a rule entry: its id, or the name for entries without one."""
     return entry.get("id") or entry.get("name", "")
 
 
 def _local(iso: str | None) -> datetime | None:
+    """ISO string (naive = UTC) -> local datetime; None if empty or unreadable."""
     if not iso:
         return None
     try:
@@ -107,6 +112,7 @@ def mailboxes(addresses: list[str], activity: dict) -> list[dict]:
 
 
 def _activity(act: dict | None) -> dict:
+    """Template values of one mailbox row; age_warn = nothing processed for QUIET_HOURS."""
     act = act or {}
     last = _local(act.get("last"))
     return {"done": act.get("done", 0), "failed": act.get("failed", 0), "no_match": act.get("no_match", 0),
@@ -149,6 +155,7 @@ def week_compare(store, today: date, now: datetime | None = None) -> dict:
 
 
 def _cmp(now_n: int, before: int, up_is_bad: bool = False) -> dict:
+    """One comparison tile: difference, percentage (None if there was nothing before), arrow and colour class."""
     diff = now_n - before
     pct = round(100 * diff / before) if before else None
     good = diff == 0 or ((diff < 0) if up_is_bad else (diff > 0))

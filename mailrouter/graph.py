@@ -1,4 +1,18 @@
-"""Lean Microsoft Graph client for Office 365 mailboxes (app-only / client credentials)."""
+"""Lean Microsoft Graph client for Office 365 mailboxes (app-only / client credentials).
+
+One GraphClient talks to one mailbox (/users/<mailbox>/…). The worker creates one client for the main mailbox and
+derives a client per watched mailbox with for_mailbox() – they share the MSAL token cache and the HTTP session.
+Used by the processor (reading, moving, deleting mails), the actions (sending, forwarding, replying), the clean-up,
+the reminders and the web UI (folder lists, diagnostics).
+
+Conventions:
+  - Every request asks for immutable IDs (Prefer: IdType="ImmutableId"): a mail keeps its ID when it is moved,
+    so the IDs stored in the state database stay valid. Exception: webLinks (see get_web_link).
+  - Bodies are read as plain text (outlook.body-content-type="text") – rules match on text, not HTML.
+  - 429 / 5xx answers are retried with Retry-After or exponential back-off; other errors raise GraphError
+    with the HTTP status in `.status`.
+  - Folder paths ("Inbox/Invoices/2026") are resolved to IDs once and cached per client.
+"""
 from __future__ import annotations
 
 import copy
@@ -38,6 +52,7 @@ LOOP_HEADER = "X-MailRouter"
 
 
 def loop_header(kind: str) -> list[dict]:
+    """The internetMessageHeaders entry for a mail MailRouter sends ("send" / "forward" / "reply" …)."""
     from . import __version__
     return [{"name": LOOP_HEADER, "value": f"{kind}; MailRouter {__version__}"}]
 
@@ -86,7 +101,8 @@ def automatic_mail(msg: dict) -> str | None:
     return None
 
 
-# HTTP 429 answers of Graph (throttling) since the start – the worker stores the increase per run (dashboard 3.22)
+# HTTP 429 answers of Graph (throttling) since the start – the worker stores the increase per run (dashboard 3.22).
+# Module-wide (all clients, all threads), hence the lock.
 _throttle_lock = threading.Lock()
 _throttled = 0
 
@@ -102,13 +118,39 @@ def throttle_count() -> int:
         return _throttled
 
 
+
+MAX_RETRY_WAIT = 120   # seconds – never sleep longer on one Retry-After
+
+
+def retry_after(resp, attempt: int) -> int:
+    """Seconds to wait before retrying a throttled / failed Graph request: the Retry-After header (seconds or an
+    HTTP date), else exponential back-off; always 1..MAX_RETRY_WAIT."""
+    default = min(2 ** attempt, 30)
+    value = (resp.headers.get("Retry-After") or "").strip()
+    if not value:
+        return default
+    try:
+        wait = int(float(value))
+    except ValueError:
+        try:
+            from email.utils import parsedate_to_datetime
+            from datetime import datetime, timezone
+            wait = int((parsedate_to_datetime(value) - datetime.now(timezone.utc)).total_seconds())
+        except (TypeError, ValueError):
+            return default
+    return min(max(wait, 1), MAX_RETRY_WAIT)
+
 class GraphError(Exception):
+    """A Graph request failed; `status` is the HTTP status (None for network errors / no answer)."""
+
     def __init__(self, message: str, status: int | None = None):
         super().__init__(message)
         self.status = status
 
 
 class GraphClient:
+    """Graph client for one mailbox. Thread use: the token cache and session are shared between clones."""
+
     def __init__(self, tenant_id: str, client_id: str, client_secret: str,
                  mailbox: str, timeout: int = 30, session: requests.Session | None = None):
         self.mailbox = mailbox
@@ -148,6 +190,7 @@ class GraphClient:
 
     # ------------------------------------------------------------------ HTTP
     def _token(self) -> str:
+        """App-only access token; MSAL caches it and only asks Entra ID again shortly before it expires."""
         result = self._app.acquire_token_for_client(scopes=["https://graph.microsoft.com/.default"])
         if "access_token" not in result:
             raise GraphError(f"token request failed: {result.get('error_description') or result}")
@@ -155,6 +198,8 @@ class GraphClient:
 
     def request(self, method: str, url: str, *, json: Any = None, params: dict | None = None,
                 extra_headers: dict | None = None, max_retries: int = 5) -> dict | None:
+        """One Graph call with retries; returns the JSON answer, or None for 204 / an empty answer.
+        `url` is a path below /v1.0 or a full URL (e.g. an @odata.nextLink). Raises GraphError."""
         if not url.startswith("http"):
             url = f"{GRAPH}{url}"
         headers = {
@@ -176,7 +221,7 @@ class GraphClient:
             if resp.status_code == 429:
                 _note_throttle()
             if resp.status_code in (429, 500, 502, 503, 504) and attempt < max_retries:
-                wait = int(resp.headers.get("Retry-After", min(2 ** attempt, 30)))
+                wait = retry_after(resp, attempt)
                 log.warning("Graph %s (%s), retrying in %ss", resp.status_code, url, wait)
                 time.sleep(wait)
                 continue
@@ -193,6 +238,7 @@ class GraphClient:
         raise GraphError(f"{method} {url}: too many attempts")
 
     def _paged(self, url: str, params: dict | None = None) -> Iterator[dict]:
+        """All items of a list request, following @odata.nextLink page by page (lazily)."""
         data = self.request("GET", url, params=params)
         while data:
             yield from data.get("value", [])
@@ -205,7 +251,10 @@ class GraphClient:
 
     # -------------------------------------------------------------- folders
     def resolve_folder(self, path: str, create: bool = False) -> str:
-        """Return the folder ID for a path such as 'Inbox/Invoices/2026'."""
+        """Return the folder ID for a path such as 'Inbox/Invoices/2026' (case-insensitive, cached).
+
+        The first part may be a well-known name (English or German, see WELL_KNOWN), otherwise it is a top-level
+        folder. create=True creates missing folders on the way; otherwise GraphError "folder … not found"."""
         key = path.strip().strip("/").lower()
         if key in self._folder_cache:
             return self._folder_cache[key]
@@ -228,8 +277,9 @@ class GraphClient:
         return parent_id
 
     def _find_child(self, parent_id: str | None, name: str, create: bool) -> str:
+        """ID of the folder `name` below parent_id (None = top level); created if missing and create=True."""
         base = f"{self._user}/mailFolders" if parent_id is None else f"{self._user}/mailFolders/{parent_id}/childFolders"
-        safe = name.replace("'", "''")
+        safe = name.replace("'", "''")                      # OData string literal: ' is escaped as ''
         for f in self._paged(base, params={"$filter": f"displayName eq '{safe}'", "$select": "id,displayName"}):
             return f["id"]
         if not create:
@@ -323,10 +373,13 @@ class GraphClient:
         return data.get("webLink") or ""
 
     def get_message(self, message_id: str) -> dict:
+        """One mail with all fields the rules need (MESSAGE_FIELDS), body as plain text."""
         return self.request("GET", f"{self._user}/messages/{message_id}", params={"$select": MESSAGE_FIELDS})
 
     def get_mime(self, message_id: str, max_retries: int = 3) -> bytes:
-        """The complete mail as MIME (.eml, with attachments)."""
+        """The complete mail as MIME (.eml, with attachments).
+
+        Not via request(): the answer is raw bytes, not JSON. Same retry rules as request()."""
         url = f"{GRAPH}{self._user}/messages/{message_id}/$value"
         for attempt in range(max_retries + 1):
             try:
@@ -340,7 +393,7 @@ class GraphClient:
             if resp.status_code == 429:
                 _note_throttle()
             if resp.status_code in (429, 500, 502, 503, 504) and attempt < max_retries:
-                time.sleep(int(resp.headers.get("Retry-After", min(2 ** attempt, 30))))
+                time.sleep(retry_after(resp, attempt))
                 continue
             if resp.status_code >= 400:
                 raise GraphError(f"GET {url} -> {resp.status_code} {resp.text[:300]}", resp.status_code)
@@ -348,10 +401,13 @@ class GraphClient:
         raise GraphError(f"GET {url}: too many attempts")
 
     def move_message(self, message_id: str, destination_folder_id: str) -> dict:
+        """Move a mail; destination is a folder ID or a well-known name. Returns the moved message (same
+        immutable ID)."""
         return self.request("POST", f"{self._user}/messages/{message_id}/move",
                             json={"destinationId": destination_folder_id})
 
     def mark_read(self, message_id: str, read: bool = True) -> None:
+        """Set the read flag of a mail."""
         self.update_message(message_id, {"isRead": read})
 
     def update_message(self, message_id: str, changes: dict) -> None:
@@ -367,6 +423,10 @@ class GraphClient:
     def send_mail(self, to: list[str], subject: str, body: str, *, cc: list[str] | None = None,
                   html: bool = False, sender: str | None = None, attachments: list[dict] | None = None,
                   importance: str = "") -> None:
+        """Send a new mail with the X-MailRouter loop header, saved to "Sent Items".
+
+        `sender` sends from another mailbox (the app needs Mail.Send for it); default: this client's mailbox.
+        `attachments` are Graph fileAttachment dicts (e.g. an inline logo referenced by cid:)."""
         message = {
             "subject": subject,
             "body": {"contentType": "HTML" if html else "Text", "content": body},
@@ -383,15 +443,18 @@ class GraphClient:
         self.request("POST", f"{user}/sendMail", json={"message": message, "saveToSentItems": True})
 
     def forward_message(self, message_id: str, to: list[str], comment: str = "", importance: str = "") -> None:
+        """Forward the mail (attachments included) with `comment` on top – see _send_with_loop_header."""
         self._send_with_loop_header(message_id, "forward", {
             "comment": comment,
             "toRecipients": [{"emailAddress": {"address": a}} for a in to],
         }, importance)
 
     def reply_message(self, message_id: str, comment: str, reply_all: bool = False, importance: str = "") -> None:
+        """Reply (or reply all) with `comment` as the text – see _send_with_loop_header."""
         self._send_with_loop_header(message_id, "replyAll" if reply_all else "reply", {"comment": comment},
                                     importance)
 
+    # set on the class (not the instance) once Graph refused the header: applies to all clients until a restart
     _loop_header_refused = False
     # Prefer header for drafts: the real body format (HTML or text), not the text version MailRouter reads mails in
     _NATIVE_BODY = {"Prefer": 'IdType="ImmutableId"'}
@@ -502,7 +565,7 @@ class GraphClient:
                         err = ((r.get("body") or {}).get("error") or {})
                         errors.append(f"{status} {err.get('code', '')}: {err.get('message', '')}".strip())
                 answered = {str(r.get("id")) for r in data.get("responses", [])}
-                for rid in set(todo) - answered:          # should not happen – count as failed
+                for rid in set(todo) - answered:          # should not happen – count as failed, not retried
                     errors.append("no answer from Graph for one mail")
                 if not retry:
                     break
@@ -511,4 +574,5 @@ class GraphClient:
         return deleted, errors
 
     def set_categories(self, message_id: str, categories: list[str]) -> None:
+        """Replace the Outlook categories of a mail."""
         self.request("PATCH", f"{self._user}/messages/{message_id}", json={"categories": categories})

@@ -10,6 +10,10 @@ The list of folders is kept in folder_cleanup.json next to the rules file:
 
 The job runs once a day (at run_hour, container time) from the worker thread and can be started from the web UI,
 also as a preview that only counts. Age = received time of the mail.
+
+Deleting uses Graph JSON batching (GraphClient.delete_messages). "trash" moves to Deleted Items, "permanent" purges
+(not recoverable by the user). The day of the last automatic run and the last HISTORY_KEEP runs (shown in the web
+UI) are kept in the meta table of the state database.
 """
 from __future__ import annotations
 
@@ -31,23 +35,28 @@ VERSION = 2                    # 2 (3.3): running number per mailbox
 MODES = {"trash": "move to Deleted Items (recoverable)", "permanent": "delete permanently"}
 DAYS_MIN, DAYS_MAX = 1, 3650
 DEFAULT_RUN_HOUR = 3
-MAX_PER_FOLDER = 5000          # per folder and run – a huge backlog is worked off over several days / button presses
+# per folder entry (subfolders included) and run – a huge backlog is worked off over several days / button presses
+MAX_PER_FOLDER = 5000
 HISTORY_META = "folder_cleanup_history"
 LAST_DAY_META = "folder_cleanup_last_day"
 HISTORY_KEEP = 20
 
 
 def cleanup_path(config) -> Path:
+    """folder_cleanup.json lives next to the rules file (data folder)."""
     return Path(config.rules_file).parent / FILE_NAME
 
 
 # ------------------------------------------------------------------ entries
 def new_entry() -> dict:
+    """An empty folder entry with defaults (90 days, to Deleted Items, without subfolders)."""
     return {"id": uuid.uuid4().hex[:12], "no": None, "mailbox": "", "folder": "", "days": 90, "mode": "trash",
             "subfolders": False, "active": True}
 
 
 def normalize_entry(raw: dict) -> dict:
+    """Entry from the file or the web form -> clean dict with all keys. Never raises: invalid values are kept in a
+    form validate_entry() reports (days 0, unknown mode)."""
     e = new_entry()
     e["id"] = str(raw.get("id") or e["id"])
     e["no"] = _number(raw.get("no"))
@@ -81,6 +90,7 @@ def _bool(v) -> bool:
 
 
 def validate_entry(e: dict, known_mailboxes: list[str] | None = None) -> list[str]:
+    """Problems of a normalized entry (empty list = ok); known_mailboxes=None skips the mailbox check."""
     problems = []
     if not e.get("mailbox"):
         problems.append("no mailbox selected")
@@ -96,6 +106,8 @@ def validate_entry(e: dict, known_mailboxes: list[str] | None = None) -> list[st
 
 
 def load(path: Path) -> dict:
+    """folder_cleanup.json with defaults ({"version", "run_hour", "entries"}); a missing file is an empty list.
+    A file without "version" counts as version 1 (before the running numbers)."""
     data = {"version": VERSION, "run_hour": DEFAULT_RUN_HOUR, "entries": []}
     if path.exists():
         raw = json.loads(path.read_text(encoding="utf-8") or "{}")
@@ -114,6 +126,7 @@ def _hour(v) -> int:
 
 
 def save(path: Path, data: dict) -> None:
+    """Write the file atomically (temp file in the same folder + os.replace), always as the current VERSION."""
     out = {"version": VERSION, "run_hour": _hour(data.get("run_hour")),
            "entries": [normalize_entry(e) for e in data.get("entries", [])]}
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -157,6 +170,7 @@ def migrate_numbering(path: Path, start_step: numbering.StartStep = numbering.de
 # --------------------------------------------------------------------- runs
 @dataclass
 class FolderResult:
+    """Result of one folder entry in one run (also stored in the run history, hence a plain dataclass)."""
     entry_id: str
     mailbox: str
     folder: str
@@ -186,6 +200,7 @@ class FolderResult:
 
 @dataclass
 class CleanupRun:
+    """One clean-up run (scheduled, button or preview) with the results of all its folder entries."""
     started: str
     trigger: str
     dry_run: bool = False
@@ -231,6 +246,9 @@ def _iso(dt: datetime) -> str:
 
 
 class FolderCleaner:
+    """Runs the folder clean-up. Created by the worker; `mailboxes` are the configured mailbox addresses (their
+    order is the group order of the run, entries of other mailboxes are skipped as "not configured")."""
+
     def __init__(self, graph, store, path: Path, mailboxes: list[str], max_per_folder: int = MAX_PER_FOLDER):
         self.graph = graph
         self.store = store
@@ -274,10 +292,12 @@ class FolderCleaner:
         return now_local if last else today + timedelta(days=1)   # catching up now / very first time: tomorrow
 
     def mark_done(self, now_local: datetime | None = None) -> None:
+        """Remember that today's automatic run happened (called by the worker after a scheduled run)."""
         now_local = now_local or datetime.now().astimezone()
         self.store.set_meta(LAST_DAY_META, now_local.date().isoformat())
 
     def history(self) -> list[CleanupRun]:
+        """The last runs, newest first ([] if the stored history is unreadable)."""
         raw = self.store.get_meta(HISTORY_META)
         try:
             return [CleanupRun.from_dict(d) for d in json.loads(raw)] if raw else []
@@ -290,6 +310,8 @@ class FolderCleaner:
 
     # ---------------------------------------------------------------- run
     def run(self, dry_run: bool = False, trigger: str = "schedule", entry_id: str | None = None) -> CleanupRun:
+        """Clean up all active entries (or only `entry_id` – then also an inactive one, started by hand).
+        dry_run only counts. Never raises: errors end up in the result, which is added to the history."""
         run = CleanupRun(started=datetime.now(timezone.utc).isoformat(timespec="seconds"), trigger=trigger,
                          dry_run=dry_run)
         try:
@@ -310,6 +332,8 @@ class FolderCleaner:
         return run
 
     def _run_entry(self, e: dict, dry_run: bool) -> FolderResult:
+        """One folder entry: find mails received before now - days (optionally in all subfolders), at most
+        max_per_folder per run, and delete them in batches."""
         res = FolderResult(entry_id=e["id"], mailbox=e["mailbox"], folder=e["folder"], days=e["days"], mode=e["mode"])
         problems = validate_entry(e, self.mailboxes)
         if problems:

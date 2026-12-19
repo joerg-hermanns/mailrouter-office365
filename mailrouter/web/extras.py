@@ -1,9 +1,22 @@
 """Additional pages of the web UI (registered by create_app):
 
+* "Open mail" links (/open/<mailbox>/<id>): look up where a mail is now and redirect to Outlook, plus the
+  administrators' link test and the setting which link variant to use
 * rule history (all changes, restore an earlier version or a deleted rule) and the rule simulation on real mails
 * reminders: calendar export (.ics) and import from CSV / Excel
 * backup / restore of all settings and lists (administrators)
+* Message Router settings (pop-up messages on Windows clients, sender key and approval check)
 * monitoring: PRTG endpoint (HTTP Data Advanced), plain health JSON, settings for the PRTG push sensor
+
+How it fits in: create_app (mailrouter/web/__init__.py) calls register(app, h) once. ``h`` is a SimpleNamespace of
+helpers that live in create_app – the decorators login_required / writer_required / admin_required, the access
+checks (can_see, can_edit, …), the file paths (rules_path(), reminders_file(), …), the background worker
+(``h.worker``, None if it is not running) and the processing store (``h.store()``). The routes here never open
+files by fixed names; they always go through these helpers and the modules of the core package (rule_history,
+reminders, monitoring, messagerouter, …).
+
+Settings changed here are written as "overrides" to settings.json next to config.yaml (Config.write_overrides);
+config.yaml with the Graph secret is never written and never part of a backup.
 """
 from __future__ import annotations
 
@@ -41,8 +54,8 @@ from ..branding import app_name
 
 log = logging.getLogger(__name__)
 
-SIMULATE_MAX = 50
-IMPORT_MAX_ROWS = 1000
+SIMULATE_MAX = 50                 # rule simulation: at most this many of the newest mails are read from Graph
+IMPORT_MAX_ROWS = 1000            # reminder import: larger files are refused as a whole
 # reminder import: column header (lower case, German or English) -> field
 IMPORT_COLUMNS = {
     "mailbox": "mailbox", "postfach": "mailbox", "name": "name", "bezeichnung": "name",
@@ -58,6 +71,7 @@ IMPORT_COLUMNS = {
     "text": "instructions", "body": "instructions", "nachricht": "instructions",
     "subject": "subject", "betreff": "subject", "format": "format",            # ignored (reported once)
 }
+# offered as download on the reminders page ("import sample"); semicolon-separated like a German Excel CSV
 SAMPLE_CSV = ("mailbox;name;customer;due;span;send time;recipients;start;template;instructions\n"
               "it@company.com;SSL certificate shop.company.com;ACME GmbH;31.03.2027;365;08:00;anna@company.com;60;;"
               "Renew via the DigiCert portal, then install it on both web servers.\n"
@@ -80,7 +94,11 @@ def parse_date(value) -> str | None:
 
 
 def read_table(filename: str, data: bytes) -> list[dict]:
-    """CSV (; , or tab, UTF-8 or Windows-1252) or Excel -> rows {header: value}."""
+    """CSV (; , or tab, UTF-8 or Windows-1252) or Excel -> rows {header: value}.
+
+    Only the first worksheet of an Excel file is read. Header cells are stripped but not mapped – the caller maps
+    them with IMPORT_COLUMNS. Excel values keep their type (datetime, int, …), CSV values are strings.
+    Raises ValueError for other file types; csv.Sniffer raises csv.Error if no delimiter is found."""
     suffix = Path(filename).suffix.lower()
     if suffix in (".xlsx", ".xlsm"):
         from openpyxl import load_workbook
@@ -98,9 +116,9 @@ def read_table(filename: str, data: bytes) -> list[dict]:
     if suffix != ".csv":
         raise ValueError("please choose a .csv or .xlsx file")
     try:
-        text = data.decode("utf-8-sig")
+        text = data.decode("utf-8-sig")              # "-sig": Excel writes a BOM before UTF-8 CSV files
     except UnicodeDecodeError:
-        text = data.decode("cp1252")
+        text = data.decode("cp1252")                 # older Excel "CSV (semicolon separated)" on German Windows
     lines = [ln for ln in text.splitlines() if ln.strip()]
     if not lines:
         return []
@@ -110,11 +128,15 @@ def read_table(filename: str, data: bytes) -> list[dict]:
 
 
 def ics_escape(s: str) -> str:
+    """Escape a TEXT value for iCalendar (RFC 5545 3.3.11): backslash, ';', ',' and line breaks."""
     return (s or "").replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
 
 
 def ics_fold(line: str) -> str:
-    """RFC 5545: lines longer than 75 octets are folded."""
+    """RFC 5545: lines longer than 75 octets are folded (CRLF + one space).
+
+    Counts UTF-8 bytes, not characters, and never splits a character; 74 keeps a margin, because a continuation
+    line also carries the leading space."""
     out, cur = [], ""
     for ch in line:
         if len((cur + ch).encode()) > 74:
@@ -127,6 +149,11 @@ def ics_fold(line: str) -> str:
 
 
 def build_ics(entries: list[dict], base_url: str | None, name: str = "") -> str:
+    """Calendar file with one all-day event per reminder on its due date (entries without a due date are skipped).
+
+    entries: reminder dicts as stored by reminders.py (id, name, customer, mailbox, target = ISO date, span).
+    base_url: if set, every event links back to the reminder in MailRouter. The UID is the reminder id, so a
+    re-imported calendar updates the events instead of duplicating them. TRANSP:TRANSPARENT = does not block time."""
     name = name or f"{app_name()} reminders"
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//MailRouter//Reminders//EN", "CALSCALE:GREGORIAN",
@@ -154,7 +181,10 @@ def build_ics(entries: list[dict], base_url: str | None, name: str = "") -> str:
 
 def backup_files(config_path: Path, rules_file: Path) -> dict[str, Path]:
     """Name in the archive -> file. Not included: config.yaml (Graph secret), the session key and the processing
-    history database (large, rebuilt by itself)."""
+    history database (large, rebuilt by itself).
+
+    This mapping is also the allow-list for a restore: only archive members with exactly one of these names are
+    written, so a crafted zip cannot place files anywhere else ("zip slip")."""
     data_dir = Path(config_path).parent
     base = Path(rules_file).parent
     files = {"settings.json": Config.settings_path(config_path), Path(rules_file).name: Path(rules_file)}
@@ -172,7 +202,10 @@ def backup_files(config_path: Path, rules_file: Path) -> dict[str, Path]:
 
 
 def register(app, h: SimpleNamespace) -> None:
-    """h: helpers from create_app (login_required, can_see, store, …)."""
+    """Register the routes of this module on ``app``.
+
+    h: helpers from create_app (login_required, can_see, store, …) – see the module docstring. The nested functions
+    below are closures over ``h``; plain helpers (open_mode, overrides, metrics, …) are not routes."""
 
     # ------------------------------------------------------ open a mail in Outlook
     @app.route("/open/<mailbox>/<path:message_id>")
@@ -181,6 +214,7 @@ def register(app, h: SimpleNamespace) -> None:
         """Link from Teams cards and mails ({link}): look up where the mail is *now* and forward to Outlook.
         The webLink Graph gave when the mail was read stops working once MailRouter has moved the mail."""
         mailbox = mailbox.lower()
+        # only configured mailboxes the user may see – 404 rather than 403, so the link reveals nothing
         if not h.can_see(mailbox) or mailbox not in {m.lower() for m in h.mailbox_addresses()}:
             abort(404)
         if h.worker is None:
@@ -200,11 +234,12 @@ def register(app, h: SimpleNamespace) -> None:
                                                "permanently."), 404
             return render_template("error.html", title="Mail could not be opened",
                                    message=f"Microsoft 365 could not be asked where the mail is now: {exc}"), 502
-        if not link.startswith("https://"):
+        if not link.startswith("https://"):                  # never redirect to anything but an https URL
             abort(404)
         return redirect(link)
 
     def open_mode() -> str:
+        """The link variant chosen in the settings (key of OPEN_MODES); unknown or unset -> DEFAULT_OPEN_MODE."""
         mode = overrides().get("open_mail_link")
         return mode if mode in OPEN_MODES else DEFAULT_OPEN_MODE
 
@@ -233,6 +268,7 @@ def register(app, h: SimpleNamespace) -> None:
     @app.post("/settings/open-link")
     @h.admin_required
     def settings_open_link():
+        """Store the link variant for "Open mail" links (chosen on the link test page or in the settings)."""
         mode = request.form.get("mode")
         if mode not in OPEN_MODES:
             abort(400)
@@ -243,12 +279,16 @@ def register(app, h: SimpleNamespace) -> None:
         flash(f"“Open mail” links now open {OPEN_MODES[mode]}.", "ok")
         from . import local_path
         back = str(request.form.get("back") or "")
-        return redirect(back if local_path(back) else url_for("settings"))
+        return redirect(back if local_path(back) else url_for("settings"))   # no open redirect to other hosts
 
     # ------------------------------------------------------------- rule history
     @app.route("/rules/history")
     @h.login_required
     def rules_history():
+        """All rule changes (newest first), or those of one rule (?rule=<id>); filters ?user= and ?action=.
+
+        Only changes of rules in mailboxes the user may see are listed – the mailbox is taken from the snapshot
+        after the change, or before it for a deletion. Without ?rule the newest 500 are read, 300 are shown."""
         rule_id = request.args.get("rule") or None
         items = [x for x in rh.load(rh.history_path(h.rules_path()), rule_id, limit=None if rule_id else 500)
                  if h.can_see((x.get("after") or x.get("before") or {}).get("mailbox"))]
@@ -269,18 +309,21 @@ def register(app, h: SimpleNamespace) -> None:
     @app.post("/rules/history/<hid>/restore")
     @h.writer_required
     def rules_history_restore(hid: str):
+        """Put the rule back to the state of history entry ``hid`` (the state after that change, or before it for a
+        deletion). Re-creates a deleted rule with its old id. The restore itself is saved as a new history entry."""
         item = rh.find(rh.history_path(h.rules_path()), hid)
         snap = item and (item.get("after") or item.get("before"))
         if not snap or not h.can_see(snap.get("mailbox")):
             abort(404)
         if not h.can_edit(snap.get("mailbox")):
             abort(403)
-        restored = h.normalize_entry(snap)
+        restored = h.normalize_entry(snap)            # an old snapshot may lack fields added in later versions
         restored["id"] = snap["id"]
-        with h.rules_lock:
+        with h.rules_lock:                            # load – change – save as one step (the worker reads too)
             entries = h.load_entries()
             before = h.snapshot(entries)
             cur = next((e for e in entries if e["id"] == restored["id"]), None)
+            # the rule may have been moved to another mailbox since – the user must be allowed to edit that one too
             if cur and not h.can_edit(cur["mailbox"]):
                 abort(403)
             if cur:
@@ -297,6 +340,8 @@ def register(app, h: SimpleNamespace) -> None:
     @app.route("/rules/simulate")
     @h.login_required
     def rules_simulate():
+        """Dry run of all rules on the newest ``top`` mails of a mailbox (?run=1). Reads mails via Graph through the
+        worker, but changes nothing – no move, no forward, no notification."""
         boxes = h.visible_mailboxes()
         mbx = (request.args.get("mailbox") or (boxes[0] if boxes else "")).lower()
         try:
@@ -321,11 +366,13 @@ def register(app, h: SimpleNamespace) -> None:
     @app.route("/reminders/calendar.ics")
     @h.login_required
     def reminders_ics():
+        """Download the active reminders the user may see as .ics; ?mailbox= and ?id= narrow it down."""
         only = {m.lower() for m in request.args.getlist("mailbox") if m}
         ids = set(request.args.getlist("id"))         # 3.33.2: the reminders shown with the filters set ("-" = none)
         entries = [e for e in rm.load(h.reminders_file())["entries"]
                    if e["active"] and h.can_see_reminder(e) and (not only or e["mailbox"] in only)
                    and (not ids or e["id"] in ids)]
+        # links in the events: the configured public URL wins over the host the request came in on
         base = (os.environ.get("MAILROUTER_BASE_URL") or "").strip() or request.host_url.rstrip("/")
         body = build_ics(sorted(entries, key=rm.sort_key), base)
         return Response(body, mimetype="text/calendar",
@@ -336,12 +383,19 @@ def register(app, h: SimpleNamespace) -> None:
     @app.route("/reminders/import-sample.csv")
     @h.login_required
     def reminders_import_sample():
+        """Sample CSV for the import; the BOM makes Excel open it as UTF-8 (umlauts)."""
         return Response("\ufeff" + SAMPLE_CSV, mimetype="text/csv",
                         headers={"Content-Disposition": "attachment; filename=reminders-import-sample.csv"})
 
     @app.post("/reminders/import")
     @h.login_required
     def reminders_import():
+        """Create reminders from an uploaded CSV / Excel file (form field "file"; "dry=1" only checks).
+
+        Every row is checked on its own: mailbox editable by the user, customer allowed, due date understood,
+        recipients from the recipient list (by address), template by name (the user's own wins) or the default
+        template. Rows with problems are skipped and reported; the good rows are saved in one go. Without a "start"
+        column the default send schedule from the settings is used; with one, the default steps up to that start."""
         boxes = [m.lower() for m in h.editable_mailboxes()]
         if not boxes:
             abort(403)
@@ -359,7 +413,7 @@ def register(app, h: SimpleNamespace) -> None:
             return redirect(url_for("reminders_page"))
         me, admin = h.current_user()["username"], h.is_admin()
         by_mail = {r["email"].lower(): r for r in rc.load(h.recipients_file()) if rc.usable_by(r, me, admin)}
-        index = h.recipient_index()
+        index = h.recipient_index()                   # all recipients by id – for validate_entry
         usable = h.my_templates()
         by_name: dict[str, dict] = {}
         for t in sorted(usable, key=lambda t: not rt.is_owner(t, me)):      # same name: the user's own one wins
@@ -369,7 +423,7 @@ def register(app, h: SimpleNamespace) -> None:
         tindex = {t["id"]: t for t in rt.load(h.templates_file())}
         sched = h.reminder_schedule()
         created, problems, ignored = [], [], set()
-        for n, row in enumerate(rows, start=2):
+        for n, row in enumerate(rows, start=2):              # n = row number as shown in Excel (1 = header)
             data = {}
             for k, v in row.items():
                 key = IMPORT_COLUMNS.get(str(k or "").strip().lower())
@@ -378,7 +432,7 @@ def register(app, h: SimpleNamespace) -> None:
                         ignored.add(str(k).strip())
                 elif key:
                     data[key] = v
-            if not any(str(v or "").strip() for v in data.values()):
+            if not any(str(v or "").strip() for v in data.values()):    # empty row (e.g. formatted Excel rows)
                 continue
             row_problems = []
             mailbox = str(data.get("mailbox") or "").strip().lower() or (boxes[0] if len(boxes) == 1 else "")
@@ -415,7 +469,7 @@ def register(app, h: SimpleNamespace) -> None:
             else:                                              # default schedule from the settings
                 raw["start"], raw["steps"] = sched["start"], [dict(s) for s in sched["steps"]]
             e = rm.normalize_entry(raw)
-            if not row_problems:
+            if not row_problems:                               # same checks as the reminder form
                 row_problems = rm.validate_entry(e, h.mailbox_addresses(), index, tindex)
             if row_problems:
                 problems.append(f"row {n} ({e['name'] or '–'}): {'; '.join(row_problems)}")
@@ -425,7 +479,7 @@ def register(app, h: SimpleNamespace) -> None:
             rm.add_history(e, "imported", f"from {up.filename}, due {e['target']}", me)
             created.append(e)
         if created and request.form.get("dry") != "1":
-            with rm.LOCK:
+            with rm.LOCK:                                      # the worker updates reminders (last sent) too
                 data = rm.load(h.reminders_file())
                 data["entries"].extend(created)
                 rm.save(h.reminders_file(), data)
@@ -446,6 +500,7 @@ def register(app, h: SimpleNamespace) -> None:
     @app.route("/settings/backup.zip")
     @h.admin_required
     def settings_backup():
+        """Zip of all files from backup_files() that exist, plus manifest.json (version, time, file list)."""
         files = backup_files(h.config_path, h.rules_path())
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
@@ -470,6 +525,14 @@ def register(app, h: SimpleNamespace) -> None:
     @app.post("/settings/restore")
     @h.admin_required
     def settings_restore():
+        """Restore an uploaded backup zip – all or nothing for reading, then file by file.
+
+        1. read and check everything first (manifest present, only known names, size limit, JSON / JSONL parse);
+           any problem -> nothing is changed
+        2. copy the current files to data/backups/before-restore-<time>/
+        3. write the files from the zip (temp file + os.replace) while holding the rules and reminders locks
+        4. reload the worker config and the access list, clear the monitoring cache
+        Files that are in the backup list but not in the zip stay as they are."""
         up = request.files.get("file")
         if not up or not up.filename:
             flash("Please choose a backup file (.zip).", "err")
@@ -477,7 +540,7 @@ def register(app, h: SimpleNamespace) -> None:
         files = backup_files(h.config_path, h.rules_path())
         try:
             z = zipfile.ZipFile(io.BytesIO(up.read()))
-            names = [n for n in z.namelist() if n in files]
+            names = [n for n in z.namelist() if n in files]           # allow-list – other members are ignored
             if "manifest.json" not in z.namelist() or not names:
                 raise ValueError("this is not a MailRouter backup")
             contents = {}
@@ -486,7 +549,7 @@ def register(app, h: SimpleNamespace) -> None:
                 raise ValueError("the backup is larger than 200 MB unpacked")
             for n in names:
                 with z.open(n) as fh:
-                    raw = fh.read(limit + 1)
+                    raw = fh.read(limit + 1)             # file_size in the zip can lie – read at most limit + 1
                 if len(raw) > limit:
                     raise ValueError("the backup is larger than 200 MB unpacked")
                 if n.endswith(".json"):
@@ -506,6 +569,7 @@ def register(app, h: SimpleNamespace) -> None:
             if p.exists():
                 (keep / n).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(p, keep / n)
+        # the worker must not read or write rules / reminders half-way through; always taken in this order
         locks = [h.rules_lock, rm.LOCK]
         for lk in locks:
             lk.acquire()
@@ -515,7 +579,7 @@ def register(app, h: SimpleNamespace) -> None:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 tmp = target.with_suffix(target.suffix + ".restore")
                 tmp.write_bytes(raw)
-                os.replace(tmp, target)
+                os.replace(tmp, target)                         # atomic: readers see the old or the new file
             for kind in branding.IMAGES:            # a restored logo/favicon replaces one of another file type
                 restored = {files[n] for n in contents if n.startswith(f"{branding.DIR_NAME}/{kind}.")}
                 if restored:
@@ -541,20 +605,24 @@ def register(app, h: SimpleNamespace) -> None:
               "ok")
         return redirect(url_for("settings") + "#backup")
 
-    # -------------------------------------------------------------- monitoring
+    # ------------------------------------------------- settings overrides (settings.json)
     def overrides() -> dict:
+        """The settings changed in the web UI (settings.json); {} if there is none or it cannot be read."""
         try:
             return Config.read_overrides(h.config_path) if h.config_path.exists() else {}
         except ConfigError:
             return {}
 
     def mon_settings() -> dict:
+        """Monitoring settings (token, push sensor, client secret expiry, executor check) with defaults filled in."""
         return mon.settings(overrides())
 
     # ---------------------------------------------------------- Message Router (3.23)
     @app.post("/settings/messagerouter")
     @h.admin_required
     def settings_messagerouter():
+        """Message Router settings form. op: "save" (default), "check" (save, then test the connection and the
+        approval) or "new_key" (throw the sender key away and create a new one – it must be approved again)."""
         f = request.form
         ov = overrides()
         s = mr.settings(ov)
@@ -565,12 +633,13 @@ def register(app, h: SimpleNamespace) -> None:
             key = mr.SenderKey.load_or_create(key_file)
             store = h.store()
             if store:
-                mr.save_state(store, {})
+                mr.save_state(store, {})                 # the stored approval state belonged to the old key
             log.warning("Message Router: new sender key created by %s (ID %s) – must be approved again",
                         h.current_user()["username"], key.short_id)
             flash(f"New key created – approve ID {key.short_id} on the Message Router (after the next check).", "ok")
             return redirect(url_for("settings") + "#messagerouter")
         server = f.get("server", "").strip()
+        # host name, IPv4 or [IPv6], optionally with :port – nothing that could smuggle a URL or a path
         if server and not re.match(r"^(\[[0-9a-fA-F:]+\]|[A-Za-z0-9.\-:]+)$", server):
             flash("Message Router: enter the server as DNS name or IP address (optionally name:port).", "err")
             return redirect(url_for("settings") + "#messagerouter")
@@ -608,6 +677,8 @@ def register(app, h: SimpleNamespace) -> None:
         return redirect(url_for("settings") + "#messagerouter")
 
     def check_messagerouter(s: dict) -> dict:
+        """Connect to the Message Router now; store the result for the dashboard / monitoring and pin the server
+        fingerprint on first contact (mr.remember_pin). Returns the state dict (ok, status, short_id, error)."""
         state = mr.check(s, h.data_dir)
         store = h.store()
         if store:
@@ -616,18 +687,24 @@ def register(app, h: SimpleNamespace) -> None:
         mon.clear_cache()
         return state
 
+    # -------------------------------------------------------------- monitoring
     def metrics() -> mon.Metrics:
+        """Current health figures (worker state, errors, backlog, secret expiry, …) – see monitoring.collect."""
         c = h.cfg()
         return mon.collect(c, h.store(), h.worker.status if h.worker else None, h.config_error)
 
     def token_ok() -> bool:
+        """The monitoring APIs need no login, only the token (?token= or header X-MailRouter-Token).
+        No token configured = the APIs are switched off. Compared in constant time (hmac.compare_digest)."""
         token = mon_settings()["token"]
         given = request.args.get("token") or request.headers.get("X-MailRouter-Token") or ""
         return bool(token) and hmac.compare_digest(given.encode(), token.encode())
 
     @app.route("/api/prtg")
     def api_prtg():
-        """PRTG 'HTTP Data Advanced' sensor: GET /api/prtg?token=… (JSON) or …&format=xml."""
+        """PRTG 'HTTP Data Advanced' sensor: GET /api/prtg?token=… (JSON) or …&format=xml.
+
+        A wrong token still answers in PRTG format (error=1), so the sensor shows a readable message."""
         if not token_ok():
             return jsonify(prtg={"error": 1, "text": "MailRouter: monitoring token missing or wrong"}), 403
         m = metrics()
@@ -647,6 +724,10 @@ def register(app, h: SimpleNamespace) -> None:
     @app.post("/settings/monitoring")
     @h.admin_required
     def settings_monitoring():
+        """Monitoring settings form; op selects the part of the page:
+        "token" / "token_off" – new API token / switch the APIs off; "test" – push once to PRTG (nothing saved);
+        "system" – client secret expiry and update check; "executors" – executor health check;
+        anything else – the PRTG push sensor (URL, interval, TLS check)."""
         f = request.form
         ov = overrides()
         s = mon_settings()
@@ -663,7 +744,7 @@ def register(app, h: SimpleNamespace) -> None:
             elif not s["push_url"]:
                 flash("Enter the push URL first.", "err")
             else:
-                try:
+                try:                                   # the stored settings, but pushed even while pushing is off
                     h.worker.push_metrics({**s, "push_enabled": True})
                     flash("✓ Sent to PRTG.", "ok")
                 except Exception as exc:

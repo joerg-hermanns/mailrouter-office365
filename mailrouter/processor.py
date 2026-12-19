@@ -1,4 +1,39 @@
-"""Core logic: read mailboxes, apply rules, run actions, move or delete mails."""
+"""Core logic: read mailboxes, apply rules, run actions, move or delete mails.
+
+Who calls it: worker.Worker (web UI / Docker, under the worker's lock) and `python -m mailrouter run` (CLI).
+What it calls: rules (matching), actions (send_mail, forward, teams, webhook …), graph.GraphClient (Microsoft
+Graph, one client per mailbox) and state.StateStore (SQLite: what happened to every mail).
+
+One run (run_once) = all active mailboxes, one after the other
+---------------------------------------------------------------
+1. History clean-up (at most once a day), then the rules are read again (load_rules) – a broken rules file keeps
+   the last good version.
+2. Per mailbox (_run_mailbox), an error in one mailbox (e.g. no permission) does not stop the others:
+   - list the IDs of the mails in the source folder received since `since()` (oldest first, cheap request);
+   - skip mails the state store already settled (is_settled) – this happens locally, so mails nobody has a rule for
+     can stay in the inbox without being read again and again;
+   - process at most max_messages_per_run mails; the rest follow in the next run.
+3. Life of one mail (_process):
+   a) read the full message (text body, immutable ID – the ID stays the same when the mail is moved);
+      if Graph gives no usable sender address, the internet headers are read;
+   b) known mail with a pending final step (ACTION_OK / ACTION_FAILED): only retry the move/delete;
+   c) loop protection: a mail carrying the header X-MailRouter (sent by a MailRouter) is never processed (LOOP);
+   d) first matching rule (RuleSet.first_match) – none: NO_MATCH, optionally moved to the "unmatched" folder;
+   e) run the rule's actions in order (rate limits may skip one); all must succeed;
+   f) success: mark the mail (read, categories, flag, importance), state ACTION_OK, then the final step (_finish):
+      move to the target folder or delete -> DONE / DELETED;
+      failure: state ACTION_FAILED, move to the error folder (rule's or mailbox's) -> FAILED_MOVED, Teams card.
+   ACTION_OK / ACTION_FAILED are written *before* the final step, so a failed move is retried in the next run
+   without running the actions again. An unexpected exception (Graph down, broken mail) is recorded as ERROR and
+   retried up to state.MAX_ATTEMPTS times.
+
+Dry run (dry_run=True): the same matching, but no actions, no moving and nothing written to the state store – the
+dashboard's "Dry run" button and `run --dry-run`. simulate() / inspect() are read-only diagnostics for the web UI.
+
+Full scan ("Reprocess inbox"): the date limit is lifted for one mailbox and earlier final results of mails still in
+the source folder are ignored, until the whole folder was handled once (stored in the meta key full_scan:<mailbox>,
+so it survives restarts).
+"""
 from __future__ import annotations
 
 import logging
@@ -40,6 +75,7 @@ def is_settled(prev: dict | None, scan_started: str | None) -> bool:
 
 @dataclass
 class RunStats:
+    """Counters of one run (all mailboxes) – logged, shown on the dashboard; details = one line per mail."""
     checked: int = 0
     skipped: int = 0
     no_match: int = 0
@@ -59,10 +95,10 @@ class RunStats:
 class Box:
     """Working context for one mailbox during a run."""
     cfg: MailboxConfig
-    graph: GraphClient
-    source: str
-    error: str
-    unmatched: str | None
+    graph: GraphClient            # client bound to this mailbox (for_mailbox)
+    source: str                   # source folder path (usually the inbox)
+    error: str                    # default error folder (a rule may name its own)
+    unmatched: str | None         # folder for mails without a rule – None: they stay in the source folder
 
     @property
     def address(self) -> str:
@@ -70,6 +106,9 @@ class Box:
 
 
 class Processor:
+    """Processes the mailboxes of one configuration. Not thread-safe – the worker serialises all calls with its
+    lock; dry_run and preview_full_scan are switched by the worker for a single run."""
+
     def __init__(self, config: Config, graph: GraphClient, store: st.StateStore,
                  http: requests.Session | None = None, dry_run: bool = False):
         self.config = config
@@ -100,6 +139,7 @@ class Processor:
         return rules
 
     def box(self, mbx: MailboxConfig) -> Box:
+        """Box for a mailbox: its Graph client and folders (test doubles without for_mailbox share one client)."""
         graph = self.graph.for_mailbox(mbx.address) if hasattr(self.graph, "for_mailbox") else self.graph
         c = self.config
         return Box(mbx, graph, c.source_for(mbx), c.error_for(mbx), c.unmatched_for(mbx))
@@ -108,14 +148,18 @@ class Processor:
     def since(self, mailbox: str, create: bool = True) -> str | None:
         """Mails received before this point are ignored (except during a full scan).
 
-        It is the later of: the first start (or process_since) and the retention floor. The floor makes sure
-        that mails whose history was removed by the retention clean-up are not mistaken for new mails."""
+        It is the latest of: the first start (or process_since), the retention floor and the restart floor. The
+        retention floor makes sure that mails whose history was removed by the retention clean-up are not mistaken
+        for new mails; the restart floor is set by apply_restart_policy. All values are UTC ISO strings, compared
+        as text."""
         candidates = [self._base_since(mailbox, create), self.store.get_meta("retention_floor"),
                       self.store.get_meta("restart_floor")]
         candidates = [c for c in candidates if c]
         return max(candidates) if candidates else None
 
     def _base_since(self, mailbox: str, create: bool) -> str | None:
+        """process_since from the settings, else the first run of this mailbox (set now if create and not stored
+        yet – a new mailbox does not process its old mails). A dry run does not store it."""
         if self.config.process_since:
             return self.config.process_since
         key = f"first_run:{mailbox.lower()}"
@@ -156,6 +200,7 @@ class Processor:
                  floor, "only new mails" if mode == "none" else f"catch up at most {self.config.catch_up_days} days")
 
     def full_scan_pending(self, mailbox: str) -> str | None:
+        """Start time of a requested full scan of this mailbox (UTC ISO), None if there is none."""
         return self.store.get_meta(f"full_scan:{mailbox.lower()}") or None
 
     def cancel_full_scan(self, reason: str) -> list[str]:
@@ -201,6 +246,7 @@ class Processor:
         return removed
 
     def run_once(self) -> RunStats:
+        """One run over all active mailboxes (see the module doc). Never raises for a single mailbox or mail."""
         if not self.dry_run:
             try:
                 self.cleanup()
@@ -222,6 +268,8 @@ class Processor:
         return stats
 
     def _run_mailbox(self, box: Box, rules: RuleSet, stats: RunStats) -> None:
+        """Process the open mails of one mailbox's source folder (oldest first, at most max_messages_per_run).
+        Errors of single mails are recorded and do not abort; errors listing the folder propagate to run_once."""
         source_id = box.graph.resolve_folder(box.source)
         scan_started = self.full_scan_pending(box.address)
         if not scan_started and self.dry_run and box.address.lower() in self.preview_full_scan:
@@ -271,6 +319,7 @@ class Processor:
                     log.exception("[%s] Unexpected error for mail %s (attempt %d of %d): %s", box.address,
                                   message_id, attempts, st.MAX_ATTEMPTS, exc)
 
+        # the scan is finished once a run saw no more open mails than it could process
         if scan_started and not remaining and not self.dry_run:
             self.store.set_meta(f"full_scan:{box.address.lower()}", "")
             # afterwards continue normally: only new mails from now on
@@ -311,6 +360,8 @@ class Processor:
 
     def _process(self, mail: MailView, rules: RuleSet, stats: RunStats, box: Box,
                  fresh_since: str | None = None) -> None:
+        """Steps b) to f) of the module doc for one mail. fresh_since: start of a running full scan – results
+        older than that are ignored. Side effects (not in a dry run): actions, Graph changes, state store."""
         prev = self.store.get(mail.id)
         if prev and prev["status"] == st.ERROR:
             prev = None  # an earlier unexpected error – just try again
@@ -355,8 +406,9 @@ class Processor:
             if self.dry_run:
                 return
             if box.unmatched:
-                self.store.set(mail.id, st.NO_MATCH, target=box.unmatched, **meta)
-                self._finish(box, mail, box.unmatched, st.NO_MATCH, stats)
+                # stored only once the move worked (in _finish): if it fails, nothing is stored, so the next run
+                # looks at the mail again and retries the move – a stored NO_MATCH would be skipped for good
+                self._finish(box, mail, box.unmatched, st.NO_MATCH, stats, meta=meta)
             else:
                 self.store.set(mail.id, st.NO_MATCH, **meta)
             return
@@ -402,6 +454,10 @@ class Processor:
             self._notify_error(mail, rule, error, box)
 
     def _run_actions(self, mail: MailView, rule: Rule, box: Box) -> str | None:
+        """Run the rule's actions in order; stop at the first failure. Returns None on success, else the error text
+        (with the actions already done – they are not undone). Terminal actions (delete) are left to _finish;
+        actions over their rate limit are skipped and collected in self._limited. Each action gets the rule with
+        its own params (params_for) and the placeholder values of the mail (templating.context_for)."""
         ctx = ActionContext(mail=mail, rule=rule, graph=box.graph, config=self.config,
                             template_vars=context_for(mail, rule, box.address), http=self.http)
         done: list[str] = []
@@ -432,7 +488,7 @@ class Processor:
                 return msg
         return None
 
-    _limited: list[str] = []
+    _limited: list[str] = []          # actions skipped by a rate limit for the current mail (reset per mail)
 
     def _limit_reached(self, key: str, name: str, limit: tuple[int, int], rule: Rule, box: Box) -> bool:
         """"At most <max> per <minutes> minutes" for this action of this rule (sliding window)."""
@@ -449,8 +505,14 @@ class Processor:
         return True
 
     def _finish(self, box: Box, mail: MailView, target: str, final_status: str, stats: RunStats,
-                error: str | None = None) -> None:
-        """Final step: move to a folder or delete. If it fails, it is retried in the next run."""
+                error: str | None = None, meta: dict | None = None) -> None:
+        """Final step: move to a folder or delete, then store final_status.
+
+        target is a folder path or one of the markers st.DELETE_SOFT / st.DELETE_HARD. A missing folder is created
+        if create_missing_folders is on. A GraphError is only counted and logged – the stored state stays as it is;
+        for ACTION_OK / ACTION_FAILED that means the step is retried in the next run (see _process, step 1), for a
+        mail without a rule (nothing stored yet) the whole mail is looked at again. meta: extra columns to store
+        (sender, subject … – only needed when nothing was stored for the mail before)."""
         try:
             if target == st.DELETE_SOFT:
                 box.graph.delete_message(mail.id)
@@ -472,7 +534,7 @@ class Processor:
                     folder_id = box.graph.resolve_folder(target, create=self.config.create_missing_folders)
                     box.graph.move_message(mail.id, folder_id)
                 log.info("[%s]   moved to '%s'", box.address, target)
-            self.store.set(mail.id, final_status, target=target, error=error)
+            self.store.set(mail.id, final_status, target=target, error=error, **(meta or {}))
         except GraphError as exc:
             stats.move_errors += 1
             log.error("[%s]   %s failed (will be retried in the next run): %s", box.address, _label(target), exc)
@@ -563,6 +625,8 @@ class Processor:
         return {"mailbox": box.address, "folder": box.source, "rows": rows, "rule_errors": rules.errors}
 
     def _notify_error(self, mail: MailView, rule: Rule, error: str, box: Box) -> None:
+        """Teams card about a failed action to error_notification_webhook (a URL or the name of a configured
+        Teams webhook) – if one is set. Failures here are only logged."""
         from .actions.teams import resolve_url
         url = resolve_url(self.config.error_notification_webhook or "", self.config.teams_webhooks)
         if not url:
@@ -577,6 +641,7 @@ class Processor:
 
 
 def describe_changes(changes: dict) -> str:
+    """Readable text of mark_changes() for the log and the simulation ("marked as read; flagged, due …")."""
     parts = []
     if changes.get("isRead"):
         parts.append("marked as read")
@@ -591,4 +656,5 @@ def describe_changes(changes: dict) -> str:
 
 
 def _label(target: str) -> str:
+    """A target for messages: folder path as is, a delete marker ("::deleted …") without the leading colons."""
     return target.lstrip(":") if target.startswith("::") else target

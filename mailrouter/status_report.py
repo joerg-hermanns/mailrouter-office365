@@ -2,6 +2,12 @@
 
 Sources: the processing history (StateStore), the log file (errors, warnings, logins, reminders, clean-up) and the
 reminders file (overdue reminders). The period is "since the last status mail" (at most 7 days, default 24 hours).
+
+collect() is also used by monitoring.py (PRTG, last 24 hours). The worker checks is_due() and sends the mail;
+the period and the "once a day" marker are kept in the meta table of the state database.
+
+Note: logins, reminders and clean-up runs are counted by matching the *texts* of log lines (e.g. "Web UI login",
+"Folder clean-up finished:"). When such a log message is reworded elsewhere, adjust the patterns in collect().
 """
 from __future__ import annotations
 
@@ -26,6 +32,7 @@ TOP_ERRORS = 3
 
 @dataclass
 class Report:
+    """The figures of one period; `problems` decides between "all normal" and "needs attention"."""
     since: datetime
     until: datetime
     processed: int = 0
@@ -71,6 +78,7 @@ class Report:
 
 
 def _key(message: str) -> str:
+    """Groups the same error with other numbers / IDs (as notify._error_key) – for the most frequent errors."""
     first = message.splitlines()[0] if message else ""
     first = re.sub(r"[A-Za-z0-9_\-=]{24,}", "…", first)
     return re.sub(r"\d+", "#", first)[:200]
@@ -78,7 +86,8 @@ def _key(message: str) -> str:
 
 def collect(store, log_file: Path | None, reminders_file: Path | None, since: datetime, until: datetime,
             service: str = "running", last_run: str | None = None, last_run_error: str | None = None) -> Report:
-    """since/until: aware local datetimes."""
+    """Figures for the period since … until (aware local datetimes). Reads the last MAX_LOG_LINES lines of the log
+    file; a log line without a time stamp belongs to the entry above it (tracebacks)."""
     from .web.logs import LINE_RE, tail_lines         # lazy: the web package imports this module too
     r = Report(since=since, until=until, service=service, last_run=last_run, last_run_error=last_run_error)
 
@@ -179,7 +188,9 @@ def render(r: Report) -> tuple[str, str]:
 
 
 def is_due(settings, store, now: datetime) -> bool:
-    """Once a day from the configured time on (also later that day, e.g. after a downtime)."""
+    """Once a day from the configured time on (also later that day, e.g. after a downtime).
+    settings = notify.Settings; `now` is local time. The attempt marker is set by the caller, also when sending
+    fails, so a broken mail setup does not retry every minute."""
     if not (settings.status_enabled and settings.status_to and settings.sender):
         return False
     hh, mm = (int(x) for x in (settings.status_time or "07:00").split(":"))

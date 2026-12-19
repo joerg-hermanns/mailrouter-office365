@@ -1,4 +1,52 @@
 /* MailRouter – small helpers for the web UI (no external libraries) */
+// =====================================================================================================================
+// How this file is organised
+//
+// Vanilla JavaScript, no build step, no framework. base.html loads it at the end of <body> on every page, so the DOM
+// of the page already exists when it runs. It has three parts:
+//
+// 1. Top-level helper functions (mrBlocks, mrInsertOrWrap) – plain function declarations, hoisted, so the MR module
+//    and the global listeners at the end can use them.
+// 2. const MR = (() => { … })() – one module (IIFE) holding everything else:
+//      basics ............ csrf(), esc() (HTML-escape every server or user value put into innerHTML), post()
+//      dashboard ......... pollStatus (worker state pill), dashIdle ("rules without hits")
+//      rule form ......... ruleForm, search regex variables / chips (regexVars, regexVarChips, .rx-ins),
+//                          regexChoice, actionTabs, regexTest, regexFile, ruleNumber, folderPickers, conditionEditor,
+//                          ruleSummary, ruleSteps (wizard: one section at a time)
+//      rules list ........ ruleTest (test dialog), ruleFilter (also reminders, templates, recipients, …)
+//      log viewer ........ logViewer
+//      settings .......... settingsPage, wordingForm
+//      inbox check ....... senderDetails, tableSearch
+//      reminders ......... reminderForm, scheduleCheck, recipientPicker, templateSelect
+//      templates/previews  markdownHelp, templateForm, visibilityUsers, mailPreview (sandboxed iframe)
+//      form layout ....... formNav, hintToggles, stickySave, tabs
+//      page chrome ....... themeToggle, rowMenus, dialogs, toasts, navMenus
+//      executors ......... execResult, executorsPage, executorForm, runResult
+//    Functions that every page may need are called once inside the module (formNav(); … dashIdle();) and do
+//    nothing when their elements are missing. Page-specific ones are returned in the object at the end and called
+//    by the page itself: {% block scripts %}<script>MR.ruleForm(); MR.folderPickers();</script>{% endblock %}.
+// 3. Global listeners after the module: placeholder chips (.ph-chip), data-confirm, data-confirm-click.
+//
+// How templates hook in – mostly by attributes, not by ids in this file:
+//   data-confirm="…"        on a <form>: confirm() before it is submitted
+//   data-confirm-click="…"  on a button / link: confirm() before the click goes through (capture phase)
+//   .ph-chips data-field=…  a chip box for the form field of that name; each .ph-chip inserts data-ph at the cursor,
+//                           a chip with data-wrap wraps the selection in [[ … ]] (conditional part)
+//   .rx-ins data-ins=…      hint entry inserted into the last used text field (data-kind="keyword" -> keywords field)
+//   data-rx-name / -rx-list examples in hints that follow the named groups of the search regex (event mr:regexvars)
+//   data-nav="Label" + id   a section in the left navigation (formNav) or a wizard step (inside [data-steps])
+//   data-tabs / data-tab    tab bar <nav class="tabs"> and its panels (several keys space-separated)
+//   data-rowmenu            on a <table>: row buttons move into a "⋯" menu (data-keep / .primary stay visible)
+//   data-table-search=sel   quick search over the rows of that table; data-table-filter chips filter data-filter-key
+//   data-flash              on .flash.ok messages: shown as a toast that fades out
+//   .sticky-bar             inside a form: "Unsaved changes" note and a warning before leaving the page
+//
+// Shared state on window: MR_REGEX_VARS (named groups of the current search regex), MR_LAST_FIELD (last text field
+// the user typed in), MR_showTab(key) (set by tabs()). Server answers are JSON; POSTs send the CSRF token from
+// <meta name="csrf-token"> as header X-CSRF-Token.
+// =====================================================================================================================
+
+// ------------------------------------------------------------------------------------- top-level helpers
 /* conditional parts (3.34): [[Phone: {phone}]] – kept without the brackets if every placeholder in it has a value,
    otherwise removed (same rules as placeholder_fill.resolve_blocks on the server; [[…]] without a placeholder stays).
    Function declarations: usable everywhere in this file, also while the MR module below is being set up. */
@@ -26,16 +74,21 @@ function mrInsertOrWrap(field, chip, start, end) {
   field.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
+// ------------------------------------------------------------------------------------- MR module
 const MR = (() => {
+  /* ---- basics: CSRF token, HTML escaping, JSON POST ------------------------------------------------------------- */
   const csrf = () => document.querySelector('meta[name=csrf-token]').content;
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+  /* form-encoded POST with the CSRF header; the answer is expected as JSON */
   async function post(url, data) {
     const body = new URLSearchParams(data);
     const r = await fetch(url, { method: 'POST', body, headers: { 'X-CSRF-Token': csrf() } });
     return r.json();
   }
 
+  /* ---- dashboard: worker state ---------------------------------------------------------------------------------- */
+  /* asks /api/status every 3 s and updates the state pill and "next run"; reloads the page once a run has finished */
   function pollStatus() {
     const tick = async () => {
       try {
@@ -49,12 +102,15 @@ const MR = (() => {
         el.dataset.busy = s.busy ? '1' : '0';
         document.getElementById('st-next').textContent = s.next_run || '–';
         if (wasBusy && !s.busy) location.reload(); // run finished -> show results
-      } catch (e) { /* ignorieren */ }
+      } catch (e) { /* ignore – the next tick tries again */ }
     };
     tick();
     setInterval(tick, 3000);
   }
 
+  /* ---- rule form ------------------------------------------------------------------------------------------------ */
+  /* entry point of the rule form (rule_form.html): actions -> target folder / "delete" note and the action panels,
+     plus the search regex tools. The condition editor and the folder pickers are started by the page separately. */
   function ruleForm() {
     const boxes = [...document.querySelectorAll('input[name=actions]')];
     const update = () => {
@@ -348,8 +404,6 @@ const MR = (() => {
     zone.addEventListener('drop', (e) => load(e.dataTransfer.files[0]));
   }
 
-  /* Folder pickers: a select with the folders of the selected mailbox, plus "New folder …".
-     The real form value lives in a hidden input. Falls back to a text field if the list cannot be loaded. */
   /* New rule / clean-up folder: the number follows the chosen mailbox (numbers count per mailbox) – until it is
      typed in by hand. */
   function ruleNumber() {
@@ -363,6 +417,9 @@ const MR = (() => {
     sel.addEventListener('change', () => { if (!typed && next[sel.value]) inp.value = next[sel.value]; });
   }
 
+  /* Folder pickers (rule form, clean-up form): a select with the folders of the selected mailbox, plus
+     "New folder …". The real form value lives in a hidden input. Falls back to a text field if the list cannot be loaded.
+     Markup: .folder-picker[data-required][data-existing-only][data-empty] with .fp-select, .fp-input, .fp-status. */
   function folderPickers() {
     const mailboxSel = document.getElementById('mailbox-select');
     const pickers = [...document.querySelectorAll('.folder-picker')];
@@ -448,6 +505,7 @@ const MR = (() => {
     load(true);
   }
 
+  /* settings page: folder suggestions (<datalist id=listId>) of the default mailbox */
   async function loadFolders(listId) {
     const dl = document.getElementById(listId);
     if (!dl) return;
@@ -457,6 +515,8 @@ const MR = (() => {
     } catch (e) { /* offline */ }
   }
 
+  /* ---- rules list: test dialog ---------------------------------------------------------------------------------- */
+  /* "Test rules": sender / subject / text are checked on the server (/rules/test); shows the first matching rule */
   function ruleTest() {
     const form = document.getElementById('testform');
     const out = document.getElementById('testresult');
@@ -473,6 +533,9 @@ const MR = (() => {
     });
   }
 
+  /* ---- log viewer ----------------------------------------------------------------------------------------------- */
+  /* logs page: loads /api/logs with level and search text (debounced), optionally every 5 s ("auto"); the server
+     already restricts non-administrators to the entries of their mailboxes */
   function logViewer() {
     const bar = document.getElementById('logfilter');
     const body = document.getElementById('logbody');
@@ -495,6 +558,9 @@ const MR = (() => {
     load(); schedule();
   }
 
+  /* ---- settings page -------------------------------------------------------------------------------------------- */
+  /* mailbox rows and Teams / webhook rows (add with data-add="mbx|teams|…", remove with data-remove), folder
+     suggestions per mailbox, test buttons for the notifications (data-test-notify) and Teams webhooks */
   function settingsPage() {
     const nextNo = () => Math.max(0, ...[...document.querySelectorAll('#mbx-rows [name=mbx_no]')].map((i) => parseInt(i.value, 10) || 0)) + 1;
     const tpl = (kind) => kind === 'mbx' ? `<div class="kvrow mbx"><input name="mbx_no" type="number" min="1" max="9999" step="1" value="${nextNo()}" title="Group number – order of the mailboxes" aria-label="Number">
@@ -550,6 +616,9 @@ const MR = (() => {
     });
   }
 
+  /* ---- inbox check: sender details ------------------------------------------------------------------------------ */
+  /* a click on [data-sender-details=<message id>] opens #sender-dialog with what MailRouter takes as the sender,
+     the Graph from / sender / replyTo fields and the sender-related internet headers (/api/message-sender) */
   function senderDetails(mailbox) {
     const dlg = document.getElementById('sender-dialog');
     if (!dlg) return;
@@ -588,6 +657,7 @@ const MR = (() => {
     });
   }
 
+  /* ---- list filters --------------------------------------------------------------------------------------------- */
   /* Rules page: show only selected mailboxes, search text, state filter. The mailbox choice is remembered
      in this browser; search and state are not (so nobody wonders later why rules are "missing"). */
   function ruleFilter() {
@@ -769,6 +839,7 @@ const MR = (() => {
     apply();
   }
 
+  /* ---- reminders ------------------------------------------------------------------------------------------------ */
   /* settings → wording of the days left: "Fill in English" only fills the fields, saving stays a separate click */
   function wordingForm() {
     const form = document.getElementById('wordingform');
@@ -908,6 +979,7 @@ const MR = (() => {
     upd();
   }
 
+  /* ---- rule form: condition editor ------------------------------------------------------------------------------ */
   /* Rule form, mode "Detailed": tree of brackets (AND/OR) and sub-rules (senders + keywords). The tree is kept as
      JSON in the hidden field "condition"; the formula ((1 OR 2) AND 3) is shown live. */
   function conditionEditor() {
@@ -1061,6 +1133,7 @@ const MR = (() => {
     applyMode();
   }
 
+  /* ---- templates and mail previews ------------------------------------------------------------------------------ */
   /* text format select: the Markdown help is only shown for Markdown */
   function markdownHelp() {
     const formatSel = document.getElementById('body-format');
@@ -1094,7 +1167,7 @@ const MR = (() => {
     });
   }
 
-  /* template form: user list only for "chosen users", with a search */
+  /* template form: Markdown help, mail preview and the user list for "only chosen users" */
   function templateForm() {
     markdownHelp();
     const form = document.getElementById('templateform');
@@ -1479,6 +1552,7 @@ const MR = (() => {
     setTimeout(render, 1500);   // after the folder pickers have loaded
   }
 
+  // form layout: runs on every page – each function returns early if the page has none of its elements
   formNav();
   hintToggles();
   ruleSteps();
@@ -1486,6 +1560,7 @@ const MR = (() => {
   tabs();
   ruleSummary();
 
+  /* ---- page chrome: theme, row menus, quick search, dialogs, toasts, side menu ---------------------------------- */
   /* light / dark / automatic: the topbar button cycles and stores the choice with the user */
   function themeToggle() {
     const form = document.getElementById('theme-form');
@@ -1500,8 +1575,6 @@ const MR = (() => {
   }
   themeToggle();
 
-  /* 3.29: side menu – ☰ opens it on small screens (backdrop, Escape or a link closes it); "⋯" and user menus
-     (<details class="menu-more">) close on a click outside, on Escape and when another one opens */
   /* 3.31: list rows – the buttons of a row (except the main one) go into a ⋯ menu; rows with a state get a dot.
      Opt-in per table with data-rowmenu; the forms are moved as they are, so confirmations keep working. */
   const MORE_SVG = '<svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg>';
@@ -1618,6 +1691,8 @@ const MR = (() => {
     });
   }
 
+  /* 3.29: side menu – ☰ opens it on small screens (backdrop or Escape closes it); "⋯" and user menus
+     (<details class="menu-more">) close on a click outside, on Escape and when another one opens */
   function navMenus() {
     const toggle = document.getElementById('nav-toggle');
     const setNav = (open) => {
@@ -1668,6 +1743,7 @@ const MR = (() => {
       const d = b.closest('details'); if (d) d.open = false;
     }));
   }
+  /* ---- executors ------------------------------------------------------------------------------------------------ */
   /* Executors: connection test – result as HTML (version, allowed commands) */
   function execResult(r) {
     if (!r.ok) return `<span class="pill err">failed</span> ${esc(r.message || 'unknown error')}`;
@@ -1678,6 +1754,7 @@ const MR = (() => {
       + (r.inline ? ' · own command lines (inline) allowed' : '') + '</div>';
   }
 
+  /* executors list: "Test" per executor (data-exec-test=<name>), result in the row data-exec-result=<name> */
   function executorsPage() {
     document.querySelectorAll('[data-exec-test]').forEach((btn) => btn.addEventListener('click', async () => {
       const row = document.querySelector(`[data-exec-result="${CSS.escape(btn.dataset.execTest)}"]`);
@@ -1690,6 +1767,8 @@ const MR = (() => {
     }));
   }
 
+  /* executor form: paste the block from "add-client", read the certificate fingerprint (warns if it changed),
+     test the connection with the unsaved values, run a test command with a dummy mail (after confirm()) */
   function executorForm() {
     const form = document.getElementById('executorform');
     if (!form) return;
@@ -1762,6 +1841,7 @@ const MR = (() => {
     });
   }
 
+  /* result of a test command as HTML: state, exit code, parameters, stdout / stderr (all values escaped) */
   function runResult(r) {
     if (!r.done) return `<span class="pill err">failed</span> ${esc(r.message || 'unknown error')}`;
     const secs = r.seconds != null ? ` · ${Number(r.seconds).toFixed(1)} s` : '';
@@ -1779,6 +1859,7 @@ const MR = (() => {
       + (!r.stdout && !r.stderr && r.status !== 'started' ? '<div class="mt muted">No output.</div>' : '');
   }
 
+  // page chrome and small helpers: also run on every page
   rowMenus();
   navMenus();
   dialogs();
@@ -1786,6 +1867,7 @@ const MR = (() => {
   wordingForm();
   ruleNumber();
 
+  /* ---- dashboard ------------------------------------------------------------------------------------------------ */
   /* dashboard: "rules without hits" for 30 / 60 / 90 days */
   function dashIdle() {
     const btns = document.querySelectorAll('[data-idle]');
@@ -1803,10 +1885,12 @@ const MR = (() => {
   }
   dashIdle();
 
+  // the page-specific entry points, called by the templates as MR.<name>(…)
   return { senderDetails, pollStatus, ruleForm, folderPickers, loadFolders, ruleTest, logViewer, settingsPage,
            ruleFilter, regexTest, regexFile, reminderForm, templateForm, visibilityUsers, conditionEditor, executorsPage, executorForm, tableSearch };
 })();
 
+// ------------------------------------------------------------------------------------- global listeners
 /* clickable placeholders: insert "{name}" etc. at the cursor position of the field they belong to */
 document.addEventListener('mousedown', (ev) => {
   if (ev.target.closest && ev.target.closest('.ph-chip')) ev.preventDefault();   // keep the cursor in the field
@@ -1814,8 +1898,10 @@ document.addEventListener('mousedown', (ev) => {
 document.addEventListener('click', (ev) => {
   const chip = ev.target.closest && ev.target.closest('.ph-chip');
   if (!chip || chip.disabled) return;
+  const bar = chip.closest('.ph-chips');                  // a chip outside a chip bar has no field to fill
+  if (!bar || !bar.dataset.field) return;
   const scope = chip.closest('form') || document;
-  const field = scope.querySelector(`[name="${chip.closest('.ph-chips').dataset.field}"]`);
+  const field = scope.querySelector(`[name="${bar.dataset.field}"]`);
   if (!field || field.disabled || field.readOnly) return;
   const start = field.selectionStart ?? field.value.length;
   const end = field.selectionEnd ?? start;

@@ -8,6 +8,11 @@ Conditional parts: [[Telefon: {customer_phone}]] shows its content only if every
 (not empty); otherwise the whole part disappears – on a line of its own together with that line. Parts can be nested;
 a part without placeholders of its own is shown if at least one of the parts inside it is shown.
 [[…]] without a placeholder in it stays exactly as it is (e.g. a JSON array in a webhook text).
+
+How the [[…]] parts are resolved (resolve_blocks): the innermost part is handled first and replaced by a marker
+from the Unicode private use area (_SHOWN / _DROPPED / _KEEP_*), so the next outer part can see whether something
+inside it was shown; at the end all markers are removed. The parts are resolved before the placeholders are filled,
+so a value containing "[[" or "]]" can never create or close a part.
 """
 from __future__ import annotations
 
@@ -23,6 +28,7 @@ _SHOWN, _DROPPED = "\ue002", "\ue003"                # marks where an inner part
 
 
 def _blank(s: str) -> bool:
+    """Only white space (and markers of inner parts) – used to tell whether a part stands on a line of its own."""
     return not s.replace(_SHOWN, "").replace(_DROPPED, "").strip()
 
 
@@ -53,7 +59,8 @@ def _drop(text: str, start: int, end: int) -> str:
 
 
 def resolve_blocks(template: str, has_value: Callable[[str], bool]) -> str:
-    """[[…]] parts: kept without the brackets if every placeholder in them has a value, otherwise removed."""
+    """[[…]] parts: kept without the brackets if every placeholder in them has a value, otherwise removed.
+    has_value(name) says whether a placeholder (with its raw name, aliases not yet resolved) is filled."""
     text = template or ""
     if "[[" not in text:
         return text

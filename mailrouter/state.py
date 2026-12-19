@@ -1,7 +1,21 @@
-"""Processing state per message (SQLite).
+"""Processing state per message (SQLite) – the state database (config: state_db, default mailrouter_state.sqlite).
 
 Prevents double processing: if the actions succeeded but moving/deleting failed,
 the next run only retries that last step – the actions (e.g. sending a mail) never run twice.
+
+Tables:
+  messages    one row per mail ever looked at, keyed by its immutable Graph message ID: mailbox, subject, sender,
+              matching rule, status (see the constants below), target folder (or a DELETE_* marker), last error,
+              number of unexpected errors (attempts), updated_at (UTC ISO). This is the processing history shown in
+              the web UI; finished rows are purged after retention_days (purge), pending ones are kept.
+  rule_stats  hits / failures per rule and local day – kept STATS_KEEP_DAYS, independent of the history.
+  action_log  one row per executed rate-limited action (rule id, action, time) – for "at most N per M minutes".
+  run_log     one row per worker run (duration, mails, failures, Graph throttling) – dashboard, kept RUN_LOG_DAYS.
+  meta        small key/value store for other modules (e.g. catch-up floors of the processor, folder clean-up
+              history, last status mail, Message Router and system check results).
+
+Used by the processor and worker (writing) and the web UI / monitoring / status mail (reading). Each thread opens
+its own StateStore; WAL mode lets the web UI read while the worker writes.
 """
 from __future__ import annotations
 
@@ -42,6 +56,8 @@ def _now() -> str:
 
 
 class StateStore:
+    """Access to the state database. Creates the tables and migrates old files on open; every write commits."""
+
     def __init__(self, path: Path | str):
         # check_same_thread=False: worker thread and web server use their own instances,
         # WAL allows reading (web) while the worker writes.
@@ -92,12 +108,14 @@ class StateStore:
 
     # ------------------------------------------------------------ rate limits
     def record_action(self, rule_id: str, action: str, ts: float | None = None) -> None:
+        """Note that a rule ran a rate-limited action now (or at `ts`, epoch seconds)."""
         import time
         self.conn.execute("INSERT INTO action_log (rule_id, action, ts) VALUES (?, ?, ?)",
                           (rule_id, action, time.time() if ts is None else ts))
         self.conn.commit()
 
     def count_actions(self, rule_id: str, action: str, since: float) -> int:
+        """How often the rule ran this action since `since` (epoch seconds) – the sliding rate-limit window."""
         return self.conn.execute("SELECT COUNT(*) FROM action_log WHERE rule_id = ? AND action = ? AND ts >= ?",
                                  (rule_id, action, since)).fetchone()[0]
 
@@ -110,6 +128,7 @@ class StateStore:
     STATS_KEEP_DAYS = 400
 
     def record_hit(self, rule_id: str, failed: bool = False, when: datetime | None = None) -> None:
+        """Count one match of a rule on the local day of `when` (default now); failed = its actions failed."""
         when = when or datetime.now(timezone.utc)
         self.conn.execute("""
             INSERT INTO rule_stats (rule_id, day, hits, failed, last_hit) VALUES (?, ?, 1, ?, ?)
@@ -183,6 +202,7 @@ class StateStore:
 
     # ------------------------------------------------------------ dashboard
     def counts_between(self, start_iso: str, end_iso: str) -> dict[str, int]:
+        """{status: n} of the history rows changed in [start_iso, end_iso)."""
         return dict(self.conn.execute("SELECT status, COUNT(*) FROM messages WHERE updated_at >= ? AND updated_at < ? "
                                       "GROUP BY status", (start_iso, end_iso)).fetchall())
 
@@ -225,6 +245,7 @@ class StateStore:
                                       (since,)).fetchall())
 
     def get(self, message_id: str) -> dict | None:
+        """The history row of a mail as a dict (KEYS), or None if the mail was never seen."""
         row = self.conn.execute(f"SELECT {', '.join(KEYS)} FROM messages WHERE message_id = ?",
                                 (message_id,)).fetchone()
         if not row:
@@ -236,6 +257,8 @@ class StateStore:
     def set(self, message_id: str, status: str, *, mailbox: str | None = None, internet_id: str | None = None,
             subject: str | None = None, sender: str | None = None, rule: str | None = None,
             target: str | None = None, error: str | None = None, sender_name: str | None = None) -> None:
+        """Insert or update a mail's row. Values passed as None keep the stored ones (COALESCE) – except
+        `error`, which is always replaced, so a success clears an earlier error."""
         self.conn.execute("""
             INSERT INTO messages (message_id, mailbox, internet_id, subject, sender, rule, status, target, error,
                                   updated_at, sender_name)
@@ -289,11 +312,13 @@ class StateStore:
         return {"count": count, "oldest": oldest, "size_bytes": size}
 
     def clear_no_match(self) -> int:
+        """Forget all "no rule matched" rows – those mails are evaluated again on the next run."""
         cur = self.conn.execute("DELETE FROM messages WHERE status = ?", (NO_MATCH,))
         self.conn.commit()
         return cur.rowcount
 
     def get_meta(self, key: str) -> str | None:
+        """A value of the meta key/value table (None if missing)."""
         row = self.conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
         return row[0] if row else None
 
@@ -303,10 +328,12 @@ class StateStore:
         self.conn.commit()
 
     def delete(self, message_id: str) -> None:
+        """Forget one mail – it is evaluated again as if it were new."""
         self.conn.execute("DELETE FROM messages WHERE message_id = ?", (message_id,))
         self.conn.commit()
 
     def counts(self, since_iso: str | None = None) -> dict[str, int]:
+        """{status: n} of the whole history, or of the rows changed since since_iso."""
         sql, args = "SELECT status, COUNT(*) FROM messages", []
         if since_iso:
             sql += " WHERE updated_at >= ?"
@@ -315,7 +342,11 @@ class StateStore:
 
     def search(self, status: str | None = None, text: str | None = None, limit: int = 100, offset: int = 0,
                mailbox: str | None = None, mailboxes: list[str] | None = None) -> tuple[list[dict], int]:
-        """mailboxes: restrict to these mailboxes (None = no restriction, [] = nothing)."""
+        """One page of the history, newest first: (rows, total number of matching rows).
+
+        status / mailbox / text filter; text is a substring search in subject, sender, rule and error.
+        mailboxes: restrict to these mailboxes (None = no restriction, [] = nothing) – used for users who may only
+        see their own mailboxes."""
         where, args = [], []
         if status:
             where.append("status = ?")

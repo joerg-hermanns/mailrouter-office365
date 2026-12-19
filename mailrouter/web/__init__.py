@@ -1,4 +1,34 @@
-"""Web UI: manage rules, control runs, view processed mails, inbox diagnostics, logs and settings."""
+"""Web UI: manage rules, control runs, view processed mails, inbox diagnostics, logs and settings.
+
+`create_app()` is the Flask app factory; `__main__` calls it with the running background `worker`
+(mailrouter.worker – it holds the loaded `Config`, the Graph client and the run status). Without a worker
+(invalid config.yaml) the UI still starts so that an administrator can see and fix the error.
+
+Everything lives inside `create_app()` as closures, so all helpers and routes share the same `config_path`,
+`worker`, user store, locks and caches without globals. Map of the function, in file order:
+
+  * app setup – session cookie (`_SessionInterface`: Secure flag automatic behind HTTPS), secret key in
+    data/.secret_key, `TrustedProxyMiddleware` (real client IP from X-Forwarded-For), 5 MB request limit,
+    12 h session lifetime, the built-in administrator from MAILROUTER_WEB_USER / _PASSWORD(_HASH)
+  * helpers – `cfg()` (worker config, or config.yaml read again), rules file I/O (`load_entries`,
+    `save_rules` with change history), `store()` (StateStore per request in `g`), mailbox numbering
+  * guards – `guard_regex` (who may set which search regex) and `guard_rule` (what a non-administrator may not
+    save: inline commands, foreign senders, internal webhook targets, risky regexes)
+  * login – local users (data/users.json), the built-in emergency administrator and optional single sign-on
+    with Entra ID (`SsoClient`); failed-login throttling per IP and per user name; e-mail notifications
+  * permission model – `current_user`, `is_admin`, `can_write`, `can_see`, `can_edit` and the route decorators
+    `login_required` / `writer_required` / `admin_required` (see the comment at "users / roles")
+  * request hooks – access list (data/access.txt, runs first), CSRF token check for every POST, security
+    headers, template context
+  * route groups (section headers below): branding/health/login/SSO, dashboard + run control, rules,
+    processed mails, inbox diagnostics, logs, settings, folder clean-up, executors, access list, users/account,
+    reminders, reminder templates, search regex library, mail recipients, customers, …
+
+More routes (open mail in Outlook, rule history/restore/simulation, reminder ICS feed and import, backup /
+restore, messagerouter/monitoring settings, the PRTG and health APIs) live in web/extras.py. At the end
+`create_app()` hands the helpers those routes need to `extras.register(app, SimpleNamespace(...))`, so they
+use the same permission checks and state as the routes here.
+"""
 from __future__ import annotations
 
 import hmac
@@ -81,6 +111,25 @@ class _SessionInterface(SecureCookieSessionInterface):
             return False
 
 
+def int_arg(value, default: int, lo: int, hi: int) -> int:
+    """A number from a query parameter, limited to lo..hi – the default for anything that is not a number (instead
+    of a 500 error for ?page=abc)."""
+    try:
+        return min(max(int(value), lo), hi)
+    except (TypeError, ValueError):
+        return default
+
+
+def referrer_path(default: str) -> str:
+    """Where to go back after a form: the path of the Referer if it is a page of this server, otherwise default."""
+    from urllib.parse import urlsplit
+    ref = urlsplit(request.referrer or "")
+    if ref.netloc and ref.netloc != request.host:
+        return default
+    target = (ref.path or "") + (f"?{ref.query}" if ref.query else "")
+    return target if local_path(target) else default
+
+
 def local_path(target: str) -> bool:
     """A redirect target on this server: "/rules?x=1" yes – "//evil.com", "/\\evil.com" (browsers read the
     backslash as a slash), "https://…" and anything with control characters no."""
@@ -91,6 +140,7 @@ def local_path(target: str) -> bool:
     parts = urlsplit(t)
     return not parts.scheme and not parts.netloc
 
+# processing state of a mail (state.py) -> (label, CSS class of the status pill)
 STATUS_LABELS = {
     st.DONE: ("Done", "ok"),
     st.DELETED: ("Deleted", "ok"),
@@ -137,12 +187,14 @@ def sender_label(address: str | None, name: str | None = None) -> str:
 
 
 def target_label(target: str | None) -> str:
+    """Target folder for display; a target starting with "::" is a delete mode (shown with a bin icon)."""
     if not target:
         return "–"
     return "🗑 " + target.lstrip(":") if target.startswith("::") else target
 
 
 def _tz() -> ZoneInfo:
+    """Display time zone (TZ of the container, default Europe/Berlin; UTC if the name is unknown)."""
     try:
         return ZoneInfo(os.environ.get("TZ", "Europe/Berlin"))
     except Exception:
@@ -150,6 +202,8 @@ def _tz() -> ZoneInfo:
 
 
 def _secret_key(data_dir: Path) -> str:
+    """Key that signs the session cookie: MAILROUTER_SECRET_KEY, else data/.secret_key (created once, mode 600) –
+    so sessions survive a container restart."""
     if os.environ.get("MAILROUTER_SECRET_KEY"):
         return os.environ["MAILROUTER_SECRET_KEY"]
     f = data_dir / ".secret_key"
@@ -165,6 +219,13 @@ BUILD = build_date()      # once per process: shown in the footer
 def create_app(config_path: str | Path, worker=None, config_error: str | None = None,
                sso: SsoClient | None = None, access: "acc.AccessList | None" = None,
                notifier: "nt.Notifier | None" = None) -> Flask:
+    """Build the Flask app for the web UI.
+
+    config_path: data/config.yaml – its folder is the data directory (users, access list, secret key, branding).
+    worker: the running background service; None when the configuration is invalid (then `config_error` holds
+    the message shown to administrators and actions that need the service are refused).
+    sso / access / notifier: injected by tests; by default built from the environment / data directory.
+    """
     config_path = Path(config_path).resolve()
     data_dir = config_path.parent
     branding.set_data_dir(data_dir)
@@ -187,11 +248,13 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         PERMANENT_SESSION_LIFETIME=timedelta(hours=12),
         MAX_CONTENT_LENGTH=5 * 1024 * 1024,
     )
-    rules_lock = threading.Lock()
+    rules_lock = threading.Lock()             # one writer of rules.json at a time (read-modify-write in the routes)
     failed_logins: dict[str, deque] = defaultdict(deque)       # per client IP: 10 in 10 minutes
     failed_names: dict[str, deque] = defaultdict(deque)        # per user name: 30 in 10 minutes, whatever the IP
-    folder_cache: dict[str, tuple[float, list[str]]] = {}
+    folder_cache: dict[str, tuple[float, list[str]]] = {}     # mailbox -> (time read, folder paths) for /api/folders
 
+    # the built-in administrator: always exists, also with SSO (emergency login); a random password is logged
+    # when none is configured, so a fresh installation is never open
     web_user = os.environ.get("MAILROUTER_WEB_USER", "admin")
     pw_hash = os.environ.get("MAILROUTER_WEB_PASSWORD_HASH")
     pw_plain = os.environ.get("MAILROUTER_WEB_PASSWORD")
@@ -204,6 +267,8 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
 
     # ------------------------------------------------------------- helpers
     def cfg() -> Config | None:
+        """The current configuration: the worker's (reloaded by it after changes), else config.yaml read now;
+        None if it is invalid."""
         if worker is not None:
             return worker.config
         try:
@@ -220,6 +285,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         return read_entries(p) if p.exists() else []
 
     def snapshot(entries: list[dict]) -> list[dict]:
+        """Deep copy of the rule entries – the "before" state for the change history."""
         return json.loads(json.dumps(entries))
 
     def save_rules(before: list[dict], after: list[dict], note: str = "") -> None:
@@ -231,6 +297,8 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
             log.warning("Rule history could not be written: %s", exc)
 
     def store() -> st.StateStore | None:
+        """The state database (processed mails, statistics, meta values) – one connection per request, closed in
+        `_close`; None without a valid configuration."""
         c = cfg()
         if not c:
             return None
@@ -254,6 +322,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         return (m.num_start, m.num_step) if m else (10, 10)
 
     def ruleset(entries=None):
+        """Compile the entries like the worker does – gives the active rules and the problems per entry."""
         entries = load_entries() if entries is None else entries
         return build_ruleset(entries, get_actions(), label="position", offset=1, known_mailboxes=mailbox_addresses(),
                              regexes=regex_index())
@@ -263,15 +332,19 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         return srx.library_path(rules_path())
 
     def regex_index() -> dict[str, dict]:
+        """All library regexes by id (rules refer to them with search_regex_id)."""
         return srx.index(srx.load(regexes_file()))
 
     def usable_regexes() -> list[dict]:
+        """Library regexes the current user may choose in a rule (shared ones, own ones; all for administrators)."""
         me = current_user()["username"]
         return [r for r in srx.load(regexes_file()) if srx.usable_by(r, me, is_admin())]
 
     def guard_regex(entry: dict, existing: dict | None) -> dict:
         """Only administrators write search regexes: other users choose a library regex available to them or none;
-        an own regex an administrator put into the rule stays as it is."""
+        an own regex an administrator put into the rule stays as it is. Changes `entry` in place and returns it.
+
+        search_regex_id in the form: "" = none, "_own" = the pattern typed into the rule, else a library id."""
         choice = entry.get("search_regex_id") or ""
         old_id = (existing or {}).get("search_regex_id") or ""
         old_own = "" if old_id else (existing or {}).get("search_regex") or ""
@@ -292,7 +365,10 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         """What the current user may not save in this rule – these problems cannot be overridden with "save anyway".
         Non-administrators: a mailbox is required; in 'Extra JSON' no own command line (inline) and no sender
         (from) outside their own mailboxes; webhooks / Teams channels only to public addresses. Everybody: no
-        pattern that can stall the worker."""
+        pattern that can stall the worker (ReDoS).
+
+        Values that are unchanged against `existing` are accepted – a power user can still save a rule into
+        which an administrator put such a value."""
         problems = entry_regex_risks(entry)
         if is_admin():
             return problems
@@ -305,6 +381,8 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         if sender and sender != str(old.get("from") or "").strip().lower() and not can_edit(sender):
             problems.append(f"Extra JSON: 'from' may only be a mailbox you may change – {sender} is not one")
         for key, label in (("webhook_url", "Webhook"), ("teams_webhook", "Teams channel")):
+            # SSRF guard for the form field and the same key in Extra JSON: a new https:// URL must not point to an
+            # internal / private address (names of configured webhooks are not URLs and pass)
             for value, before in ((entry.get(key), (existing or {}).get(key)), (new.get(key), old.get(key))):
                 value = str(value or "").strip()
                 if value.lower().startswith("https://") and value != str(before or "").strip():
@@ -314,6 +392,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         return problems
 
     def check_password(user: str, pw: str) -> bool:
+        """Credentials of the built-in administrator – constant-time compare, both parts always checked."""
         ok_user = hmac.compare_digest(user.encode(), web_user.encode())
         if pw_hash:
             ok_pw = check_password_hash(pw_hash, pw)
@@ -345,6 +424,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         return request.remote_addr or "?"
 
     # ------------------------------------------- e-mail notifications
+    # login and error mails to administrators (Settings → Notifications), sent through the worker's Graph client
     def _send_notification(sender: str, to: list, subject: str, body: str) -> None:
         if worker is None:
             raise RuntimeError("background service not running")
@@ -355,8 +435,24 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     app.extensions["mailrouter_notifier"] = notifier     # __main__ attaches its log handler (error mails)
 
     # ------------------------------------------------------ users / roles
+    # Permission model:
+    #   * roles (users.py): ADMIN – everything; POWERUSER – may change rules, reminders etc. of the mailboxes
+    #     assigned to them; READONLY – may only look at their assigned mailboxes
+    #   * mailbox scope: a non-administrator sees only rules, mails, logs and reminders of the mailboxes in their
+    #     user entry ("mailboxes", lower case); administrators see all
+    #   * helpers: is_admin() – role check; can_write() – admin or power user (any mailbox);
+    #     can_see(mbx) – admin, or mbx assigned; can_edit(mbx) – admin, or power user AND mbx assigned
+    #   * route decorators: login_required (any logged-in user), writer_required (can_write),
+    #     admin_required (is_admin); the per-object check (can_see / can_edit of the rule's / reminder's
+    #     mailbox) is done inside the route and answers 403 (abort) or shows the object read-only
+    #   * three kinds of login: the built-in administrator (environment variables, always ADMIN), local users
+    #     (data/users.json, only without SSO) and Microsoft accounts (SSO, matched by their Entra object id)
     def current_user() -> dict | None:
-        """The logged-in user, read again on every request – role and mailbox changes apply immediately."""
+        """The logged-in user, read again on every request – role and mailbox changes apply immediately.
+
+        Returns {"username", "role", "mailboxes", "builtin", "sso", "theme"} or None. A session ends by itself
+        when the password changes ("pwv" = part of the password hash / an HMAC of the built-in password), when
+        the user is disabled, or when SSO is switched on (local users) or off (Microsoft users)."""
         if "cu" in g:
             return g.cu
         cu, name = None, session.get("user")
@@ -378,10 +474,12 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         return cu
 
     def is_admin() -> bool:
+        """Administrator (built-in, local, or Microsoft user with the role or in the Entra admin group)."""
         cu = current_user()
         return bool(cu and cu["role"] == ADMIN)
 
     def can_write() -> bool:
+        """Administrator or power user – says nothing about a mailbox; combine with can_see / use can_edit."""
         cu = current_user()
         return bool(cu and cu["role"] in (ADMIN, POWERUSER))
 
@@ -402,10 +500,12 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         return boxes if is_admin() else [m for m in boxes if can_see(m)]
 
     def editable_mailboxes() -> list[str]:
+        """Configured mailboxes the user may change rules / reminders of (offered in the form dropdowns)."""
         return [m for m in visible_mailboxes() if can_edit(m)]
 
     # -------------------------------------------------------- login / CSRF
     def _guard(view, check):
+        """Decorator core: not logged in -> login page (JSON 401 for /api/), `check` fails -> 403."""
         @wraps(view)
         def wrapped(*a, **kw):
             if not current_user():
@@ -419,6 +519,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         return wrapped
 
     def login_required(view):
+        """Any logged-in user (also read-only users)."""
         return _guard(view, None)
 
     def writer_required(view):
@@ -426,6 +527,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         return _guard(view, can_write)
 
     def admin_required(view):
+        """Administrators only."""
         return _guard(view, is_admin)
 
     @app.errorhandler(403)
@@ -458,6 +560,8 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
 
     @app.before_request
     def _csrf():
+        """CSRF protection: one random token per session; every POST must send it (form field _csrf or the
+        X-CSRF-Token header used by fetch() calls). Login and SSO set a new token."""
         if "csrf" not in session:
             session["csrf"] = secrets.token_hex(16)
         if request.method == "POST":
@@ -479,6 +583,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
 
     @app.context_processor
     def _ctx():
+        """Values every template gets (layout: user, roles, version, mailbox list, service state, branding)."""
         cu = current_user()
         return {"csrf": session.get("csrf", ""), "version": __version__, "build": BUILD, "user": cu["username"] if cu else None,
                 "cu": cu, "is_admin": is_admin(), "can_write": can_write(), "can_edit": can_edit, "ROLES": ROLES,
@@ -493,6 +598,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                 "numbering_of": start_step,
                 "svc": service_pill() if cu and is_admin() else None}
 
+    # ------------------------------------------------------ branding / health / login / SSO
     @app.route("/branding/<kind>")
     def branding_file(kind: str):
         """Uploaded logo / favicon – also on the login page, so no login needed (the access list still applies)."""
@@ -510,6 +616,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
 
     @app.template_filter("dt")
     def _fmt_dt(value):
+        """ISO string or datetime -> "YYYY-MM-DD HH:MM:SS" in the display time zone (naive values count as UTC)."""
         if not value:
             return "–"
         if isinstance(value, str):
@@ -523,11 +630,14 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
 
     @app.route("/healthz")
     def healthz():
+        """Docker health check – no login and exempt from the access list; 503 when the service is not running."""
         ok = config_error is None and (worker is None or worker.status.running)
         return jsonify(ok=ok), 200 if ok else 503
 
     @app.route("/login", methods=["GET", "POST"])
     def login():
+        """Password login (no login needed). With SSO only the built-in administrator may log in here (emergency
+        login); otherwise also local users. Throttled: 10 failures per IP and 30 per user name in 10 minutes."""
         if request.method == "POST":
             ip = client_ip()
             name, pw = request.form.get("username", "").strip(), request.form.get("password", "")
@@ -547,7 +657,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
             builtin = check_password(name, pw)
             u = None if builtin or sso else users.check(name, pw)    # with SSO: only the emergency admin
             if builtin or u:
-                session.clear()
+                session.clear()                          # new session (no session fixation), new CSRF token
                 session["user"] = web_user if builtin else u["username"]
                 session["builtin"] = builtin
                 session["pwv"] = builtin_pwv if builtin else u["password_hash"][-12:]
@@ -561,16 +671,19 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
             qn.append(time.time())
             log.warning("Failed login from %s", ip)
             notifier.login(False, name, ip, method, "wrong user name or password")
-            time.sleep(1)
+            time.sleep(1)                                # slows down guessing
             flash("Wrong username or password.", "err")
         return render_template("login.html", sso=bool(sso), emergency=bool(request.args.get("local")))
 
     def _next_url() -> str:
+        """Page to return to after SSO – only a local path (no open redirect)."""
         nxt = session.pop("sso_next", "") or ""
         return nxt if local_path(nxt) else url_for("dashboard")
 
     @app.route("/auth/login")
     def sso_login():
+        """Start the Microsoft sign-in (no login needed; 404 without SSO): the auth-code flow is kept in the session
+        and the browser goes to Entra ID. MAILROUTER_BASE_URL, if set, fixes the redirect URI behind a proxy."""
         if not sso:
             abort(404)
         if sso.settings.problems():
@@ -590,6 +703,9 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
 
     @app.route("/auth/callback")
     def sso_callback():
+        """Return from Entra ID: check the answer against the stored flow, create / update the user (login group
+        required; admin group -> administrator) and start the session. A new user sees nothing until an
+        administrator assigns a role and mailboxes."""
         if not sso:
             abort(404)
         flow = session.pop("sso_flow", None)
@@ -627,11 +743,13 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
 
     @app.post("/logout")
     def logout():
+        """End the session (POST only, with CSRF token – a link on another site cannot log the user out)."""
         session.clear()
         return redirect(url_for("login"))
 
-    # ------------------------------------------------------------ dashboard
+    # ------------------------------------------------------------ dashboard / run control
     def status_dict() -> dict:
+        """State of the background service for the dashboard and /api/status (polled by the page)."""
         s = worker.status if worker else None
         last = s.last if s else None
         return {
@@ -663,12 +781,14 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                 "full_scans": [m for m in active if s and s.get_meta(f"full_scan:{m.lower()}")]}
 
     def _back(default_endpoint: str = "dashboard") -> str:
+        """Redirect target from the form field "next" – only a local path, else the default page."""
         nxt = request.form.get("next", "")
         return nxt if local_path(nxt) else url_for(default_endpoint)
 
     @app.route("/")
     @login_required
     def dashboard():
+        """Start page. Login required; only administrators see the dashboard, other users go to the rules list."""
         if not is_admin():
             return redirect(url_for("rules_list"))
         s = store()
@@ -709,6 +829,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                                           for i in range(14)])
 
     def _mr_settings() -> dict:
+        """messagerouter settings (server, enabled …) from settings.json – also when config.yaml is invalid."""
         try:
             return mr.settings(Config.read_overrides(config_path) if config_path.exists() else {})
         except ConfigError:
@@ -762,9 +883,11 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.route("/api/status")
     @admin_required
     def api_status():
+        """Administrators: service state as JSON (dashboard refresh)."""
         return jsonify(status_dict())
 
     def _require_worker():
+        """True if the background service exists; else flash an error (the caller just redirects)."""
         if worker is None:
             flash("The background service is not running (configuration error).", "err")
             return False
@@ -773,6 +896,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.post("/run")
     @admin_required
     def run():
+        """Administrators: start a run now (or a dry run that changes nothing)."""
         if _require_worker():
             dry = request.form.get("dry_run") == "1"
             worker.trigger(dry_run=dry)
@@ -782,6 +906,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.post("/full-scan/cancel")
     @admin_required
     def full_scan_cancel():
+        """Administrators: stop all running full scans ("Reprocess inbox")."""
         if _require_worker():
             cancelled = worker.cancel_full_scan("cancelled in the web UI")
             flash(f"Full scan stopped for {', '.join(cancelled)}." if cancelled else "No full scan was running.", "ok")
@@ -790,7 +915,8 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.post("/full-scan/start")
     @admin_required
     def full_scan_start():
-        """'Reprocess inbox' – all active mailboxes or one; as a dry run (preview) or for real."""
+        """Administrators: 'Reprocess inbox' – all active mailboxes or one; as a dry run (preview) or for real.
+        A real full scan marks the mailboxes in the worker and may take several runs (max_messages_per_run)."""
         if _require_worker():
             mbx = request.form.get("mailbox", "")
             active = [m.address for m in worker.config.active_mailboxes]
@@ -811,6 +937,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.post("/pause")
     @admin_required
     def pause():
+        """Administrators: pause / resume the automatic runs (manual runs still work)."""
         if _require_worker():
             paused = request.form.get("paused") == "1"
             worker.set_paused(paused)
@@ -821,8 +948,9 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.route("/rules")
     @login_required
     def rules_list():
+        """Rule list grouped by mailbox. Login required; shows only rules of mailboxes the user can_see."""
         entries = load_entries()
-        rs = ruleset(entries)
+        rs = ruleset(entries)                      # compiled over all rules – positions stay the worker's
         entries = [e for e in entries if can_see(e["mailbox"])]
         entries.sort(key=lambda e: (e["priority"] if isinstance(e["priority"], int) else 10**9, e["name"].lower()))
         # one group per mailbox (configured order, also empty ones), then rules whose mailbox is gone / missing
@@ -846,6 +974,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                                **(reprocess_ctx(url_for("rules_list")) if is_admin() else {}))
 
     def _form_to_entry(form, entry_id: str | None) -> dict:
+        """The rule form (rule_form.html) as a normalized rule entry – the same shape as in rules.json."""
         return normalize_entry({
             "id": entry_id,
             "active": form.get("active") == "on",
@@ -883,7 +1012,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
             "delete_mode": form.get("delete_mode", "trash"),
             "attachment": form.get("attachment", "any"),
             "attachment_names": form.get("attachment_names", ""),
-            "days": form.getlist("days") if len(form.getlist("days")) < 7 else [],
+            "days": form.getlist("days") if len(form.getlist("days")) < 7 else [],   # all 7 = no restriction
             "time_from": form.get("time_from", ""),
             "time_to": form.get("time_to", ""),
             "categories": form.get("categories", ""),
@@ -896,6 +1025,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
 
     def _render_form(entry: dict, is_new: bool, problems: list[str] | None = None, readonly: bool = False,
                      next_numbers: dict[str, int] | None = None):
+        """Render the rule form with all choice lists; `readonly` for users who may only look at the rule."""
         c = cfg()
         return render_template("rule_form.html", e=entry, is_new=is_new, problems=problems or [], readonly=readonly,
                                next_numbers=next_numbers,
@@ -921,6 +1051,10 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.route("/rules/<rule_id>", methods=["GET", "POST"])
     @login_required
     def rule_edit(rule_id: str | None = None):
+        """Show / create / change a rule. Login required; an existing rule needs can_see (else 404) and is shown
+        read-only without can_edit; creating needs can_write, saving needs can_edit of the old and the new
+        mailbox. guard_regex / guard_rule limit what non-administrators may save; other problems can be
+        overridden with "save anyway" (force=1) – the worker then skips the rule until it is fixed."""
         with rules_lock:
             entries = load_entries()
             before = snapshot(entries)
@@ -954,6 +1088,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
             refused = guard_rule(entry, existing)
             if refused:
                 return _render_form(entry, rule_id is None, refused)
+            # compile the rule alone (as if active) to find its errors – also for a rule saved disabled
             check = build_ruleset([{**entry, "active": True}], get_actions(), offset=1,
                                   known_mailboxes=mailbox_addresses(), regexes=regex_index())
             problems = check.entry_errors.get(entry["id"], [])
@@ -975,6 +1110,8 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.post("/rules/<rule_id>/<op>")
     @writer_required
     def rule_op(rule_id: str, op: str):
+        """Delete / toggle / duplicate a rule. Writers only, and can_edit of the rule's mailbox (404 if not
+        visible). A copy is created disabled with a new id."""
         with rules_lock:
             entries = load_entries()
             before = snapshot(entries)
@@ -1006,7 +1143,8 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.post("/rules/renumber")
     @login_required
     def rules_renumber():
-        """Number the rules of one mailbox start, start + step, … in their current order (button in the group)."""
+        """Number the rules of one mailbox start, start + step, … in their current order (button in the group).
+        Login required plus can_edit of that configured mailbox."""
         mbx = (request.form.get("mailbox") or "").strip().lower()
         if not mbx or mbx not in mailbox_numbers() or not can_see(mbx):     # configured mailboxes only
             abort(404)
@@ -1030,6 +1168,8 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.post("/rules/test")
     @login_required
     def rules_test():
+        """Rule test dialog: which rules would match a made-up mail in a mailbox (JSON). Login required plus
+        can_see of the mailbox; nothing is sent or changed. The 403 answer is JSON (see _forbidden)."""
         mail = MailView(id="test", sender=request.form.get("sender", "").strip().lower(), sender_name="",
                         subject=request.form.get("subject", ""), body=request.form.get("body", ""),
                         received="", raw={}, inbox_tab=request.form.get("inbox_tab", ""),
@@ -1050,7 +1190,8 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.post("/rules/regex-test")
     @writer_required
     def rules_regex_test():
-        """Rule form: what the search regex finds in a sample text ({regex-name} for its named groups)."""
+        """Rule form: what the search regex finds in a sample text ({regex-name} for its named groups). Writers
+        only; input sizes are capped and the pattern goes through the ReDoS check first."""
         pattern = re.sub(r"[\r\n]+", "", request.form.get("pattern") or "").strip()[:SEARCH_REGEX_MAX]
         where = request.form.get("where") or "body"
         subject = (request.form.get("subject") or "").replace("\r", " ").replace("\n", " ")[:1000]
@@ -1072,7 +1213,8 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.post("/rules/regex-file")
     @writer_required
     def rules_regex_file():
-        """Rule form: subject and text of a dropped mail file (.eml, .msg) or text file for the search regex test."""
+        """Rule form: subject and text of a dropped mail file (.eml, .msg) or text file for the search regex test.
+        Writers only; up to 30 MB, the file is only read in memory and not stored."""
         from ..mailtext import mail_file_text
         request.max_content_length = REGEX_FILE_MAX          # larger than the general limit: mails with attachments
         f = request.files.get("file")
@@ -1092,7 +1234,8 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.route("/rules/export.json")
     @login_required
     def rules_export():
-        """JSON export – the rules the user may see; ?mailbox=… (repeatable) limits it to those mailboxes."""
+        """JSON export – the rules the user may see (login required, can_see per rule); ?mailbox=… (repeatable)
+        limits it to those mailboxes."""
         only = {m.lower() for m in request.args.getlist("mailbox") if m}
         rules = [e for e in load_entries() if can_see(e["mailbox"]) and (not only or e["mailbox"] in only)]
         suffix = f"-{next(iter(only)).split('@')[0]}" if len(only) == 1 else ""
@@ -1105,6 +1248,9 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.post("/rules/import")
     @writer_required
     def rules_import():
+        """Import rules from a JSON export ("append" or "replace"). Writers only; non-administrators import only
+        rules of mailboxes they can_edit, "replace" replaces only those, guard_rule applies to every rule and
+        search regexes they may not use are removed. Clashing ids get a new id."""
         up = request.files.get("file")
         mode = request.form.get("mode", "append")
         assign = request.form.get("assign_mailbox", "")
@@ -1179,6 +1325,8 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.route("/messages")
     @login_required
     def messages():
+        """Processed mails (state database), searchable and paged. Login required; non-administrators see only
+        mails of their mailboxes (filter in the SQL query)."""
         s = store()
         status = request.args.get("status") or None
         text = request.args.get("q", "").strip() or None
@@ -1186,7 +1334,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         if mailbox and not can_see(mailbox):
             mailbox = None
         restrict = None if is_admin() else current_user()["mailboxes"]
-        page = max(1, int(request.args.get("page", 1) or 1))
+        page = int_arg(request.args.get("page"), 1, 1, 1_000_000)
         per_page = 50
         rows, total = (s.search(status, text, per_page, (page - 1) * per_page, mailbox=mailbox, mailboxes=restrict)
                        if s else ([], 0))
@@ -1197,9 +1345,13 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.post("/messages/<path:message_id>/requeue")
     @writer_required
     def message_requeue(message_id: str):
+        """Move a processed mail back to the source folder so that the next run processes it again. Writers only,
+        plus can_edit of the mail's mailbox."""
         s = store()
         rec = s.get(message_id) if s else None
-        if rec and not can_edit(rec.get("mailbox")):
+        if not rec:                                       # unknown mail: nothing to do, and no mailbox to check
+            abort(404)
+        if not can_edit(rec.get("mailbox")):
             abort(403)
         if _require_worker():
             try:
@@ -1207,12 +1359,14 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                 flash("The mail is back in the source folder and will be processed again in the next run.", "ok")
             except Exception as exc:
                 flash(f"Not possible: {exc}", "err")
-        return redirect(request.referrer or url_for("messages"))
+        return redirect(referrer_path(url_for("messages")))
 
     # ----------------------------------------------------- inbox diagnostics
     @app.route("/inbox")
     @login_required
     def inbox():
+        """Inbox diagnostics: the newest mails of a mailbox read live from Graph, each with the state MailRouter
+        has for it (processed, not yet, before start date …). Login required plus can_see of the mailbox."""
         mailbox = request.args.get("mailbox") or (visible_mailboxes() or [None])[0]
         if mailbox and not can_see(mailbox):
             abort(403)
@@ -1221,7 +1375,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
             error = "The background service is not running (configuration error)."
         elif mailbox:
             try:
-                data = worker.inspect(mailbox, top=int(request.args.get("top", 50)))
+                data = worker.inspect(mailbox, top=int_arg(request.args.get("top"), 50, 1, 500))
             except Exception as exc:
                 error = str(exc)
         counts = {}
@@ -1235,15 +1389,16 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.route("/api/message-sender")
     @login_required
     def api_message_sender():
-        """Raw sender information Graph returns for one mail + what MailRouter makes of it."""
+        """Raw sender information Graph returns for one mail + what MailRouter makes of it (inbox diagnostics).
+        Login required plus can_see of the (configured) mailbox; read-only Graph call."""
         from ..rules import detect_newsletter, extract_sender
         if worker is None:
             return jsonify(error="background service not running"), 503
         mbx = (request.args.get("mailbox") or "").lower()
+        if not can_see(mbx):                              # first: others must not learn which mailboxes exist
+            abort(403)
         if mbx not in {m.address.lower() for m in worker.config.mailboxes}:
             return jsonify(error=f"mailbox {mbx} is not configured"), 404
-        if not can_see(mbx):
-            abort(403)
         try:
             msg = worker.graph.for_mailbox(mbx).get_sender_details(request.args.get("id", ""))
         except Exception as exc:
@@ -1263,12 +1418,14 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
 
     # ----------------------------------------------------------------- logs
     def log_path() -> Path | None:
+        """The log file of the service (config log_file; default data/mailrouter.log)."""
         c = cfg()
         return c.log_file if c else data_dir / "mailrouter.log"
 
     @app.route("/logs")
     @login_required
     def logs():
+        """Log viewer page (login required); the entries come from /api/logs."""
         return render_template("logs.html", levels=LEVELS)
 
     def log_mailboxes() -> list[str] | None:
@@ -1278,12 +1435,10 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.route("/api/logs")
     @login_required
     def api_logs():
+        """Log entries as JSON, newest first, filtered by level and text. Login required; non-administrators get
+        only entries of their mailboxes (log_mailboxes)."""
         level = request.args.get("level", "INFO")
-        try:
-            lines = min(max(int(request.args.get("lines", 3000)), 1), 50_000)
-        except ValueError:
-            lines = 3000
-        lines *= 1 if is_admin() else 5   # filtered view: look further back
+        lines = int_arg(request.args.get("lines"), 3000, 1, 50_000) * (1 if is_admin() else 5)   # filtered view: look further back
         entries = read_log_entries(log_path(), max_lines=lines, min_level=level, text=request.args.get("q", ""),
                                    limit=1000, mailboxes=log_mailboxes())
         return jsonify(entries=entries)
@@ -1291,6 +1446,8 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.route("/logs/download")
     @login_required
     def logs_download():
+        """Download the log. Login required; administrators get the file as it is, other users a text file with
+        only the entries of their mailboxes."""
         p = log_path()
         if not p or not p.exists():
             abort(404)
@@ -1302,6 +1459,9 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                          mimetype="text/plain")
 
     # ------------------------------------------------------------- settings
+    # All settings routes are for administrators only. Values set in the UI are stored as "overrides" in
+    # data/settings.json (Config.read_overrides / write_overrides) and win over config.yaml; after saving, the
+    # worker reloads its configuration (no restart).
     def admin_addresses() -> list[tuple[str, str]]:
         """Administrators with an e-mail address as user name (Microsoft accounts) – offered for the status mail."""
         out = []
@@ -1320,10 +1480,12 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         return tid if tid and any(t["id"] == tid for t in rt.load(templates_file())) else ""
 
 
+    # ---------------------------------------- settings – own forms (branding, reminder defaults)
     @app.post("/settings/branding")
     @admin_required
     def settings_branding():
-        """Name, logo and favicon – an own form (with file uploads) on the settings page."""
+        """Administrators: name, logo and favicon – an own form (with file uploads) on the settings page.
+        branding.save_image checks the file type."""
         f, me = request.form, current_user()["username"]
         overrides = Config.read_overrides(config_path) if config_path.exists() else {}
         name = branding.clean(f.get("app_name"))
@@ -1370,7 +1532,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.post("/settings/reminder-schedule")
     @admin_required
     def settings_reminder_schedule():
-        """Default 'When mails are sent' – own form on the settings page (tab Reminder defaults)."""
+        """Administrators: default 'When mails are sent' – own form on the settings page (tab Reminder defaults)."""
         overrides = Config.read_overrides(config_path) if config_path.exists() else {}
         me = current_user()["username"]
         if request.form.get("action") == "reset":
@@ -1396,7 +1558,8 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.post("/settings/reminder-wording")
     @admin_required
     def settings_reminder_wording():
-        """Wording of the days left ({status}, built-in subject) and date format ({target}) – own form on the settings page (tab Reminder defaults)."""
+        """Administrators: wording of the days left ({status}, built-in subject) and date format ({target}) – own
+        form on the settings page (tab Reminder defaults)."""
         overrides = Config.read_overrides(config_path) if config_path.exists() else {}
         me = current_user()["username"]
         if request.form.get("action") == "reset":
@@ -1419,7 +1582,8 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.post("/settings/reminder-template")
     @admin_required
     def settings_reminder_template():
-        """Default template and instructions for new reminders and the import – own form on the settings page."""
+        """Administrators: default template and instructions for new reminders and the import – own form on the
+        settings page."""
         overrides = Config.read_overrides(config_path) if config_path.exists() else {}
         tid = (request.form.get("template_id") or "").strip()
         instructions = (request.form.get("instructions") or "").replace("\r\n", "\n")[:rm.INSTRUCTIONS_MAX]
@@ -1447,6 +1611,9 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.route("/settings", methods=["GET", "POST"])
     @admin_required
     def settings():
+        """Administrators: the settings page (several tabs). POST saves the main form – mailboxes, folders, run
+        interval, history, webhooks, notifications, log level; the other tabs post to their own routes. All
+        values are checked first; with any error nothing is saved."""
         overrides = Config.read_overrides(config_path) if config_path.exists() else {}
         if request.method == "POST":
             f = request.form
@@ -1497,6 +1664,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                     target[name] = url
             if not f.get("source", "").strip() or not f.get("error", "").strip():
                 errors.append("Default source and error folder must not be empty.")
+            # mailbox table: parallel form lists, one row per mailbox; "mbx_active" holds the row indexes
             boxes, seen = [], set()
             addrs, srcs, errs, unms = (f.getlist(k) for k in ("mbx_address", "mbx_source", "mbx_error", "mbx_unmatched"))
             nos, starts, steps = f.getlist("mbx_no"), f.getlist("mbx_start"), f.getlist("mbx_step")
@@ -1554,7 +1722,10 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                 for e in errors:
                     flash(e, "err")
             else:
-                overrides.pop("mailbox", None)
+                overrides.pop("mailbox", None)                  # single-mailbox key of old versions
+                log_level = str(f.get("log_level") or "INFO").upper()
+                if log_level not in ("DEBUG", "INFO", "WARNING", "ERROR"):   # checked before anything is written
+                    log_level = "INFO"
                 overrides.update({
                     "mailboxes": boxes,
                     "folders": {"source": f["source"].strip(), "error": f["error"].strip(),
@@ -1571,7 +1742,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                     "error_notification_webhook": f.get("error_notification_webhook", "").strip() or None,
                     "teams_webhooks": hooks,
                     "webhooks": named,
-                    "logging": {"level": f.get("log_level", "INFO")},
+                    "logging": {"level": log_level},
                     "notifications": notes,
                 })
                 old_retention = cfg().retention_days if cfg() else retention
@@ -1585,7 +1756,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                         flash(f"Keep history shortened to {retention} days – {removed} older entries removed.", "ok")
                     if worker:
                         worker.reload_config()
-                        logging.getLogger().setLevel(f.get("log_level", "INFO"))
+                        logging.getLogger().setLevel(log_level)
                         if catch_up == "all":
                             worker.store.set_meta("restart_floor", "")   # catch up everything again right away
                     flash("Settings saved and applied.", "ok")
@@ -1638,6 +1809,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.post("/settings/test-notification")
     @admin_required
     def test_notification():
+        """Administrators: send a test login / error notification or the real status mail now (JSON answer)."""
         which = request.form.get("which")
         which = which if which in ("login", "error", "status") else "error"
         try:
@@ -1656,6 +1828,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.post("/settings/cleanup")
     @admin_required
     def cleanup_now():
+        """Administrators: remove history entries older than the retention period now."""
         if _require_worker():
             removed = worker.cleanup()
             flash(f"History cleaned up: {removed} entries older than {worker.config.retention_days} days removed.", "ok")
@@ -1664,6 +1837,8 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.post("/settings/test-connection")
     @admin_required
     def test_connection():
+        """Administrators: for every mailbox resolve the source folder and list the folders via Graph (also fills
+        the folder cache for the rule form)."""
         if not _require_worker():
             return redirect(url_for("settings"))
         c = worker.config
@@ -1682,6 +1857,8 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.post("/settings/test-teams")
     @admin_required
     def test_teams():
+        """Administrators: post a test card to a Teams channel – a configured channel name or a typed https URL.
+        No SSRF check here: only administrators can call it."""
         from ..actions.teams import adaptive_card, post_card
         import requests
         url = request.form.get("url", "").strip()
@@ -1698,19 +1875,24 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
             return jsonify(ok=False, message=str(exc)), 502
 
     # ------------------------------------------------------- folder clean-up
-    cleanup_lock = threading.Lock()
+    # Clean-up entries (cleanup.py): per mailbox and folder, remove mails older than N days; run by the worker
+    # once a day at run_hour. All clean-up routes are for administrators only.
+    cleanup_lock = threading.Lock()             # one writer of the clean-up file at a time
 
     def cleanup_file() -> Path:
+        """The clean-up entries file next to the rules (or in the data folder without a valid config)."""
         c = cfg()
         return fc.cleanup_path(c) if c else data_dir / fc.FILE_NAME
 
     def cleanup_history() -> list:
+        """Past clean-up runs (newest first) from the state database."""
         s = store()
         return fc.FolderCleaner(None, s, cleanup_file(), []).history() if s else []
 
     @app.route("/cleanup")
     @admin_required
     def cleanup_page():
+        """Administrators: clean-up entries grouped by mailbox, last result per entry, recent runs, schedule."""
         data = fc.load(cleanup_file())
         known = mailbox_addresses()
         entries = sorted(data["entries"], key=fc.sort_key)
@@ -1746,6 +1928,8 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.route("/cleanup/<entry_id>", methods=["GET", "POST"])
     @admin_required
     def cleanup_edit(entry_id: str | None = None):
+        """Administrators: create / change a clean-up entry (one per mailbox and folder). An empty number puts it
+        after the last folder of the mailbox."""
         path = cleanup_file()
         with cleanup_lock:
             data = fc.load(path)
@@ -1793,7 +1977,8 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.post("/cleanup/renumber")
     @admin_required
     def cleanup_renumber():
-        """Number the clean-up folders of one mailbox start, start + step, … in their current order."""
+        """Administrators: number the clean-up folders of one mailbox start, start + step, … in their current
+        order."""
         mbx = (request.form.get("mailbox") or "").strip().lower()
         if mbx not in mailbox_numbers():                                   # configured mailboxes only
             abort(404)
@@ -1814,6 +1999,8 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.post("/cleanup/<entry_id>/<op>")
     @admin_required
     def cleanup_op(entry_id: str, op: str):
+        """Administrators: toggle / delete an entry (deleting the entry deletes no mails), or start a preview /
+        real clean-up of just this folder in the worker."""
         path = cleanup_file()
         if op in ("toggle", "delete"):
             with cleanup_lock:
@@ -1841,6 +2028,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.post("/cleanup/run")
     @admin_required
     def cleanup_run():
+        """Administrators: run the clean-up of all active entries now (or a preview that deletes nothing)."""
         if _require_worker():
             dry = request.form.get("dry_run") == "1"
             worker.trigger_cleanup(dry_run=dry)
@@ -1852,6 +2040,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.post("/cleanup/schedule")
     @admin_required
     def cleanup_schedule():
+        """Administrators: hour of the daily clean-up (0–23, container time)."""
         path = cleanup_file()
         with cleanup_lock:
             data = fc.load(path)
@@ -1866,6 +2055,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         flash(f"The daily clean-up now runs at {hour:02d}:00.", "ok")
         return redirect(url_for("cleanup_page"))
 
+    # ------------------------------------------------------- mailbox folder lists (rule / clean-up forms)
     def read_folders(mailbox: str) -> list[str]:
         """Read the folder tree of a mailbox from Graph (all levels) and refresh all caches."""
         g_ = worker.graph.for_mailbox(mailbox)
@@ -1878,6 +2068,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.post("/folders/refresh")
     @writer_required
     def folders_refresh():
+        """Writers: read the folder trees of all mailboxes the user can_see again from Graph (read-only)."""
         if _require_worker():
             for m in worker.config.mailboxes:
                 if not can_see(m.address):
@@ -1894,13 +2085,15 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.route("/api/folders")
     @login_required
     def api_folders():
+        """Folder paths of a mailbox for the folder pickers (JSON). Login required plus can_see; served from the
+        cache for 5 minutes unless ?refresh=1."""
         if worker is None:
             return jsonify(folders=[], error="background service not running")
         mbx = (request.args.get("mailbox") or (visible_mailboxes() or [worker.config.mailbox])[0]).lower()
+        if not can_see(mbx):                              # first: others must not learn which mailboxes exist
+            abort(403)
         if mbx not in {m.address.lower() for m in worker.config.mailboxes}:
             return jsonify(folders=[], error=f"mailbox {mbx} is not configured"), 404
-        if not can_see(mbx):
-            abort(403)
         cached = folder_cache.get(mbx)
         if cached and cached[0] > time.time() - 300 and request.args.get("refresh") != "1":
             return jsonify(folders=cached[1], loaded=cached[0])
@@ -1911,8 +2104,10 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
             log.debug("Folder list not available: %s", exc)
             return jsonify(folders=[], error=str(exc))
 
-    # ------------------------------------------------------- access list
+    # ------------------------------------------------------- access list (page helper; the route follows below)
     def _access_page(enabled: bool, rows: list[dict], problems: list[str] | None = None):
+        """Render the access list page; it also shows whether the admin's own address is allowed, so that an
+        administrator does not lock themselves out."""
         ip = client_ip()
         ok, hit = access.check(ip)
         return render_template("access.html", enabled=enabled, rows=rows, problems=problems or [],
@@ -1921,6 +2116,10 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                                refresh=acc.DNS_REFRESH), (400 if problems else 200)
 
     # ------------------------------------------------------- executors (MailRouter Executor on Windows machines)
+    # An executor is a small HTTPS service on another machine that runs pre-configured commands for the rule
+    # action "executor". Entries come from config.yaml (read-only here) or from the web UI (settings.json, wins
+    # by name). The secret never goes back to the browser; the TLS certificate can be pinned by fingerprint.
+    # All executor routes are for administrators only.
     def web_executors() -> dict[str, dict]:
         """The executors entered in the web UI (settings.json) – name -> raw settings incl. secret."""
         ex = (Config.read_overrides(config_path) if config_path.exists() else {}).get("executors")
@@ -1945,6 +2144,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         return None
 
     def executor_usage() -> dict[str, list[str]]:
+        """Executor name -> names of the rules whose "executor" action uses it."""
         used: dict[str, list[str]] = defaultdict(list)
         for e in load_entries():
             if "executor" in e["actions"] and e.get("executor"):
@@ -1960,6 +2160,8 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.route("/executors")
     @admin_required
     def executors_list():
+        """Administrators: all executors (config.yaml and web UI) with their health and the rules using them;
+        also names used by rules that exist nowhere ("missing")."""
         c = cfg()
         web, yaml_names, used = web_executors(), yaml_executor_names(config_path), executor_usage()
         items = []
@@ -1984,6 +2186,8 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.route("/executors/<name>/edit", methods=["GET", "POST"])
     @admin_required
     def executor_edit(name: str | None = None):
+        """Administrators: add / change an executor entered in the web UI (config.yaml entries are changed there).
+        An empty secret keeps the saved one; a rename also renames it in all rules."""
         web = web_executors()
         if name is not None and name not in web:
             if name in yaml_executor_names(config_path):
@@ -2049,6 +2253,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.post("/executors/<name>/toggle")
     @admin_required
     def executor_toggle(name: str):
+        """Administrators: switch a web UI executor on / off (rules using an inactive one skip the command)."""
         web = web_executors()
         if name not in web:
             abort(404)
@@ -2065,6 +2270,8 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.post("/executors/<name>/delete")
     @admin_required
     def executor_delete(name: str):
+        """Administrators: delete a web UI executor – refused while rules use it, unless config.yaml has an entry
+        of the same name that then applies again."""
         web = web_executors()
         if name not in web:
             abort(404)
@@ -2103,8 +2310,8 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.post("/executors/run-test")
     @admin_required
     def executor_run_test():
-        """Runs a command on the executor with a dummy mail – to test it without waiting for a real mail.
-        Also for an inactive executor (manual test). Placeholders in the parameters use the dummy mail."""
+        """Administrators: run a command on the executor with a dummy mail – to test it without waiting for a real
+        mail. Also for an inactive executor (manual test). Placeholders in the parameters use the dummy mail."""
         from ..actions import ActionError
         from ..actions.executor import test_mail, test_run
         from ..templating import render
@@ -2157,7 +2364,8 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.post("/executors/test")
     @admin_required
     def executor_test():
-        """Connection test – for a saved executor (name) or the values of the form (unsaved, secret optional)."""
+        """Administrators: connection test – for a saved executor (name) or the values of the form (unsaved, secret
+        optional)."""
         from ..actions import ActionError
         from ..actions.executor import ping
         target, problem = _executor_target_from_form(request.form)
@@ -2179,6 +2387,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.post("/executors/fingerprint")
     @admin_required
     def executor_fingerprint():
+        """Administrators: read the certificate fingerprint of an executor URL (to pin it in the form)."""
         from ..actions import ActionError
         from ..actions.executor import fetch_fingerprint
         try:
@@ -2186,9 +2395,12 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         except ActionError as exc:
             return jsonify(ok=False, message=str(exc)), 502
 
+    # ------------------------------------------------------- access list (data/access.txt)
     @app.route("/access", methods=["GET", "POST"])
     @admin_required
     def access_page():
+        """Administrators: IP addresses, networks and DNS names that may use the UI. Saving is refused when the
+        new list would not allow the admin's own current address (no self lock-out)."""
         if request.method == "GET":
             return _access_page(access.enabled, access.status())
         f = request.form
@@ -2224,15 +2436,20 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         flash("DNS names resolved again.", "ok")
         return redirect(url_for("access_page"))
 
-    # ---------------------------------------------------------------- users
+    # ---------------------------------------------------------------- users / own account
+    # Users live in data/users.json (users.py). Local users have a password; SSO users are created on their
+    # first Microsoft login and only get role, mailboxes and "active" set here. The built-in administrator is
+    # not in the file.
     @app.route("/users")
     @admin_required
     def users_list():
+        """Administrators: all users with role and mailboxes."""
         return render_template("users.html", users=sorted(users.load(), key=lambda u: u["username"].lower()),
                                builtin_user=web_user, roles=ROLES, hints=ROLE_HINTS, sso=bool(sso),
                                configured={m.lower() for m in mailbox_addresses()})
 
     def _user_form(u: dict, is_new: bool, problems: list[str] | None = None):
+        """Render the user form; mailboxes the user has but that are no longer configured are listed apart."""
         known = mailbox_addresses()
         extra = [m for m in u.get("mailboxes", []) if m not in {k.lower() for k in known}]
         is_sso = bool(u.get("sso")) if not is_new else bool(sso)
@@ -2244,6 +2461,9 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.route("/users/<username>", methods=["GET", "POST"])
     @admin_required
     def user_edit(username: str | None = None):
+        """Administrators: create / change a user. With SSO new users are Microsoft users (no password); the
+        name of an SSO user comes from Entra ID and cannot be changed. An administrator cannot remove their own
+        admin rights or disable themselves (no lock-out); the built-in name is reserved."""
         existing = users.get(username) if username else None
         if username and existing is None:
             abort(404)
@@ -2290,6 +2510,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.post("/users/<username>/delete")
     @admin_required
     def user_delete(username: str):
+        """Administrators: delete a user – not the own one. Their sessions end with the next request."""
         me = current_user()
         if not me["builtin"] and username.lower() == me["username"].lower():
             flash("You cannot delete your own user.", "err")
@@ -2303,6 +2524,8 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.route("/account", methods=["GET", "POST"])
     @login_required
     def account():
+        """Own account page (login required): role and mailboxes; local users can change their password here
+        (the current one is required). The session stays valid because "pwv" is updated."""
         me = current_user()
         if request.method == "POST" and not me["builtin"] and not me["sso"]:
             f = request.form
@@ -2335,11 +2558,17 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         return redirect(nxt if local_path(nxt) else url_for("account"))
 
     # ------------------------------------------------------------- reminders
+    # Reminders (reminders.py): mails sent by the worker before a due date to a list of recipients, with
+    # optional escalation and a "done" notification. Visibility: can_see of the reminder's mailbox, OR the
+    # logged-in user is one of its recipients (3.33.0 – then read-only, but they may mark it as done).
+    # Changing needs can_edit of the mailbox.
     def reminders_file() -> Path:
+        """reminders.json next to the rules (or in the data folder without a valid config)."""
         c = cfg()
         return rm.reminders_path(c) if c else data_dir / rm.FILE_NAME
 
     def reminder_service() -> "rm.ReminderService | None":
+        """The worker's reminder sender (sends test / immediate mails); None without the background service."""
         if worker is None:
             return None
         return worker.reminders
@@ -2360,9 +2589,11 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         return any(a.lower() == me for a, _n in rm.resolve_recipients(e, rindex) + rm.escalation_recipients(e, rindex))
 
     def can_see_reminder(e: dict, rindex: dict | None = None) -> bool:
+        """Mailbox access or recipient of the reminder (see the section comment)."""
         return can_see(e["mailbox"]) or is_reminder_recipient(e, rindex)
 
     def _find_reminder(entry_id: str) -> dict:
+        """The reminder with this id – 404 if it does not exist or the user may not see it."""
         e = next((x for x in rm.load(reminders_file())["entries"] if x["id"] == entry_id), None)
         if e is None or not can_see_reminder(e):
             abort(404)
@@ -2371,6 +2602,8 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.route("/reminders")
     @login_required
     def reminders_page():
+        """Reminder list grouped by mailbox and customer. Login required; shows reminders the user can see
+        (mailbox access or recipient)."""
         data = rm.load(reminders_file())
         now = datetime.now().astimezone().replace(tzinfo=None)
         today = now.date()
@@ -2389,8 +2622,8 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                          "inactive": [rindex[i]["name"] for i in e["recipient_ids"]
                                       if i in rindex and not rindex[i]["active"]],
                          "status": rm.status_text(left) if left is not None else "–"})
-        # customers: grouped case-insensitively, shown with the first spelling met; reminders without one go last
-        # the spelling from the customer list wins
+        # customers: grouped case-insensitively, shown with the spelling from the customer list, else the first
+        # spelling met; reminders without a customer go last
         names: dict[str, str] = {}
         listed = {c["name"].strip().lower(): c["name"].strip() for c in cu_store.load(customers_file())}
         for r in rows:
@@ -2425,6 +2658,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                                tz=str(_tz()), paused=bool(worker and worker.status.paused))
 
     def templates_file() -> Path:
+        """Reminder templates file next to the rules (or in the data folder without a valid config)."""
         c = cfg()
         return rt.templates_path(c) if c else data_dir / rt.FILE_NAME
 
@@ -2469,6 +2703,8 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         return out
 
     def _reminder_form(e: dict, is_new: bool, problems: list[str] | None = None, readonly: bool = False):
+        """Render the reminder form. Lists offer what the user may use, plus what the reminder already has
+        (shown locked), so that saving never silently drops a template or recipient."""
         all_t = {t["id"]: t for t in rt.load(templates_file())}
         usable = my_templates()
         linked = all_t.get(e.get("template_id") or "")
@@ -2510,6 +2746,11 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.route("/reminders/<entry_id>", methods=["GET", "POST"])
     @login_required
     def reminder_edit(entry_id: str | None = None):
+        """Show / create / change a reminder. Login required; an existing reminder needs can_see_reminder (else
+        404) and is read-only without can_edit of its mailbox; creating and saving need can_edit of the chosen
+        mailbox. Templates, recipient lists and customers can only be added if the user may use them – ones
+        already in the reminder stay. The send state is taken from the file under rm.LOCK, because the worker
+        may have sent a mail while the form was open."""
         path = reminders_file()
         existing = _find_reminder(entry_id) if entry_id else None
         if request.method == "GET":
@@ -2563,6 +2804,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
             problems.append(f"the customer “{e['customer']}” is not available to you")
         today = rm.today_local()
         left = rm.days_left(e, today)
+        # a new due date must lie in the future; an unchanged one may already be past (overdue reminders stay editable)
         if left is not None and left < 1 and not (existing and existing["target"] == e["target"]):
             problems.append("the due date must be in the future")
         if problems:
@@ -2592,12 +2834,17 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         log.info("[%s] Reminder '%s' %s by %s: due %s, time span %d days, sent at %s, to %s%s", e["mailbox"],
                  e["name"], "changed" if existing else "created", current_user()["username"], e["target"], e["span"],
                  e["send_time"],
-                 ", ".join(e["recipients"]), "" if e["active"] else ", disabled")
+                 ", ".join(a for a, _n in rm.resolve_recipients(e, recipient_index())) or "-",
+                 "" if e["active"] else ", disabled")
         flash(f"Reminder “{e['name']}” saved.", "ok")
         return redirect(url_for("reminders_page"))
 
     # ---------------------------------------------------- reminder templates
+    # Templates (reminder_templates.py) hold subject and body of reminder mails. Each has an owner and a
+    # visibility (only me / chosen users / everybody); writers see the templates visible to them, only the owner
+    # (and administrators) may change one. All template routes need writer rights.
     def all_usernames() -> list[str]:
+        """All user names incl. the built-in administrator (for the "visible to" choices)."""
         return sorted({web_user, *(u["username"] for u in users.load())}, key=str.lower)
 
     def linked_reminders(template_id: str) -> list[dict]:
@@ -2606,6 +2853,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                 if e.get("template_id") == template_id and can_see(e["mailbox"])]
 
     def _tpl_form(t: dict, is_new: bool, problems: list[str] | None = None, readonly: bool = False):
+        """Render the template form with a preview sample and the reminders that use the template."""
         others = [u for u in all_usernames() if u.lower() != (t.get("owner") or "").lower()]
         sample = rm.today_local() + timedelta(days=10)
         return render_template("template_form.html", t=t, is_new=is_new, problems=problems or [],
@@ -2620,6 +2868,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.route("/reminders/templates")
     @writer_required
     def tpl_list():
+        """Writers: templates visible to the user, with how many visible reminders use each."""
         me = current_user()["username"]
         entries = rm.load(reminders_file())["entries"]
         rows = [{"t": t, "mine": rt.is_owner(t, me), "can_edit": rt.editable_by(t, me, is_admin()),
@@ -2631,6 +2880,9 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.route("/reminders/templates/<template_id>", methods=["GET", "POST"])
     @writer_required
     def tpl_edit(template_id: str | None = None):
+        """Writers: show / create / change a template (404 if not visible to the user, read-only unless
+        rt.editable_by). ?copy=<id> starts a new template as a copy. Changes apply to the next mail of every
+        reminder using it."""
         me = current_user()["username"]
         existing = None
         if template_id:
@@ -2676,6 +2928,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.post("/reminders/templates/<template_id>/delete")
     @writer_required
     def tpl_delete(template_id: str):
+        """Writers who may edit the template: delete it – refused while reminders use it or it is the default."""
         me = current_user()["username"]
         t = next((x for x in rt.load(templates_file()) if x["id"] == template_id), None)
         if t is None or not rt.visible_to(t, me, is_admin()):
@@ -2698,7 +2951,10 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         return redirect(url_for("tpl_list"))
 
     # ------------------------------------------------- search regex library pages (3.25)
+    # Only administrators write search regexes (ReDoS risk, see guard_regex); the library makes vetted patterns
+    # available to other users, per visibility. All library routes are for administrators only.
     def regex_users(regex_id: str) -> list[dict]:
+        """Rules that use this library regex (all mailboxes – the pages are admin-only)."""
         return sorted((e for e in load_entries() if e.get("search_regex_id") == regex_id),
                       key=lambda e: (e["mailbox"], e["priority"] if isinstance(e["priority"], int) else 0))
 
@@ -2712,6 +2968,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.route("/rules/regexes")
     @admin_required
     def regex_list():
+        """Administrators: the library with usage counts; "own" = rules with a pattern typed into the rule."""
         usage: dict[str, int] = defaultdict(int)
         own = 0
         for e in load_entries():
@@ -2726,6 +2983,9 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.route("/rules/regexes/<regex_id>", methods=["GET", "POST"])
     @admin_required
     def regex_edit(regex_id: str | None = None):
+        """Administrators: create / change a library regex (srx.validate checks syntax and ReDoS risk). A changed
+        pattern applies to all rules using it from the next run. ?copy=<id> duplicates; ?name=&pattern= prefill
+        (e.g. "add to library" from a rule)."""
         items = srx.load(regexes_file())
         existing = next((x for x in items if x["id"] == regex_id), None) if regex_id else None
         if regex_id and existing is None:
@@ -2762,6 +3022,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.post("/rules/regexes/<regex_id>/delete")
     @admin_required
     def regex_delete(regex_id: str):
+        """Administrators: delete a library regex – refused while rules use it."""
         r = next((x for x in srx.load(regexes_file()) if x["id"] == regex_id), None)
         if r is None:
             abort(404)
@@ -2777,11 +3038,16 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         return redirect(url_for("regex_list"))
 
     # ------------------------------------------------------- mail recipients
+    # The recipient list (recipients.py): named addresses that reminders refer to by id ("recipient_ids").
+    # Each entry has a visibility (who may pick it); maintained by administrators only. Before 2.13 addresses
+    # were typed into each reminder ("recipients"); rcpt_takeover converts them.
     def recipients_file() -> Path:
+        """Recipient list file next to the rules (or in the data folder without a valid config)."""
         c = cfg()
         return rc.recipients_path(c) if c else data_dir / rc.FILE_NAME
 
     def recipient_index() -> dict[str, dict]:
+        """All recipient entries by id."""
         return rc.index(rc.load(recipients_file()))
 
     def legacy_addresses() -> dict[str, set]:
@@ -2801,6 +3067,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.route("/reminders/recipients")
     @admin_required
     def rcpt_list():
+        """Administrators: the recipient list with usage counts and the typed-in addresses still left."""
         items = rc.load(recipients_file())
         usage: dict[str, int] = defaultdict(int)
         for e in rm.load(reminders_file())["entries"]:
@@ -2813,6 +3080,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.route("/reminders/recipients/<recipient_id>", methods=["GET", "POST"])
     @admin_required
     def rcpt_edit(recipient_id: str | None = None):
+        """Administrators: add / change a recipient (address, display name, active, visibility)."""
         items = rc.load(recipients_file())
         existing = next((x for x in items if x["id"] == recipient_id), None) if recipient_id else None
         if recipient_id and existing is None:
@@ -2839,6 +3107,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.post("/reminders/recipients/<recipient_id>/delete")
     @admin_required
     def rcpt_delete(recipient_id: str):
+        """Administrators: delete a recipient and remove it from all reminders."""
         gone = rc.delete(recipients_file(), recipient_id)
         if gone is None:
             abort(404)
@@ -2851,8 +3120,9 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.post("/reminders/recipients/take-over")
     @admin_required
     def rcpt_takeover():
-        """Addresses typed into reminders before 2.13 -> entries in the recipient list (usable by the reminders'
-        creators), and the reminders then refer to these entries."""
+        """Administrators: addresses typed into reminders before 2.13 -> entries in the recipient list (usable by
+        the reminders' creators), and the reminders then refer to these entries. Both files are written under
+        rm.LOCK so that the worker does not send from a half-converted reminder."""
         legacy = legacy_addresses()
         if not legacy:
             flash("There are no typed-in addresses left in the reminders.", "ok")
@@ -2883,7 +3153,11 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         return redirect(url_for("rcpt_list"))
 
     # ------------------------------------------------------------- customers
+    # The customer list (customers.py): names with a contact person used as placeholders in reminder mails.
+    # A reminder stores only the customer *name*; free-typed names are allowed. Maintained by administrators;
+    # the visibility decides which users may pick a customer in a reminder.
     def customers_file() -> Path:
+        """Customer list file next to the rules (or in the data folder without a valid config)."""
         c = cfg()
         return cu_store.customers_path(c) if c else data_dir / cu_store.FILE_NAME
 
@@ -2905,12 +3179,14 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         return counts
 
     def _customers_page(new: dict | None = None, problems: list[str] | None = None):
+        """Render the customer list with the "add" form (kept filled in when it has problems)."""
         return render_template("customers.html", customers=cu_store.load(customers_file()), usage=customer_usage(),
                                new=new or {"name": "", "note": ""}, problems=problems or []), (400 if problems else 200)
 
     @app.route("/reminders/customers", methods=["GET", "POST"])
     @admin_required
     def cust_list():
+        """Administrators: the customer list; POST adds a customer and continues on its edit page."""
         if request.method == "GET":
             return _customers_page()
         c = cu_store.normalize({"name": request.form.get("name"), "note": request.form.get("note"),
@@ -2930,6 +3206,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.route("/reminders/customers/<customer_id>", methods=["GET", "POST"])
     @admin_required
     def cust_edit(customer_id: str):
+        """Administrators: change a customer; on a rename the reminders can follow (rename_reminders)."""
         items = cu_store.load(customers_file())
         existing = next((x for x in items if x["id"] == customer_id), None)
         if existing is None:
@@ -2960,6 +3237,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.post("/reminders/customers/<customer_id>/delete")
     @admin_required
     def cust_delete(customer_id: str):
+        """Administrators: remove a customer from the list – reminders keep the name as free text."""
         gone = cu_store.delete(customers_file(), customer_id)
         if gone is None:
             abort(404)
@@ -2967,14 +3245,19 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         flash(f"Customer “{gone['name']}” removed from the list. Reminders keep the name.", "ok")
         return redirect(url_for("cust_list"))
 
+    # ------------------------------------------------------------- reminder preview / actions
     @app.post("/reminders/preview")
     @login_required
     def reminder_preview():
-        """The mail as it would be sent today – from the (unsaved) form. Shown in a sandboxed frame."""
+        """The mail as it would be sent today – from the (unsaved) form. Shown in a sandboxed frame.
+
+        Login required; used by the reminder form and the template form ("body" in the form). Nothing is sent.
+        The same "may use" rules as when saving apply (template visible, recipients usable, customer contact
+        details only for customers available to the user)."""
         f = request.form
         saved = next((x for x in rm.load(reminders_file())["entries"] if x["id"] == f.get("id")), None) \
             if f.get("id") else None
-        if saved and not can_see(saved["mailbox"]):
+        if saved and not can_see_reminder(saved):           # same visibility as the reminder list
             saved = None
         ids, legacy = chosen_recipients(f, saved)
         e = rm.normalize_entry({"id": f.get("id") or "", "mailbox": f.get("mailbox"), "name": f.get("name"),
@@ -3035,6 +3318,10 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     @app.post("/reminders/<entry_id>/<op>")
     @login_required
     def reminder_op(entry_id: str, op: str):
+        """done / toggle / delete / send a reminder. Login required and can_see_reminder (else 404); "done" is
+        allowed to everybody who sees it (also recipients), the others need can_edit of its mailbox. "done"
+        sets the new due date today + span and may send the done notification; "send" sends now via the
+        worker."""
         if op not in ("done", "toggle", "delete", "send"):
             abort(404)
         path = reminders_file()
@@ -3094,6 +3381,8 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                     flash(f"Done notification sent to {', '.join(sent)}.", "ok")
         return redirect(url_for("reminders_page"))
 
+    # ------------------------------------------------------------- one-time data migrations at start-up
+    # They run every time the app is created but only change something once; errors are logged, never raised.
     def migrate_to_templates() -> None:
         """3.0: every reminder is based on a template. Once: the former default text of the settings (or the
         built-in one, if there are no templates yet) becomes the template "Standard" and the default template;
@@ -3139,6 +3428,9 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     except Exception as exc:                               # never block the start of the web UI
         log.error("Renumbering the rules per mailbox failed: %s", exc)
 
+    # ------------------------------------------------------------- more routes (web/extras.py)
+    # extras.py has no access to the closures above, so the helpers it needs are passed as attributes of a
+    # SimpleNamespace – the same permission checks, locks and file locations as here.
     from . import extras
     extras.register(app, SimpleNamespace(
         login_required=login_required, writer_required=writer_required, admin_required=admin_required,

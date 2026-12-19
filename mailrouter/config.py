@@ -1,4 +1,20 @@
-"""Load and validate the configuration (config.yaml + environment variables + settings.json from the web UI)."""
+"""Load and validate the configuration (config.yaml + environment variables + settings.json from the web UI).
+
+Three sources, applied in this order:
+  1. config.yaml – written by the administrator (mounted read-only into the container is fine). Holds the Graph
+     app registration, mailboxes, folders, executors … ; see config.example.yaml.
+  2. Environment variables (.env, passed in by docker-compose "env_file") – config.yaml may contain ${VAR}, which
+     is replaced by the variable's value when the file is read; a missing variable is a ConfigError. This keeps
+     secrets (client secret, executor secrets) out of config.yaml. Login data of the web UI (built-in admin, session
+     key, SSO, base URL …) is read from the environment directly where it is needed (web package, sso.py,
+     notify.py), not here.
+  3. settings.json – next to config.yaml, written by the web UI (Settings page). Its top-level keys replace those of
+     config.yaml; "folders", "logging" and "executors" are merged key by key. Values from settings.json are taken
+     literally – ${VAR} is *not* expanded there. Other modules keep their own keys in it too (e.g. "messagerouter",
+     "monitoring"), read with Config.read_overrides().
+
+Config.load() builds a new Config object; the worker calls it again after changes in the web UI (reload_config).
+"""
 from __future__ import annotations
 
 import json
@@ -32,7 +48,7 @@ def _expand_env(value: Any) -> Any:
 
 
 class ConfigError(Exception):
-    pass
+    """config.yaml / settings.json is missing, unreadable or contains an invalid value."""
 
 
 @dataclass
@@ -133,6 +149,10 @@ def yaml_executor_names(config_path: str | Path) -> set[str]:
 
 @dataclass
 class Config:
+    """The effective configuration (config.yaml + .env + settings.json), see the module docstring.
+
+    Relative paths in config.yaml (rules_file, state_db, log file) are resolved against the folder of config.yaml.
+    """
     tenant_id: str
     client_id: str
     client_secret: str
@@ -171,7 +191,7 @@ class Config:
     status_notify_time: str = "07:00"
     app_name: str = branding.DEFAULT_NAME     # shown in the web UI and mails, placeholder {appinstance}
 
-    settings_file: Path | None = None
+    settings_file: Path | None = None          # settings.json – modules read their own keys from it at run time
     mailboxes: list[MailboxConfig] = field(default_factory=list)
 
     def __post_init__(self):
@@ -180,9 +200,11 @@ class Config:
 
     @property
     def active_mailboxes(self) -> list[MailboxConfig]:
+        """Mailboxes that are processed (inactive ones are kept in the configuration only)."""
         return [m for m in self.mailboxes if m.active]
 
     def mailbox_config(self, address: str | None) -> MailboxConfig:
+        """The configuration of a mailbox; an unknown address gets a default entry (global folders)."""
         for m in self.mailboxes:
             if address and m.address.lower() == address.lower():
                 return m
@@ -200,10 +222,12 @@ class Config:
 
     @staticmethod
     def settings_path(config_path: str | Path) -> Path:
+        """settings.json lives next to config.yaml (data folder)."""
         return Path(config_path).parent / "settings.json"
 
     @staticmethod
     def read_overrides(config_path: str | Path) -> dict:
+        """settings.json as a dict ({} if it does not exist); ConfigError if it is not valid JSON."""
         p = Config.settings_path(config_path)
         if not p.exists():
             return {}
@@ -214,6 +238,8 @@ class Config:
 
     @staticmethod
     def write_overrides(config_path: str | Path, overrides: dict) -> None:
+        """Replace settings.json atomically (temp file + os.replace) – a crash never leaves half a file. The caller
+        passes the *complete* dict (read_overrides, change, write) – keys not passed are lost."""
         p = Config.settings_path(config_path)
         tmp = p.with_suffix(".tmp")
         tmp.write_text(json.dumps(overrides, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -230,7 +256,7 @@ class Config:
         if not path.exists():
             raise ConfigError(f"configuration file not found: {path}")
         raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-        raw = _expand_env(raw)
+        raw = _expand_env(raw)                       # ${VAR} only in config.yaml, before the web UI values are merged
         overrides = cls.read_overrides(path)
         for key, value in overrides.items():
             if key in ("folders", "logging", "executors") and isinstance(value, dict) \
@@ -261,7 +287,7 @@ class Config:
         from . import reminders                 # no import at module level: reminders is loaded later and is not needed here
         reminders.set_wording(raw.get("reminder_wording"))
         reminders.set_default_instructions(raw.get("reminder_default_instructions"))
-        branding.set_data_dir(path.parent)
+        branding.set_data_dir(path.parent)        # module-wide state: app name, wording and logo folder
         return cls(
             app_name=app_name,
             notify_sender=(str(notes.get("sender") or "").strip() or None),
@@ -321,6 +347,7 @@ CATCH_UP_DAYS_MIN, CATCH_UP_DAYS_MAX = 1, 3650
 
 
 def _catch_up(value: Any) -> str:
+    """What happens with mails that came in while MailRouter was down: all / only the last catch_up_days / none."""
     mode = str(value or "all").strip().lower()
     if mode not in CATCH_UP_MODES:
         raise ConfigError(f"catch_up must be one of {', '.join(CATCH_UP_MODES)}")
@@ -367,6 +394,7 @@ _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 def _hhmm(value: Any, default: str = "07:00") -> str:
+    """'7:5' is invalid, '7:05' -> '07:05'; anything unreadable -> default (no error: a UI setting)."""
     m = re.match(r"^([01]?\d|2[0-3]):([0-5]\d)", str(value or "").strip())
     return f"{int(m.group(1)):02d}:{m.group(2)}" if m else default
 

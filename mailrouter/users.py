@@ -2,6 +2,11 @@
 
 The login from the environment (MAILROUTER_WEB_USER / MAILROUTER_WEB_PASSWORD) always exists as the built-in
 administrator, so nobody can lock themselves out. All other logins are created in the web UI and stored here.
+
+Two kinds of users: local ones (salted werkzeug password hash) and Microsoft accounts (sso=True, signed
+in via Entra ID, see sso.py – no password, identified by their object ID "oid"). The web package decides what a
+role may do; this module only stores users and checks passwords. The file is written atomically with mode 600.
+User names are compared case-insensitively everywhere.
 """
 from __future__ import annotations
 
@@ -46,25 +51,32 @@ def _now() -> str:
 
 
 def validate_username(name: str) -> str | None:
+    """Error text for an invalid user name, None if it is fine."""
     if not _USERNAME.match(name or ""):
         return "user name: 2–64 characters, letters, digits and . _ @ - only"
     return None
 
 
 def validate_password(pw: str) -> str | None:
+    """Error text for a too short password, None if it is fine."""
     if len(pw or "") < PASSWORD_MIN:
         return f"password: at least {PASSWORD_MIN} characters"
     return None
 
 
 class UserStore:
-    """users.json: {"users": [{username, password_hash, role, mailboxes, active, created}]}."""
+    """users.json: {"users": [{username, password_hash, role, mailboxes, active, created, theme,
+    sso, oid, name, entra_admin, last_login}], "builtin": {"theme": …}}.
+
+    Changes are read-modify-write under a lock (one process); load() always reads the file fresh, so edits by
+    another thread or by hand are seen at once."""
 
     def __init__(self, path: Path):
         self.path = Path(path)
         self._lock = threading.Lock()
 
     def load(self) -> list[dict]:
+        """All users, normalized (unknown role -> read-only, mailboxes lower case). Raises on broken JSON."""
         if not self.path.exists():
             return []
         data = json.loads(self.path.read_text(encoding="utf-8") or "{}")
@@ -88,6 +100,7 @@ class UserStore:
         return users
 
     def _raw(self) -> dict:
+        """The file as it is ({} if missing or broken) – for the "builtin" part."""
         if not self.path.exists():
             return {}
         try:
@@ -129,6 +142,7 @@ class UserStore:
         return ADMIN if u.get("sso") and u.get("entra_admin") else u["role"]
 
     def get_by_oid(self, oid: str) -> dict | None:
+        """The Microsoft account with this Entra object ID, or None."""
         oid = (oid or "").lower()
         return next((u for u in self.load() if oid and (u["oid"] or "").lower() == oid), None) if oid else None
 
@@ -153,6 +167,7 @@ class UserStore:
             return u, created
 
     def _save(self, users: list[dict], builtin: dict | None = None) -> None:
+        """Write all users (temp file + os.replace, mode 600 – it holds password hashes). Call with the lock held."""
         out = {"users": users}
         builtin = builtin if builtin is not None else self._raw().get("builtin")
         if builtin:
@@ -166,10 +181,12 @@ class UserStore:
         os.replace(tmp, self.path)
 
     def get(self, username: str) -> dict | None:
+        """The user with this name (case-insensitive), or None."""
         name = (username or "").lower()
         return next((u for u in self.load() if u["username"].lower() == name), None)
 
     def check(self, username: str, password: str) -> dict | None:
+        """Password login: the user if name and password are right and the user is active and local, else None."""
         u = self.get(username)
         if u and u["active"] and not u["sso"] and u["password_hash"]:
             return u if check_password_hash(u["password_hash"], password) else None
@@ -214,6 +231,7 @@ class UserStore:
             return u
 
     def set_password(self, username: str, password: str) -> None:
+        """Set a new password (the caller validates it). KeyError for an unknown user."""
         with self._lock:
             users = self.load()
             u = next((x for x in users if x["username"].lower() == username.lower()), None)
@@ -223,6 +241,7 @@ class UserStore:
             self._save(users)
 
     def delete(self, username: str) -> bool:
+        """Remove a user; False if there was none with that name."""
         with self._lock:
             users = self.load()
             rest = [u for u in users if u["username"].lower() != username.lower()]

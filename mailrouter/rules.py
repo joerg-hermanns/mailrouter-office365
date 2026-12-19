@@ -3,6 +3,49 @@
 The canonical format is a JSON file maintained by the web UI. Excel (.xlsx) and CSV can be
 imported/exported. Values written by earlier German versions (action names, column headers,
 'Betreff', 'EINE', 'papierkorb', …) are still accepted and translated on load.
+
+Two representations of a rule
+-----------------------------
+1. The *entry* – a plain dict, exactly what is stored in rules.json ({"version": 4, "rules": [entry, …]}), edited by
+   the web form (web/…) and written by import/export. new_entry() shows every key with its default; the most
+   important ones:
+     id, active, priority (= rule number, counted per mailbox), name, mailbox (exactly one, lower case),
+     mode ("simple" / "detailed"),
+     simple mode:   senders, keywords, search_in, keyword_logic, attachment, attachment_names
+     detailed mode: condition (tree of groups and sub-rules, see "detailed rules" below)
+     both:          inbox_tab, newsletter_only, days / time_from / time_to,
+                    search_regex (+ search_regex_id = regex from the library, search_regex_in),
+     actions + their settings: "<action>_<field>" texts (ACTION_TEXT_FIELDS), teams_webhook, webhook_url,
+                    executor…, messagerouter…, extra (Extra JSON), limits (rate limits per action),
+     final step:    target_folder (+ mark_read, categories, flag, flag_days, importance) or delete + delete_mode,
+                    error_folder.
+   An entry may be invalid; normalize_entry() only brings the values into shape, entry_to_rule() validates.
+2. The *Rule* – the compiled, validated form used by processor.Processor (dataclass below). Only active, valid
+   entries become a Rule; build_ruleset() returns them sorted by (priority, position) together with the problems
+   of the others (RuleSet.errors / entry_errors, shown in the web UI and the log).
+
+Matching (Rule.matches, RuleSet.first_match)
+--------------------------------------------
+The rules are tried in order of their number; the FIRST rule that matches wins, later ones are not looked at.
+A rule matches if, in this order (cheap checks first, Graph requests last):
+  mailbox of the rule = mailbox of the mail -> Focused/Other tab -> weekday and time window of the received time ->
+  simple: senders AND keywords AND attachments  /  detailed: the condition tree ->
+  "newsletter only" (may need the internet headers: one more Graph request).
+Inside a list of senders any one pattern is enough; keywords are combined with ANY (OR) or ALL (AND).
+Patterns: "re:…" is a regular expression, * ? [ are wildcards, "@domain" includes subdomains, "name:…" matches the
+display name. Value keywords ({name}=value) compare a value found by the search regex (see below).
+
+Search regex
+------------
+An optional regular expression per rule (at most SEARCH_REGEX_MAX characters) that runs on the body, the subject or
+both (search_regex_in). Its named groups (?P<name>…) become the placeholders {regex-name} in the action texts
+(templating.context_for) and can be compared by value keywords. Only administrators may write regexes – that is why
+'Extra JSON' cannot set them (EXTRA_IGNORED); a library regex (search_regex_id) is resolved to its current pattern
+when the rules are loaded. Patterns that can stall the worker are refused on save (entry_regex_risks / regexguard).
+
+Rate limits
+-----------
+"At most <max> per <minutes> minutes" per rule and action (LIMITED_ACTIONS); processor._limit_reached checks them.
 """
 from __future__ import annotations
 
@@ -25,6 +68,7 @@ from . import numbering
 
 log = logging.getLogger(__name__)
 
+# ================================================ field names, labels and allowed values
 # Table column header -> field of the canonical format (case-insensitive; German headers still accepted)
 COLUMNS = {
     "active": "active", "aktiv": "active",
@@ -91,8 +135,10 @@ HEADERS = {
     "search_regex_id": "Search regex id", "search_regex_in": "Search regex in", "limits": "Limits",
 }
 
+# cell / form values that count as "switched on" (Excel and CSV only have text)
 TRUE_VALUES = {"yes", "y", "x", "1", "true", "on", "active", "ja", "j", "wahr", "aktiv"}
 
+# entry value of "search in" -> the MailView fields whose text the keywords are searched in
 SEARCH_IN = {"subject": ("subject",), "body": ("body",), "subject+body": ("subject", "body")}
 SEARCH_IN_ALIASES = {"": "subject+body", "both": "subject+body", "betreff": "subject", "text": "body",
                      "betreff+text": "subject+body", "beides": "subject+body"}
@@ -124,7 +170,7 @@ IMPORTANCE = {"": "unchanged", "low": "low", "normal": "normal", "high": "high"}
 FLAGS = {"": "unchanged", "flagged": "flag (no due date)", "due": "flag with due date"}
 _HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
-DELETE_ACTION = "delete"
+DELETE_ACTION = "delete"          # a "terminal" action: done by the processor's final step instead of moving
 DELETE_MODES = {"trash": "Move to Deleted Items (recoverable)",
                 "permanent": "Delete permanently (not recoverable)"}
 DELETE_MODE_ALIASES = {"": "trash", "papierkorb": "trash", "endgültig": "permanent", "endgueltig": "permanent"}
@@ -140,11 +186,17 @@ EXTRA_ALIASES = {"absender": "from", "allen_antworten": "reply_all", "link_anzei
 EXTRA_IGNORED = frozenset({"search_regex", "search_regex_id", "search_regex_in"})
 
 
+# ================================================ helpers for entries (regex risks, Extra JSON, lists)
 def entry_regex_risks(entry: dict) -> list[str]:
     """Patterns of the rule that can stall the worker (see regexguard) – refused when a rule is saved or imported.
-    Rules saved before keep running; they are only checked again when they are changed."""
+    Rules saved before keep running; they are only checked again when they are changed.
+
+    Collects every "re:" sender / attachment-name / keyword pattern (simple rule or all sub-rules of a detailed
+    rule), the regex of value keywords ({name}=re:…) and the rule's own search regex. A regex from the library
+    (search_regex_id) is skipped – the library checks its patterns itself (search_regexes). Returns one
+    "'<pattern label>': <reason>" text per risky pattern."""
     from .regexguard import regex_risk
-    found: list[tuple[str, str]] = []
+    found: list[tuple[str, str]] = []          # (label shown to the user, pattern to check)
 
     def collect(senders, keywords, names):
         for p in list(senders) + list(names):
@@ -187,6 +239,7 @@ def extra_dict(entry: dict | None) -> dict:
 
 
 def split_list(value: Any) -> list[str]:
+    """A list from a JSON list or a text with ";" / line breaks between the items; empty items are dropped."""
     if isinstance(value, list):
         return [str(v).strip() for v in value if str(v).strip()]
     return [p.strip() for p in re.split(r"[;\n]", str(value or "")) if p.strip()]
@@ -212,6 +265,7 @@ def split_keywords(value: Any) -> list[str]:
     return [p.strip() for p in out if p.strip()]
 
 
+# ================================================ value keywords
 # 3.26: keywords that compare a value found by the rule's search regex, e.g. {username}=Hermanns
 #   {name}=value     equal (not case-sensitive, spaces at both ends ignored, inner spaces count as one)
 #   {name}!=value    not equal
@@ -220,19 +274,23 @@ def split_keywords(value: Any) -> list[str]:
 #   {name}=re:^\d+$  regular expression on the value
 #   {name}=          empty (the regex found nothing)    {name}!=  found something
 # name: a named group of the search regex (username or regex-username)
-SEARCHREGEX_RE = re.compile(r"\{searchregex\d+(?::\d+)?\}", re.IGNORECASE)
+# A value keyword is never searched as text in the mail; a "re:" pattern of a value keyword is applied to the
+# normalized (lower case, single spaces) value, not to the mail text.
+SEARCHREGEX_RE = re.compile(r"\{searchregex\d+(?::\d+)?\}", re.IGNORECASE)     # removed in 3.27, only to report it
 VALUE_KEYWORD = re.compile(r"^\{\s*([A-Za-z_][\w-]*)\s*\}\s*(!?=)(.*)$", re.S)
 
 
 @dataclass(frozen=True)
 class ValueKeyword:
+    """A parsed value keyword: {name}=value or {name}!=value."""
     name: str
-    negate: bool
+    negate: bool       # "!=": the keyword hits if the comparison fails
     mode: str          # exact / wild / re
     value: str
 
 
 def parse_value_keyword(keyword: str) -> ValueKeyword | None:
+    """The keyword as ValueKeyword – None if it is an ordinary keyword (text searched in the mail)."""
     m = VALUE_KEYWORD.match(keyword.strip())
     if not m:
         return None
@@ -249,10 +307,14 @@ def parse_value_keyword(keyword: str) -> ValueKeyword | None:
 
 
 def _norm_value(v: str) -> str:
+    """Value for comparing: spaces at both ends removed, inner runs of white space as one space, case folded."""
     return " ".join(str(v or "").split()).casefold()
 
 
 def value_keyword_hit(k: ValueKeyword, ctx: dict[str, str]) -> bool:
+    """Does the value keyword hit? ctx = {regex-name: value} of the rule's search regex for this mail
+    (Rule.regex_values); a name the regex did not find counts as empty. An invalid "re:" pattern counts as
+    "does not match" (validation reports it on save)."""
     found = _norm_value(ctx.get(regex_key(k.name)) or "")
     if k.mode == "re":
         try:
@@ -273,7 +335,8 @@ def regex_key(name: str) -> str:
 
 
 def value_keyword_problems(keywords: list[str], pattern: str, prefix: str = "") -> list[str]:
-    """Value keywords need a search regex in the rule that defines the name."""
+    """Value keywords need a search regex in the rule that defines the name (as a named group); their own "re:"
+    pattern must compile. prefix: put before every problem (e.g. "sub-rule 2: ")."""
     problems = []
     for kw in keywords:
         k = parse_value_keyword(kw)
@@ -302,9 +365,15 @@ def value_keyword_problems(keywords: list[str], pattern: str, prefix: str = "") 
 # ===================================================================== model
 @dataclass
 class Rule:
-    row: int
+    """A validated, active rule as the processor uses it (built from an entry by entry_to_rule).
+
+    Differences to the entry: search_in is a tuple of MailView field names; condition is only set for detailed
+    rules; days is empty for "every day"; delete_mode is only set if the rule deletes; limits only contains
+    switched-on limits of chosen actions as (max, minutes); the action settings are split into `params` (shared:
+    webhook URLs, executor, search regex, Extra JSON …) and `action_params` (each action's own texts)."""
+    row: int                      # position in rules.json (from 1) or table row – tie-breaker and error messages
     name: str
-    priority: int
+    priority: int                 # the rule number: lower numbers are tried first
     senders: list[str]
     keywords: list[str]
     search_in: tuple[str, ...]
@@ -343,6 +412,7 @@ class Rule:
 
     @property
     def deletes(self) -> bool:
+        """Does the final step delete the mail (instead of moving it to the target folder)?"""
         return self.delete_mode is not None
 
     def applies_to(self, mailbox: str | None) -> bool:
@@ -352,6 +422,9 @@ class Rule:
         return mailbox.lower() == self.mailbox.lower()
 
     def matches(self, mail: "MailView", mailbox: str | None = None) -> bool:
+        """Does the rule match the mail? Order: mailbox, inbox tab, time -> senders/keywords/attachments or the
+        condition tree -> newsletter. Every step short-circuits, so the expensive ones (search regex, attachment
+        names, headers – each may cost a Graph request) only run if everything before matched."""
         # newsletter check last: it may need the mail headers (one more Graph request per mail)
         if not (self.applies_to(mailbox) and self._tab_matches(mail)
                 and time_matches(self.days, self.time_from, self.time_to, mail.received_local)):
@@ -364,6 +437,7 @@ class Rule:
         return hit and (not self.newsletter_only or mail.is_newsletter)
 
     def _tab_matches(self, mail: "MailView") -> bool:
+        # a mail without Focused/Other classification (Focused Inbox switched off) matches every tab setting
         return self.inbox_tab == "any" or not mail.inbox_tab or mail.inbox_tab == self.inbox_tab
 
     def _sender_matches(self, sender: str, sender_name: str = "") -> bool:
@@ -379,6 +453,7 @@ class Rule:
             return {}
         from .templating import search_context, search_text
         where = str(self.params.get("search_regex_in") or "body")
+        # cached on the mail: several value keywords (and sub-rules) of one rule run the regex only once
         cache = mail.__dict__.setdefault("_regex_values", {})
         if (pattern, where) not in cache:
             cache[(pattern, where)] = search_context(pattern, search_text(mail, where))
@@ -386,7 +461,11 @@ class Rule:
 
 
 def sender_matches(senders: list[str], sender: str, sender_name: str = "") -> bool:
-    """Same patterns everywhere: simple rules and the sub-rules of detailed rules."""
+    """Same patterns everywhere: simple rules and the sub-rules of detailed rules.
+
+    One matching pattern is enough; no patterns = every sender. Patterns (not case-sensitive):
+    "name:<display name>" (wildcards allowed), "re:<regex>" on the address, "*" = everyone,
+    "@domain" (incl. subdomains), wildcards * ? [ on the address, otherwise the exact address."""
     if not senders:
         return True
     sender = sender.lower()
@@ -417,7 +496,11 @@ def sender_matches(senders: list[str], sender: str, sender_name: str = "") -> bo
 
 def keywords_match(keywords: list[str], search_in: tuple[str, ...], logic: str, mail: "MailView",
                    regex_values=None) -> bool:
-    """regex_values(mail) -> {regex-x: value} for value keywords ({name}=value)."""
+    """Keywords of a simple rule or sub-rule: logic "ALL" = every keyword must hit, otherwise at least one.
+
+    An ordinary keyword is a case-insensitive substring (or "re:<regex>") of the fields in search_in; a value
+    keyword ({name}=value) compares a value of the search regex. regex_values(mail) -> {regex-x: value}.
+    No keywords = always true."""
     if not keywords:
         return True
     haystack = "\n".join(getattr(mail, f) for f in search_in).lower()
@@ -432,6 +515,7 @@ def keywords_match(keywords: list[str], search_in: tuple[str, ...], logic: str, 
 
 
 def _keyword_hit(keyword: str, haystack: str) -> bool:
+    """Ordinary keyword: "re:<regex>" (MULTILINE: ^ and $ per line) or a plain substring; haystack is lower case."""
     if keyword.lower().startswith("re:"):
         return re.search(keyword[3:], haystack, re.IGNORECASE | re.MULTILINE) is not None
     return keyword.lower() in haystack
@@ -459,11 +543,16 @@ def attachments_match(mode: str, patterns: list[str], mail: "MailView") -> bool:
 
 
 def time_matches(days: list[str], time_from: str, time_to: str, when: datetime) -> bool:
-    """Weekdays and a time window (local time); a window ending before it starts runs over midnight."""
+    """Weekdays and a time window (local time); a window ending before it starts runs over midnight.
+
+    `when` is the received time in the container's local time zone (MailView.received_local, TZ of the container).
+    The window includes `from` and excludes `to`. For a window over midnight the weekday is the day of `when`,
+    so "Fri 22:00–06:00" also matches Friday 03:00, not Saturday 03:00."""
     if days and list(WEEKDAYS)[when.weekday()] not in days:
         return False
     if not time_from and not time_to:
         return True
+    # "HH:MM" strings compare correctly as text; "24:00" (empty "to") is later than every real time
     t = when.strftime("%H:%M")
     lo, hi = time_from or "00:00", time_to or "24:00"
     if lo <= hi:
@@ -472,6 +561,7 @@ def time_matches(days: list[str], time_from: str, time_to: str, when: datetime) 
 
 
 def validate_attachments(mode: str, patterns: list[str], prefix: str = "") -> list[str]:
+    """Problems of an attachment condition (unknown mode, contradiction, invalid "re:" pattern)."""
     problems = []
     if mode not in ATTACHMENT:
         problems.append(f"{prefix}attachment condition '{mode}' unknown (any / yes / no)")
@@ -506,17 +596,25 @@ def describe_time(days: list[str], time_from: str, time_to: str) -> str:
 #   {"type": "group", "op": "or", "items": [
 #       {"type": "group", "op": "and", "items": [ {"type": "cond", "senders": [...], "keywords": [...], ...}, … ]},
 #       {"type": "cond", …}]}
+# A "cond" leaf has the same fields as a simple rule's condition (see new_cond): senders, keywords, search_in,
+# keyword_logic, attachment, attachment_names. The root is always a group. The web form sends the tree as JSON text;
+# normalize_condition() turns it into this shape, unreadable parts become {"type": "invalid", "error": …} nodes,
+# which validate_condition() reports. Sub-rules are numbered 1, 2, … in tree order (depth first) – the numbers in
+# describe_condition() and in the problem texts are the same. The mailbox, time, tab, newsletter and search regex
+# settings stay on the rule and apply to the whole tree.
 COND_MAX_DEPTH = 4         # groups inside groups
 COND_MAX_LEAVES = 20
 OPS = {"and": "AND", "or": "OR"}
 
 
 def new_cond(**kw) -> dict:
+    """A sub-rule (leaf of the condition tree) with defaults; kw overrides them."""
     return {"type": "cond", "senders": [], "keywords": [], "search_in": "subject+body", "keyword_logic": "ANY",
             "attachment": "any", "attachment_names": [], **kw}
 
 
 def new_group(op: str = "or", items: list | None = None) -> dict:
+    """A group (bracket) of the condition tree: its items are linked with `op` ("and" / "or")."""
     return {"type": "group", "op": op, "items": items or []}
 
 
@@ -537,6 +635,7 @@ def normalize_condition(raw: Any) -> dict | None:
             return {"type": "invalid", "error": "unknown element in the condition"}
         if n.get("type") == "group":
             op = str(n.get("op") or "or").strip().lower()
+            # an unknown op is kept as it is so that validate_condition() can report it
             return new_group(op if op in OPS else op, [norm(i) for i in n.get("items") or []])
         if n.get("type") == "cond":
             search = str(n.get("search_in") or "").strip().lower().replace(" ", "")
@@ -552,6 +651,7 @@ def normalize_condition(raw: Any) -> dict | None:
 
 
 def condition_leaves(node: dict | None) -> list[dict]:
+    """All sub-rules ("cond" nodes) of the tree in order (depth first)."""
     if not node:
         return []
     if node.get("type") == "cond":
@@ -560,6 +660,8 @@ def condition_leaves(node: dict | None) -> list[dict]:
 
 
 def validate_condition(node: dict | None, search_regex: str = "") -> list[str]:
+    """Problems of a (normalized) condition tree: depth, empty brackets, unknown links, and per sub-rule the same
+    checks as for a simple rule. search_regex: the rule's pattern, for its value keywords."""
     if not node:
         return ["the detailed rule has no sub-rule yet"]
     problems: list[str] = []
@@ -600,6 +702,8 @@ def validate_condition(node: dict | None, search_regex: str = "") -> list[str]:
 
 
 def evaluate_condition(node: dict, mail: "MailView", regex_values=None) -> bool:
+    """Evaluate the (validated) tree for the mail: a group links its items with AND / OR, a sub-rule matches like a
+    simple rule (senders AND keywords AND attachments)."""
     if node["type"] == "group":
         results = (evaluate_condition(i, mail, regex_values) for i in node["items"])   # short-circuit: any()/all()
         return all(results) if node["op"] == "and" else any(results)
@@ -624,7 +728,8 @@ def describe_condition(node: dict | None, numbered: bool = True) -> str:
     return walk(node, True)
 
 
-_HEADER_ORDER = ("from", "sender", "return-path")
+# ================================================ mail headers: newsletter detection, sender
+_HEADER_ORDER = ("from", "sender", "return-path")     # internet headers tried for the sender address, in this order
 
 # Newsletter / bulk mail detection from the internet headers. A mail counts as newsletter if one of these is there.
 NEWSLETTER_SIGNS = {
@@ -694,7 +799,11 @@ def extract_sender(msg: dict) -> tuple[str, str, str]:
 
 @dataclass
 class MailView:
-    """The fields of a Graph message that matter for matching."""
+    """The fields of a Graph message that matter for matching.
+
+    Built by from_graph() from the message the processor read (immutable ID, text body); the rule test in the web UI
+    and the CLI build one directly. raw is the Graph message dict; it also caches what is loaded lazily:
+    "internetMessageHeaders" (headers_loader) and "_attachment_names" (attachments_loader)."""
     id: str
     sender: str
     sender_name: str
@@ -712,10 +821,13 @@ class MailView:
 
     @property
     def has_attachments(self) -> bool:
+        # Graph's hasAttachments is false for mails with only inline images; the rule test sets names directly
         return bool(self.raw.get("hasAttachments")) or bool(self.raw.get("_attachment_names"))
 
     @property
     def attachment_names(self) -> list[str]:
+        """File names of the attachments – loaded on first use (one Graph request) and cached in raw. If loading
+        fails, the empty list is cached and the error is raised (the processor then records the mail as error)."""
         if "_attachment_names" not in self.raw:
             names: list[str] = []
             if self.attachments_loader is not None and self.raw.get("hasAttachments"):
@@ -729,6 +841,7 @@ class MailView:
 
     @property
     def received_local(self) -> datetime:
+        """Received time in the local time zone of the process (for weekday / time window); now if unknown."""
         try:
             return datetime.fromisoformat(self.received.replace("Z", "+00:00")).astimezone()
         except (ValueError, AttributeError):
@@ -736,6 +849,7 @@ class MailView:
 
     @property
     def headers(self) -> list[dict]:
+        """Internet headers – loaded on first use (one Graph request) and cached in raw, like attachment_names."""
         if "internetMessageHeaders" not in self.raw and self.headers_loader is not None:
             try:
                 self.raw["internetMessageHeaders"] = self.headers_loader() or []
@@ -756,6 +870,7 @@ class MailView:
 
     @classmethod
     def from_graph(cls, msg: dict) -> "MailView":
+        """MailView of a Graph message; the body is the text version (bodyPreview if there is no body)."""
         address, name, source = extract_sender(msg)
         return cls(
             id=msg["id"],
@@ -772,12 +887,14 @@ class MailView:
 
 @dataclass
 class RuleSet:
-    rules: list[Rule]
-    errors: list[str]
-    fingerprint: str
+    """The valid active rules in order of evaluation, plus what was wrong with the others."""
+    rules: list[Rule]                  # sorted by (priority, row)
+    errors: list[str]                  # one text per skipped rule (log / web UI)
+    fingerprint: str                   # hash of rules.json + regex library – the processor logs only on changes
     entry_errors: dict[str, list[str]] = field(default_factory=dict)  # rule id -> problems
 
     def first_match(self, mail: MailView, mailbox: str | None = None) -> Rule | None:
+        """The first rule (lowest number) that matches – only this one is applied to the mail."""
         for rule in self.rules:
             if rule.matches(mail, mailbox):
                 return rule
@@ -786,6 +903,7 @@ class RuleSet:
 
 # ========================================================= canonical entries
 def new_entry(**overrides: Any) -> dict:
+    """A new entry with every key of the canonical format and its default (a new id); overrides replace values."""
     entry = {
         "id": uuid.uuid4().hex[:12], "active": True, "priority": 100, "name": "",
         "senders": [], "keywords": [], "search_in": "subject+body", "keyword_logic": "ANY",
@@ -805,6 +923,7 @@ def new_entry(**overrides: Any) -> dict:
 
 
 def _list_field(value: Any) -> list[str]:
+    """Like split_list, but a text may also use "," between items (addresses, actions, days, categories)."""
     return split_list(value) if isinstance(value, list) else split_list(str(value or "").replace(",", ";"))
 
 
@@ -823,7 +942,12 @@ def _copy_shared_texts(raw: dict, e: dict) -> None:
 
 
 def normalize_entry(raw: dict) -> dict:
-    """Bring an entry (from JSON, a table or the form) into canonical form."""
+    """Bring an entry (from JSON, a table or the form) into canonical form.
+
+    Translates aliases of earlier (German) versions, turns texts into lists / booleans / numbers and fills missing
+    keys with defaults. It does not validate: a value that cannot be converted is kept as it is, so that
+    entry_to_rule() can report it. Several mailboxes in one entry are marked with the internal key "_split" –
+    expand_entries() turns them into one entry per mailbox."""
     e = new_entry()
     e["id"] = str(raw.get("id") or e["id"])
     active = raw.get("active", True)
@@ -900,6 +1024,7 @@ def normalize_entry(raw: dict) -> dict:
 
 
 def _int_or_raw(value: Any, default: int) -> Any:
+    """int of the value, the default if empty, the value itself if it is no number (validation reports it)."""
     if value in (None, ""):
         return default
     try:
@@ -933,6 +1058,7 @@ def normalize_limits(raw: Any) -> dict:
 
 
 def limit_problems(limits: dict) -> list[str]:
+    """Problems of normalized limits; only switched-on limits are checked."""
     if "_invalid" in limits:
         return [f"limits: invalid JSON '{limits['_invalid']}'"]
     problems = []
@@ -949,6 +1075,11 @@ def limit_problems(limits: dict) -> list[str]:
 def entry_to_rule(e: dict, index: int, known_actions: dict[str, Any],
                   known_mailboxes: list[str] | None = None,
                   regexes: dict[str, dict] | None = None) -> tuple[Rule | None, list[str]]:
+    """Validate a normalized entry and compile it: (Rule, []) if it is valid, otherwise (None, problems).
+
+    index: position / row (Rule.row). known_actions: name -> action object (actions.get_actions()); an action's
+    optional validate(params) adds its own problems (e.g. missing recipients, webhook URL). known_mailboxes: the
+    configured mailboxes (None = not checked). regexes: the search regex library by id (search_regexes.index)."""
     problems: list[str] = []
     # 3.27: the numbered placeholders {searchregex1} … were removed – a rule still using one is reported instead of
     # sending the placeholder as text
@@ -1031,6 +1162,8 @@ def entry_to_rule(e: dict, index: int, known_actions: dict[str, Any],
     if any(e.get(f) for f in SHARED_TEXT_FIELDS):             # an entry in the format before 3.20
         e = dict(e)
         _copy_shared_texts(e, e)
+    # shared parameters of all actions; Extra JSON may add more (from, reply_all, method, headers …) but never the
+    # search regex (EXTRA_IGNORED – only administrators may set it)
     params: dict[str, Any] = {k: e.get(k, "") for k in ("teams_webhook",
                                                         "webhook_url", "executor", "executor_command",
                                                         "executor_ignore_errors",
@@ -1047,6 +1180,7 @@ def entry_to_rule(e: dict, index: int, known_actions: dict[str, Any],
         except ValueError as exc:
             problems.append(f"extra JSON invalid: {exc}")
 
+    # each chosen action's own texts under the generic names (recipients / subject / message) – see Rule.params_for
     action_params = {a: {f: e.get(f"{a}_{f}", [] if f == "recipients" else "") for f in fs}
                      for a, fs in ACTION_TEXT_FIELDS.items() if a in e["actions"]}
     for a in e["actions"]:
@@ -1076,6 +1210,8 @@ def entry_to_rule(e: dict, index: int, known_actions: dict[str, Any],
 def build_ruleset(entries: list[dict], known_actions: dict[str, Any], fingerprint: str = "",
                   label: str = "row", offset: int = 2, known_mailboxes: list[str] | None = None,
                   regexes: dict[str, dict] | None = None) -> RuleSet:
+    """Compile the active entries into a RuleSet sorted by (number, position). Invalid entries are skipped and
+    reported; inactive ones are ignored silently. label/offset only shape the error texts ("position 3", "row 4")."""
     rules, errors, entry_errors = [], [], {}
     for i, e in enumerate(entries):
         idx = i + offset
@@ -1093,6 +1229,7 @@ def build_ruleset(entries: list[dict], known_actions: dict[str, Any], fingerprin
 
 # ============================================================== reading files
 def _read_table_rows(path: Path) -> list[dict[str, str]]:
+    """Rows of an Excel sheet ("Rules", "Regeln" or the first one) or a CSV file as {column header: text}."""
     suffix = path.suffix.lower()
     if suffix in (".xlsx", ".xlsm"):
         from openpyxl import load_workbook
@@ -1127,13 +1264,13 @@ def read_table_entries(path: Path) -> list[dict]:
         data = {column(k): v for k, v in row.items() if column(k)}
         if not any(data.values()):
             continue
-        data.setdefault("active", "no")
+        data.setdefault("active", "no")                 # a table without an "Active" column imports nothing active
         entries.append(normalize_entry(data))
-    entries = expand_entries(entries)                   # several mailboxes in one row: one rule each
-    return expand_entries(entries)
+    return expand_entries(entries)                      # several mailboxes in one row: one rule each
 
 
 def read_entries(path: Path) -> list[dict]:
+    """Normalized entries of a rules file: rules.json ({"version", "rules"} or an old bare list) or a table."""
     if path.suffix.lower() == ".json":
         if not path.exists():
             return []
@@ -1144,7 +1281,11 @@ def read_entries(path: Path) -> list[dict]:
 
 
 def load_rules(path: Path, known_actions: dict[str, Any], known_mailboxes: list[str] | None = None) -> RuleSet:
-    """Load rules. Invalid rules are skipped and reported in `errors`."""
+    """Load rules. Invalid rules are skipped and reported in `errors`.
+
+    Called by the processor at the start of every run (so changes in the web UI apply without a restart) and by
+    the CLI; the web UI uses build_ruleset() directly. The search regex library (search_regexes.json next to
+    rules.json) is read too, because library regexes are resolved here."""
     from . import search_regexes as sr
     lib = sr.library_path(path)
     raw = (path.read_bytes() if path.exists() else b"") + (lib.read_bytes() if lib.exists() else b"")
@@ -1157,7 +1298,10 @@ def load_rules(path: Path, known_actions: dict[str, Any], known_mailboxes: list[
 
 # =========================================================== saving / export
 def save_entries(path: Path, entries: list[dict], keep_backups: int = 20) -> None:
-    """Save atomically; the previous version is kept under backups/."""
+    """Save atomically; the previous version is kept under backups/ (the newest keep_backups copies).
+
+    Written to a temporary file in the same folder and renamed with os.replace, so the worker never reads a half
+    written file. Entries with several mailboxes are split first; the file gets the current RULES_VERSION."""
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists() and keep_backups:
         from datetime import datetime
@@ -1175,7 +1319,10 @@ def save_entries(path: Path, entries: list[dict], keep_backups: int = 20) -> Non
     os.replace(tmp, path)
 
 
-RULES_VERSION = 4          # 3 (3.2): rule numbers count per mailbox; 4 (3.20): texts per action
+# ================================================ numbering and one-time migrations of rules.json
+# Format version of rules.json: < 2: German format of early versions; 2: English format; 3 (3.2): rule numbers count per
+# mailbox; 4 (3.20): texts per action. The migrate_* functions run once at start (__main__._migrate_rules).
+RULES_VERSION = 4
 
 
 def next_number(entries: list[dict], mailbox: str, start: int = numbering.DEFAULT_START,

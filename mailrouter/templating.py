@@ -1,4 +1,15 @@
-"""Replace placeholders such as {subject} or {sender} in texts from the rules."""
+"""Replace placeholders such as {subject} or {sender} in texts from the rules.
+
+Used by the actions (send_mail, forward, reply, teams, webhook, executor, messagerouter): the processor builds the
+placeholder values of a mail once with context_for() and passes them in ActionContext.template_vars; each action
+fills its texts with render(). The actual filling ({name:N}, [[…]] parts) lives in placeholder_fill.
+
+Also here:
+- the search regex helpers (search_text / search_context): named groups (?P<name>…) of the rule's search regex
+  become {regex-name};
+- the Outlook links ({link}, /open/… in the web UI): Graph's webLink breaks when a mail is moved, so MailRouter
+  builds links from the immutable ID in one of several forms (OPEN_MODES, chosen on the link test page).
+"""
 from __future__ import annotations
 
 import os
@@ -42,7 +53,10 @@ def build_open_link(mode: str, mailbox: str, web_link: str = "", item_id: str = 
 
 
 def resolve_open_link(graph, mode: str, mailbox: str, message_id: str, cache: dict | None = None) -> str:
-    """Ask Graph for what `mode` needs (webLink or the ID in the wanted format) and build the URL."""
+    """Ask Graph for what `mode` needs (webLink or the ID in the wanted format) and build the URL.
+
+    message_id is the immutable ID. cache: Graph answers per message, so the link test page can build every
+    variant with few requests. Raises GraphError if the mail no longer exists."""
     cache = {} if cache is None else cache
     form, _, id_type = mode.partition(":")
     if form in WEBLINK_FORMS:
@@ -114,7 +128,8 @@ NAMED_PREFIX = "regex-"     # named group (?P<pid>…) -> {regex-pid}: the prefi
 
 def search_named(pattern: str, text: str) -> dict[str, str]:
     """{regex-NAME} for every named group (?P<NAME>…) of the search regex: its value in the FIRST match (empty if the
-    group did not take part or nothing matched). Keys without the prefix; [] for an invalid pattern."""
+    group did not take part or nothing matched). Keys without the prefix; {} for an invalid pattern or a pattern
+    without named groups. Not case-sensitive, ^ and $ match per line (SEARCH_FLAGS)."""
     try:
         rx = re.compile(pattern or "", SEARCH_FLAGS)
     except re.error:
@@ -131,6 +146,8 @@ def search_context(pattern: str, text: str) -> dict[str, str]:
 
 
 def context_for(mail: MailView, rule: Rule, mailbox: str = "") -> dict[str, str]:
+    """All placeholder values for the texts of a rule's actions (PLACEHOLDERS plus {regex-…} of the search regex).
+    {link} may point to MailRouter's /open/… redirect (see mail_link)."""
     return {
         "mailbox": mailbox,
         "sender": mail.sender,

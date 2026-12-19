@@ -1,6 +1,10 @@
 """Daily system checks (3.22): when the client secret of the app registration expires, and whether a newer MailRouter
 release is available on GitHub. The worker runs them once a day in their own thread; the result is kept in the state
 database (meta "system_checks") and shown on the dashboard / reported to PRTG.
+
+Stored result: {"checked": iso, "secret": {"expires", "name", "matched", "app"} or {"error"[, "forbidden"]},
+"update": {"latest", "url", "name"} or {"error"}}. secret_state() / update_state() turn it into what the pages
+show. A failed check never raises – it is only shown.
 """
 from __future__ import annotations
 
@@ -43,6 +47,8 @@ def check_update(http=requests, timeout: int = 5) -> dict:
 
 
 def check_secret(graph, client_id: str, client_secret: str) -> dict:
+    """Expiry of the client secret via Graph (GraphClient.secret_expiry) or {"error": …}; 403 = permission missing,
+    then the date can be entered by hand in the monitoring settings."""
     try:
         return graph.secret_expiry(client_id, client_secret)
     except Exception as exc:  # noqa: BLE001
@@ -70,6 +76,7 @@ def run(store, graph, config, settings: dict, now: datetime | None = None, http=
 
 
 def load(store) -> dict:
+    """The last stored result ({} if none or unreadable)."""
     try:
         raw = store.get_meta(META_KEY)
         return json.loads(raw) if raw else {}
@@ -78,6 +85,7 @@ def load(store) -> dict:
 
 
 def due(store, now: datetime | None = None) -> bool:
+    """True if the last check is older than CHECK_HOURS (or there was none)."""
     checked = load(store).get("checked")
     if not checked:
         return True
@@ -116,6 +124,7 @@ def secret_state(checks: dict, settings: dict, today: date | None = None) -> dic
 
 
 def update_state(checks: dict, current: str, enabled: bool = True) -> dict:
+    """Is the latest GitHub release newer than the running version `current`? (numeric comparison, 3.10 > 3.9)"""
     upd = checks.get("update") or {}
     latest = upd.get("latest") or ""
     newer = bool(latest) and parse_version(latest) > parse_version(current)

@@ -16,9 +16,18 @@ lines unless the executor explicitly allows it for this client). Extra JSON:
     {"send_eml": false}                       do not send the complete mail (MIME) – metadata only
     {"inline": {"run": ["C:\\\\Tools\\\\x.exe", "{eml}"]}}   own command line (only if allow_inline is set there)
 
-Security: HTTPS with the executor's certificate pinned (checked in the TLS handshake, before anything is sent),
-every request signed with HMAC-SHA256 (client id, timestamp, one-time nonce, body hash), the answer signed too.
-The protocol is described in the executor project (executor/security.py).
+Protocol: one HTTPS POST per call – /v1/execute (run a command, body = {"command", "params", "mail", "eml"?,
+"inline"?}) or /v1/ping (connection test). Answers: 200 finished (status / exit_code / stdout / stderr / job_id),
+202 started in the background, 4xx/5xx with {"error"}.
+
+Security:
+  - certificate pinning: the executor usually has a self-signed certificate, so normal CA validation is switched off
+    and replaced by the SHA-256 fingerprint check in the TLS handshake (PinnedAdapter) – before any byte is sent;
+  - every request is signed with HMAC-SHA256 over "MRX1", client id, timestamp, one-time nonce, method, path and the
+    body hash (sign_request) – the executor rejects old timestamps and repeated nonces (replay protection);
+  - every success answer is signed with the same secret over the request's nonce, status and body hash
+    (response_signature), so a different server cannot fake a result.
+The executor side is described in the executor project (executor/security.py).
 """
 from __future__ import annotations
 
@@ -44,8 +53,11 @@ PATH = "/v1/execute"
 log = logging.getLogger(__name__)
 
 
+# ------------------------------------------------------------------ signing and pinning
 def sign_request(secret: str, client: str, method: str, path: str, body: bytes,
                  ts: int | None = None, nonce: str | None = None) -> dict[str, str]:
+    """The X-MRX-* headers for one request. `ts` / `nonce` only for tests – normally now and a random nonce.
+    The line layout must match executor/security.py exactly, otherwise every request is rejected with 401."""
     ts_s = str(int(time.time() if ts is None else ts))
     nonce = nonce or secrets.token_hex(16)
     msg = "\n".join(["MRX1", client, ts_s, nonce, method.upper(), path, hashlib.sha256(body).hexdigest()])
@@ -54,12 +66,17 @@ def sign_request(secret: str, client: str, method: str, path: str, body: bytes,
 
 
 def response_signature(secret: str, nonce: str, status: int, body: bytes) -> str:
+    """The X-MRX-Signature an answer to the request with `nonce` must carry (binds the answer to that request)."""
     msg = "\n".join(["MRX1-RESPONSE", nonce, str(status), hashlib.sha256(body).hexdigest()])
     return "v1=" + hmac.new(secret.encode(), msg.encode(), hashlib.sha256).hexdigest()
 
 
 class PinnedAdapter(HTTPAdapter):
-    """Accepts only the certificate with this SHA-256 fingerprint (checked during the TLS handshake)."""
+    """Accepts only the certificate with this SHA-256 fingerprint (checked during the TLS handshake).
+
+    CA and host name checks are switched off on purpose: the fingerprint is a stronger check than both and works
+    with the executor's self-signed certificate. urllib3 raises "Fingerprints did not match" on a mismatch.
+    """
 
     def __init__(self, fingerprint: str, **kw):
         self.fingerprint = fingerprint
@@ -70,11 +87,13 @@ class PinnedAdapter(HTTPAdapter):
         return super().init_poolmanager(*args, **kw)
 
     def cert_verify(self, conn, url, verify, cert):
+        # requests would set cert_reqs / ca_certs from `verify` per connection – keep the pinning settings instead
         conn.cert_reqs = "CERT_NONE"
         conn.assert_fingerprint = self.fingerprint
         conn.assert_hostname = False
 
 
+# ------------------------------------------------------------------ calls and error hints
 HINT_CLOSED = ("the executor closed the connection at once – most likely this MailRouter's address is not in the "
                "executor's access.txt (its executor.log shows 'refused (not in access.txt)' with the address it "
                "sees); also possible: blocked for 15 minutes after 10 failed logins (restarting the service lifts it)")
@@ -118,7 +137,7 @@ def call(target, path: str, payload: dict, read_timeout: float | None = None) ->
     headers = sign_request(target.secret, target.client_id, "POST", path, body)
     headers["Content-Type"] = "application/json"
     s = _Session()
-    if target.fingerprint:
+    if target.fingerprint:          # pinned; without a fingerprint the normal CA check applies (verify=True below)
         s.mount("https://", PinnedAdapter(target.fingerprint))
     try:
         with warnings.catch_warnings():       # verify=False is intended: the fingerprint is checked instead
@@ -167,6 +186,7 @@ def ping(target) -> dict:
     return data
 
 
+# ------------------------------------------------------------------ settings page helpers (test run, fingerprint)
 TEST_SUBJECT = "MailRouter test – {app}"
 TEST_BODY = ("This is a test mail sent by {app} from the executor settings.\n"
              "It was not received by any mailbox – the command is only run to test the executor.\n")
@@ -243,11 +263,18 @@ def fetch_fingerprint(url: str, timeout: float = 10) -> str:
 
 
 def _truthy(value) -> bool:
+    """A checkbox / Extra JSON value as bool ("on" is what an HTML checkbox sends)."""
     return value is True or str(value or "").strip().lower() in ("1", "true", "yes", "on")
 
 
+# ------------------------------------------------------------------ the action
 @register
 class Executor:
+    """Run a command configured on an executor, with the mail's data and (by default) the complete .eml.
+
+    An inactive executor (config "active: false") is skipped with a warning and counts as success, so rules keep
+    working while a machine is in maintenance.
+    """
     name = "executor"
     label = "Run a command on a MailRouter Executor (Windows)"
     fields = ["executor", "executor_command", "executor_ignore_errors", "executor_message"]
@@ -312,9 +339,10 @@ class Executor:
         if p.get("inline"):
             payload["inline"] = p["inline"]
         if p.get("send_eml", True) not in (False, "false", "no", 0):
+            # the raw MIME from Graph – attachments included; one extra Graph request per mail
             payload["eml"] = base64.b64encode(ctx.graph.get_mime(ctx.mail.id)).decode("ascii")
         status, data = call(target, PATH, payload)
-        if status == 202:
+        if status == 202:                   # the executor runs it in the background – the result is not awaited
             return f"executor {name}: {payload['command'] or 'inline'} started (job {data.get('job_id')})"
         if status != 200:
             raise ActionError(f"executor '{name}' answered {status}: {data.get('error', data)}")

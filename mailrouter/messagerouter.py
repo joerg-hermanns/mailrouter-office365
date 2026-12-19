@@ -11,6 +11,14 @@ Protocol (see the Message Router README, "Protocol" / "Security"):
 
 MailRouter registers once as a *sender*; an administrator approves it on the server (web admin → Approvals, or
 `MessageRouterServer approve <ID>`). The private key is kept in the data folder (messagerouter_sender.key).
+
+Security in short: the server is authenticated by pinning the SHA-256 fingerprint of its public key (set in the
+settings, or remembered on first contact – remember_pin, "trust on first use"); MailRouter is authenticated by its
+own key, which the administrator approves once. Packets are encrypted and authenticated with AES-GCM; answers older
+than MAX_SKEW_MS or with an id already seen are dropped.
+
+Used by: actions/messagerouter.py (send), the worker (check every CHECK_SECONDS, state kept in the meta table of the
+state database under META_KEY) and the settings page (check, own_key).
 """
 from __future__ import annotations
 
@@ -52,11 +60,11 @@ DEFAULTS = {"enabled": False, "server": "", "port": DEFAULT_PORT, "fingerprint":
 
 
 class MessageRouterError(Exception):
-    pass
+    """Any problem talking to the Message Router (network, protocol, refused by the server)."""
 
 
 class NotApproved(MessageRouterError):
-    pass
+    """MailRouter's key is registered, but the administrator has not approved it (yet)."""
 
 
 # ------------------------------------------------------------------ settings
@@ -78,10 +86,12 @@ def settings(overrides: dict) -> dict:
 
 
 def normalize_fp(fp: str | None) -> str:
+    """Fingerprint as upper-case hex without separators – for comparing values typed in any format."""
     return "".join(ch for ch in str(fp or "") if ch in "0123456789abcdefABCDEF").upper()
 
 
 def group_fp(fp: str) -> str:
+    """Fingerprint for display: blocks of 4 hex digits ("AB12 CD34 …"), as the Message Router shows it."""
     fp = normalize_fp(fp)
     return " ".join(fp[i:i + 4] for i in range(0, len(fp), 4))
 
@@ -101,6 +111,7 @@ def server_address(s: dict) -> tuple[str, int]:
 # ------------------------------------------------------------------ keys
 @dataclass
 class SenderKey:
+    """MailRouter's own ECDH P-256 key pair; `spki` is the public key (DER) the server identifies us by."""
     private: ec.EllipticCurvePrivateKey
     spki: bytes
 
@@ -124,6 +135,8 @@ class SenderKey:
 
     @classmethod
     def load_or_create(cls, path: Path) -> "SenderKey":
+        """Load the key file, or create it (PEM, mode 600, written atomically via a .tmp file).
+        A new key means a new sender – the administrator has to approve it again."""
         if path.exists():
             k = serialization.load_pem_private_key(path.read_bytes(), password=None)
             if not isinstance(k, ec.EllipticCurvePrivateKey) or k.curve.name != "secp256r1":
@@ -148,6 +161,7 @@ def _spki(pub) -> bytes:
 
 
 def derive_key(own: ec.EllipticCurvePrivateKey, peer_spki: bytes, client_spki: bytes, server_spki: bytes) -> bytes:
+    """The 32-byte AES key for all packets of this link: HKDF over the ECDH secret, salted with both public keys."""
     peer = serialization.load_der_public_key(peer_spki)
     if not isinstance(peer, ec.EllipticCurvePublicKey) or peer.curve.name != "secp256r1":
         raise MessageRouterError("the server key is not a P-256 key")
@@ -158,15 +172,19 @@ def derive_key(own: ec.EllipticCurvePrivateKey, peer_spki: bytes, client_spki: b
 
 # ------------------------------------------------------------------ packets
 def hello_packet() -> bytes:
+    # padded to HELLO_SIZE as the protocol requires – a tiny request must not get a bigger answer (UDP amplification)
     return MAGIC + bytes([HELLO, TO_SERVER]) + bytes(HELLO_SIZE - 6)
 
 
 def seal(key_id: bytes, key: bytes, plaintext: bytes) -> bytes:
+    """SEALED packet: header (magic, kind, direction, key id, nonce) + AES-GCM(ciphertext + tag); header = AAD."""
     header = MAGIC + bytes([SEALED, TO_SERVER]) + key_id + secrets.token_bytes(NONCE)
     return header + AESGCM(key).encrypt(header[-NONCE:], plaintext, header)
 
 
 def seal_with_key(spki: bytes, key: bytes, plaintext: bytes) -> bytes:
+    """SEALED_WITH_KEY packet: like seal(), but carries the full public key – for "register", when the server
+    does not know our key id yet."""
     header = MAGIC + bytes([SEALED_WITH_KEY, TO_SERVER]) + len(spki).to_bytes(2, "big") + spki + secrets.token_bytes(NONCE)
     return header + AESGCM(key).encrypt(header[-NONCE:], plaintext, header)
 
@@ -179,6 +197,7 @@ def parse(data: bytes) -> tuple[int, bytes] | None:
 
 
 def open_sealed(data: bytes, key_id: bytes, key: bytes) -> dict | None:
+    """Decrypt a SEALED answer for our key id; None if it is not for us, was modified or is not JSON."""
     header_len = 6 + KEY_ID + NONCE
     if len(data) < header_len + TAG or data[6:6 + KEY_ID] != key_id:
         return None
@@ -224,6 +243,8 @@ class Link:
             self.sock = None
 
     def connect(self) -> None:
+        """Send HELLO (to every resolved address, IPv4 preferred, with growing waits), take the server key from the
+        first HELLO_REPLY, check it against the pinned fingerprint and derive the packet key."""
         try:
             infos = socket.getaddrinfo(self.host, self.port, type=socket.SOCK_DGRAM)
         except socket.gaierror as exc:
@@ -257,6 +278,8 @@ class Link:
         self.packet_key = derive_key(self.key.private, self.server_spki, self.key.spki, self.server_spki)
 
     def _receive(self, until: float, accept):
+        """Wait until `until` (monotonic) for a packet to the client that `accept(kind, data, from)` likes;
+        (data, from) or None on timeout. Other packets are ignored."""
         while True:
             left = until - time.monotonic()
             if left <= 0:
@@ -306,6 +329,8 @@ class Link:
         raise MessageRouterError("no answer from the server")
 
     def register(self, name: str) -> dict:
+        """Register as a sender (idempotent – also used to ask for the approval status). Returns the "status"
+        answer: status = pending / approved / rejected."""
         try:
             machine = socket.gethostname()          # getfqdn() may wait seconds for reverse DNS
         except OSError:
@@ -325,12 +350,15 @@ class Link:
 
 
 class NotRegistered(MessageRouterError):
+    """The server answered UNKNOWN_KEY – it does not know our key (new key, or the server was reset)."""
+
     def __init__(self):
         super().__init__("the server does not know MailRouter's key yet")
 
 
 # ------------------------------------------------------------------ high level
 def key_path(data_dir: Path) -> Path:
+    """Where the sender key is kept (data folder, next to settings.json; part of the backup)."""
     return Path(data_dir) / KEY_FILE
 
 
@@ -396,6 +424,7 @@ def send(s: dict, data_dir: Path, to: list[str], title: str, text: str, severity
 
 
 def load_state(store) -> dict:
+    """The last check() result kept in the state database (meta table) – shown on the dashboard / settings page."""
     try:
         raw = store.get_meta(META_KEY)
         return json.loads(raw) if raw else {}
@@ -404,6 +433,7 @@ def load_state(store) -> dict:
 
 
 def save_state(store, state: dict) -> None:
+    """Keep a check() result in the state database (meta table)."""
     store.set_meta(META_KEY, json.dumps(state))
 
 

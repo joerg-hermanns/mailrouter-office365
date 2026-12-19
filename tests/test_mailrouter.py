@@ -581,3 +581,18 @@ def test_texts_per_action_migration_and_runtime(tmp_path):
     rule = rs.rules[0]
     assert rule.params_for("teams")["message"] == "Teams: {subject}" and rule.params_for("forward")["message"] == "M"
     assert rule.params_for("teams")["teams_webhook"] == "https://example.invalid/hook"
+
+
+def test_failed_move_to_unmatched_folder_is_retried(tmp_path):
+    rules = write_csv(tmp_path, "yes;1;R;only@this.com;;;;move;;;;;;Target;;")
+    cfg = make_config(tmp_path, rules, unmatched_folder="NoRule")
+    graph = FakeGraph([mail()], fail_move_to="NoRule")
+    store = st.StateStore(cfg.state_db)
+    proc = Processor(cfg, graph, store, http=FakeHttp())
+    s1 = proc.run_once()
+    assert s1.move_errors == 1 and graph.folder["m1"] == "inbox" and store.get("m1") is None
+    graph.fail_move_to = None
+    proc.run_once()                                   # looked at again, the move works now
+    assert graph.folder["m1"] == "NoRule"
+    rec = store.get("m1")
+    assert rec["status"] == st.NO_MATCH and rec["target"] == "NoRule" and rec["subject"] == "Invoice 4711"

@@ -1,4 +1,9 @@
-"""Mail actions: send a new mail, forward / reply to the original, move only, delete."""
+"""Mail actions: send a new mail, forward / reply to the original, move only, delete.
+
+All mails go out through the GraphClient of the mailbox the mail came from (ctx.graph); graph.py adds the
+X-MailRouter loop header so MailRouter never processes its own notifications again. Recipients, subject and
+message may contain placeholders ({subject}, {sender_name} …) that are filled with templating.render().
+"""
 from __future__ import annotations
 
 import html as _html
@@ -68,7 +73,11 @@ class Forward:
 
 @register
 class Reply:
-    """Reply to the sender; 'Message' is the reply text."""
+    """Reply to the sender (or all, Extra JSON "reply_all"); 'Message' is the reply text.
+
+    Automatic mails (out-of-office, bounces, list mails – see graph.automatic_mail) get no reply, so two
+    auto-responders cannot answer each other forever; this counts as success.
+    """
     name = "reply"
     label = "Reply to the sender"
     fields = ["reply_message"]
@@ -109,7 +118,7 @@ class Delete:
     name = "delete"
     label = "Delete the mail (instead of moving it)"
     fields = ["delete_mode"]
-    terminal = True
+    terminal = True                 # skipped by the processor's action loop – see Processor._finish
 
     def run(self, ctx: ActionContext) -> str:
         return "will be deleted"
