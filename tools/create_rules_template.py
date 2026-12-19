@@ -81,7 +81,7 @@ HELP = [
     ("teams – post a card to a Teams channel", "Teams webhook, (Subject as title, Message)"),
     ("webhook – send the mail data as JSON to a URL", "Webhook URL, (Extra JSON: method, headers)"),
     ("messagerouter – Windows pop-up via the Message Router", "Recipients (UPN or @group), (Subject, Message); best set up in the web UI"),
-    ("executor – run a program on a Windows server", "set it up in the web UI (rule form → Actions)"),
+    ("executor – run a program on a Windows or Linux server", "set it up in the web UI (rule form → Actions)"),
     ("move – no action, just file the mail", "Target folder"),
     ("delete – delete the mail instead of moving it", "Delete mode (trash / permanent); no target folder"),
     ("", None),

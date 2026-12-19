@@ -2,6 +2,12 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 3.35.4 – 2026-12-20
+The MailRouter Executor also runs on Linux (since executor 1.6.0) – texts updated, no change in behaviour.
+- Action label *Run a command on a MailRouter Executor (Windows / Linux)*; the Executors page, the executor form,
+  README (section *Run commands on Windows or Linux*, the old link still works), user guide, `config.example.yaml`
+  and the rules template no longer say "Windows" only.
+
 ## 3.35.3 – 2026-12-20
 Fixes for what turned up while commenting the code.
 - **Process again** goes back only to a page of MailRouter (the Referer of another site is ignored); an unknown mail

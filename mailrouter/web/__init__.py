@@ -2115,7 +2115,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                                my_entry=hit.value if hit else None, active=access.active,
                                refresh=acc.DNS_REFRESH), (400 if problems else 200)
 
-    # ------------------------------------------------------- executors (MailRouter Executor on Windows machines)
+    # ------------------------------------------------------- executors (MailRouter Executor on Windows / Linux machines)
     # An executor is a small HTTPS service on another machine that runs pre-configured commands for the rule
     # action "executor". Entries come from config.yaml (read-only here) or from the web UI (settings.json, wins
     # by name). The secret never goes back to the browser; the TLS certificate can be pinned by fingerprint.

@@ -1,4 +1,4 @@
-"""MailRouter Executor: starts a command on a Windows machine (server or workstation) and sends the mail along.
+"""MailRouter Executor: starts a command on a Windows or Linux machine and sends the mail along.
 
 Several executor instances can be configured in config.yaml:
 
@@ -276,7 +276,7 @@ class Executor:
     working while a machine is in maintenance.
     """
     name = "executor"
-    label = "Run a command on a MailRouter Executor (Windows)"
+    label = "Run a command on a MailRouter Executor (Windows / Linux)"
     fields = ["executor", "executor_command", "executor_ignore_errors", "executor_message"]
 
     def validate(self, params: dict) -> list[str]:

@@ -180,7 +180,7 @@ Hier legst du fest, **was mit der Mail passiert**. Jede Aktion ist eine Karte mi
 | **teams** | eine Nachricht in einen Teams-Kanal posten |
 | **messagerouter** | ein Pop-up auf Windows-Rechnern anzeigen |
 | **webhook** | die Mail-Daten an ein anderes System schicken (z. B. Ticketsystem) |
-| **executor** | einen Befehl auf einem Windows-Rechner ausführen |
+| **executor** | einen Befehl auf einem Windows- oder Linux-Rechner ausführen |
 | **delete** | die Mail löschen statt verschieben (in *Gelöschte Elemente* oder endgültig) – erst, wenn alle anderen Aktionen geklappt haben |
 
 Mehrere Aktionen lassen sich kombinieren, z. B. **teams** + **move**. In Betreff und Text setzt du Platzhalter ein. Ein Klick auf einen Platzhalter fügt ihn an der Cursorposition ein:
@@ -549,7 +549,7 @@ Unter **App-Settings** finden Administratoren die Verwaltung:
 | **Logs** | Protokoll in Echtzeit, mit Filter und Download |
 | **Users** | Benutzer anlegen, Rolle und Postfächer zuweisen |
 | **Access** | aus welchen Netzen MailRouter erreichbar ist |
-| **Executors** | Windows-Rechner, auf denen Regeln Befehle ausführen |
+| **Executors** | Windows- oder Linux-Rechner, auf denen Regeln Befehle ausführen |
 
 Unter **Settings → Reminder defaults** legen Administratoren fest, mit welcher Vorlage, welchen Standard-Anweisungen und welchem Versandplan neue Reminder starten, sowie den Wortlaut der Resttage und das Datumsformat von `{target}`.
 

@@ -49,7 +49,7 @@ new mail ──► first matching rule of its mailbox (sender + keywords, by rul
   - [Hits, history and simulation](#hits-history-and-simulation)
   - [Focused Inbox ("Focused" / "Other")](#focused-inbox-focused--other)
   - [How the sender is determined](#how-the-sender-is-determined)
-- [Run commands on Windows (MailRouter Executor)](#run-commands-on-windows-mailrouter-executor)
+- [Run commands on Windows or Linux (MailRouter Executor)](#run-commands-on-windows-or-linux-mailrouter-executor)
 - [Pop-ups via Message Router](#pop-ups-via-message-router)
 - [Reminders](#reminders)
 - [Folder clean-up](#folder-clean-up)
@@ -224,7 +224,7 @@ Side menu on the left (on a phone it opens with ☰): **Dashboard** · **Mail-Ru
 | **Mail-Reminders → Customers** | The customer list offered in the reminder form (administrators only; per customer they decide who may pick it – all users or chosen users). See [Reminders](#reminders). |
 | **Mail-Reminders → Reminders** | Reminder mails before a due date (e.g. certificate renewals), per mailbox – the closer the date, the more often. *Done* sets the next due date. Grouped by mailbox and within it by customer, with mailbox selection, search, a filter (overdue, due within 7 days, running, disabled, with errors, …) and a customer filter. See [Reminders](#reminders). |
 | **App-Settings → Settings** | Name, logo and favicon of the application, mailboxes (each with its own folders), default folders, interval, log level, how long the processing history is kept, Teams channels and webhooks by name. Buttons to test the connection to all mailboxes and to send a Teams test message. E-mail notifications, monitoring with PRTG and backup / restore, see [Notifications](#e-mail-notifications-logins-errors-daily-status), [Monitoring](#monitoring-with-prtg) and [Backup](#backup-and-restore). |
-| **App-Settings → Executors** | Windows machines that rules can run commands on (administrators only): add, test, activate / deactivate, run a test command. See [Run commands on Windows](#run-commands-on-windows-mailrouter-executor). |
+| **App-Settings → Executors** | Windows / Linux machines that rules can run commands on (administrators only): add, test, activate / deactivate, run a test command. See [Run commands on Windows or Linux](#run-commands-on-windows-or-linux-mailrouter-executor). |
 | **App-Settings → Logs** | Live view of the log file with level filter, search and download. |
 | **App-Settings → Users** | Further logins with a role and assigned mailboxes (administrators only), see [Users and roles](#users-and-roles). |
 | **App-Settings → Access** | IP addresses, networks and DNS names from which the UI may be used at all (administrators only), see [Access list](#access-list-allowed-addresses). |
@@ -368,7 +368,7 @@ history). An import with the old field names is converted the same way.
 | `reply` | reply to the sender; *Message* is put on top of the quoted mail (line breaks kept) | Message |
 | `teams` | post a card to a Teams channel | Teams channel |
 | `webhook` | send the mail data as JSON to a URL (ticket system, n8n, …) | Webhook |
-| `executor` | run a command on a Windows machine via MailRouter Executor, the mail is sent along as `.eml` – see [Run commands on Windows](#run-commands-on-windows-mailrouter-executor) | Executor, Executor command |
+| `executor` | run a command on a Windows or Linux machine via MailRouter Executor, the mail is sent along as `.eml` – see [Run commands on Windows or Linux](#run-commands-on-windows-or-linux-mailrouter-executor) | Executor, Executor command |
 | `messagerouter` | show a pop-up to logged-on Windows users – see [Pop-ups via Message Router](#pop-ups-via-message-router) | Recipients, Message Router set up in the settings |
 | `move` | just file the mail | Target folder |
 | `delete` | delete the mail instead of moving it | Delete mode |
@@ -429,15 +429,18 @@ Graph does not always deliver a usable sender address in its `from` field – fo
 
 The display name is always kept and shown as "Name <address>" (or "Name (no address)"). On **Inbox check**, **Sender details** shows per mail what Graph returns (`from`, `sender`, `replyTo`, sender-related headers) and which address MailRouter uses. If no address can be found (Exchange-internal mails have no internet headers), match such senders by display name with `name:…`.
 
-## Run commands on Windows (MailRouter Executor)
+<a id="run-commands-on-windows-mailrouter-executor"></a>
 
-**MailRouter Executor** is a separate small Windows service (project `mailrouter-executor`, for Windows Server and
-Windows 10/11) that runs commands configured *on that machine* when a rule calls it – e.g. import the mail into a
+## Run commands on Windows or Linux (MailRouter Executor)
+
+**MailRouter Executor** is a separate small service (project
+[`mailrouter-executor`](https://github.com/joerg-hermanns/mailrouter-executor), for Windows Server, Windows 10/11 and
+Linux with systemd) that runs commands configured *on that machine* when a rule calls it – e.g. import the mail into a
 ticket system, save attachments to a share, start a script. The complete mail (`.eml` with attachments, fetched via
 Graph) and its data are sent along. Several executors can be configured, each rule chooses one.
 
 **Set up in the web UI:** *App-Settings → Executors* (administrators) – **+ New executor**, paste the block that
-`python -m executor add-client mailrouter-prod` prints on the Windows machine into *Fill in from add-client* (fills
+`python -m executor add-client mailrouter-prod` prints on the executor machine into *Fill in from add-client* (fills
 in name, URL, client id, secret and fingerprint), **Test connection**, **Save**. Changes apply at once, no restart.
 - *Read from server* fetches the fingerprint of the certificate the executor presents – compare it with
   `python -m executor fingerprint` on that machine before you save it.
@@ -448,7 +451,7 @@ in name, URL, client id, secret and fingerprint), **Test connection**, **Save**.
 - **Executor active** (checkbox in the form, *Deactivate* / *Activate* in the list; `active: false` in `config.yaml`):
   switched off, rules that use the executor do not call it – the command is not run, nothing is sent, the action
   counts as done and the log notes (WARNING) that it was skipped because the executor is inactive. Handy for
-  maintenance of the Windows machine. The connection test still works.
+  maintenance of the executor machine. The connection test still works.
 - **Test command** (in the executor form): runs a command on the executor right now with a dummy mail – subject,
   sender and text can be entered (e.g. an order number your command looks for), plus optional parameters
   `NAME=value` (placeholders like `{subject}` use the dummy mail). *Link* and *Message* set what a command gets as

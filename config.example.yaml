@@ -85,7 +85,7 @@ webhooks: {}
 #   status_enabled: false               # daily status mail
 #   status_to: [admin@your-company.com]
 #   status_time: "07:00"                # HH:MM, container time (TZ)
-# MailRouter Executor instances (Windows service that runs commands, see "Run commands on Windows" in the README).
+# MailRouter Executor instances (Windows / Linux service that runs commands, see "Run commands on Windows or Linux" in the README).
 # Create the values on the executor with:  python -m executor add-client <name>
 # executors:
 #   fileserver:

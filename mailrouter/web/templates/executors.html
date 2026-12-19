@@ -5,7 +5,7 @@
   <h1>Executors</h1>
   <div class="actions"><a class="btn primary" href="{{ url_for('executor_edit') }}">+ New executor</a></div>
 </div>
-<p class="muted">A <strong>MailRouter Executor</strong> is a small Windows service (server or workstation) that runs
+<p class="muted">A <strong>MailRouter Executor</strong> is a small service for Windows (server or workstation) and Linux that runs
   commands configured on that machine when a rule with the action <code>executor</code> calls it – the mail is sent
   along as <code>.eml</code>. Enter here how MailRouter reaches it: URL, the client id and secret created with
   <code>python -m executor add-client</code> on that machine, and the fingerprint of its TLS certificate.</p>
@@ -61,7 +61,7 @@
     </tbody>
   </table>
   {% else %}
-  <p class="empty">No executor yet. Install the MailRouter Executor on a Windows machine, create a client there with
+  <p class="empty">No executor yet. Install the MailRouter Executor on a Windows or Linux machine, create a client there with
     <code>python -m executor add-client &lt;name&gt;</code> and add it here with <strong>+ New executor</strong>.</p>
   {% endif %}
 </section>

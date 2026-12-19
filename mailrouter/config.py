@@ -71,7 +71,7 @@ class MailboxConfig:
 
 @dataclass
 class ExecutorTarget:
-    """A MailRouter Executor instance (Windows service that runs commands), see actions/executor.py."""
+    """A MailRouter Executor instance (Windows / Linux service that runs commands), see actions/executor.py."""
     name: str
     url: str                 # https://host[:port]
     client_id: str

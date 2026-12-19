@@ -96,7 +96,7 @@ In production MailRouter is one Docker container running `python -m mailrouter -
 | `mail.py` | `send_mail`, `forward`, `reply`, `move`, `delete` (terminal – done by the processor) |
 | `teams.py` | `teams` (Workflows webhook, adaptive card); `resolve_url()`, `post_card()` also used for error notifications |
 | `webhook.py` | `webhook` (JSON POST/PUT/PATCH, no redirects) |
-| `executor.py` | `executor` – command on a Windows machine via MailRouter Executor (pinned TLS + HMAC-signed requests) |
+| `executor.py` | `executor` – command on a Windows or Linux machine via MailRouter Executor (pinned TLS + HMAC-signed requests) |
 | `messagerouter.py` | `messagerouter` – pop-up message via Message Router |
 
 `mailrouter/web/`
