@@ -58,14 +58,14 @@ def test_x_real_ip_star_and_none():
     assert seen(TrustedProxyMiddleware(None, trusted="none"), "127.0.0.1",
                 x_forwarded_for="203.0.113.10")["REMOTE_ADDR"] == "127.0.0.1"
     # dual-stack socket: the peer shows up as an IPv4-mapped IPv6 address; invalid entries are skipped
-    assert seen(TrustedProxyMiddleware(None, trusted="172.16.0.0/12, bogus"), "::ffff:172.17.0.1",
+    assert seen(TrustedProxyMiddleware(None, trusted="172.16.0.0/12, 999.1.1"), "::ffff:172.17.0.1",
                 x_forwarded_for="203.0.113.11")["REMOTE_ADDR"] == "203.0.113.11"
 
 
 def test_log_names_the_proxy_once(caplog, monkeypatch):
     caplog.set_level(logging.INFO, logger="mailrouter.web.proxy")
     monkeypatch.delenv("MAILROUTER_TRUSTED_PROXIES", raising=False)
-    mw = TrustedProxyMiddleware(None)                                    # not set: default + recommendation
+    mw = TrustedProxyMiddleware(None, reverse=lambda ip: None)           # not set: default + recommendation
     for _ in range(3):
         seen(mw, "172.20.0.5", x_forwarded_for="6.6.6.6, 203.0.113.9")
     text = caplog.text
@@ -76,7 +76,7 @@ def test_log_names_the_proxy_once(caplog, monkeypatch):
     assert caplog.text.count("Requests arrive via the proxy") == 1
 
     caplog.clear()
-    mw = TrustedProxyMiddleware(None, trusted="10.0.0.5")                # set explicitly: no recommendation
+    mw = TrustedProxyMiddleware(None, trusted="10.0.0.5", reverse=lambda ip: None)   # set: no recommendation
     seen(mw, "10.0.0.5", x_real_ip="198.51.100.4")
     seen(mw, "192.168.1.9", x_forwarded_for="1.2.3.4")                  # untrusted sender of the header
     seen(mw, "192.168.1.9", x_forwarded_for="1.2.3.4")
@@ -86,6 +86,59 @@ def test_log_names_the_proxy_once(caplog, monkeypatch):
     assert "recommended entry" not in text
     assert text.count("Proxy header (X-Forwarded-For) from 192.168.1.9 ignored") == 1
     assert "MAILROUTER_TRUSTED_PROXIES=192.168.1.9" in text and "192.168.1.10" not in text
+
+
+def test_container_names_are_resolved_and_refreshed(caplog):
+    import ipaddress
+    from mailrouter.web.proxy import DNS_MISS_RETRY, DNS_TTL, parse_entries
+    caplog.set_level(logging.INFO, logger="mailrouter.web.proxy")
+    nets, names = parse_entries("10.0.0.0/8, Caddy, traefik_proxy-1, 300.1.2.3, bad name")
+    assert [str(n) for n in nets] == ["10.0.0.0/8"] and names == ["caddy", "traefik_proxy-1"]
+    assert "'300.1.2.3' is neither" in caplog.text and "'bad name' is neither" in caplog.text
+
+    dns = {"caddy": {ipaddress.ip_address("172.20.0.5")}}
+    calls, now = [], [1000.0]
+
+    def resolve(name):
+        calls.append(name)
+        if name not in dns:
+            raise OSError("not found")
+        return dns[name]
+    mw = TrustedProxyMiddleware(None, trusted="caddy", resolve=resolve, clock=lambda: now[0],
+                                reverse=lambda ip: None)
+    assert seen(mw, "172.20.0.5", x_forwarded_for="203.0.113.9")["REMOTE_ADDR"] == "203.0.113.9"
+    assert "caddy resolves to 172.20.0.5" in caplog.text and calls == ["caddy"]
+    seen(mw, "172.20.0.5", x_forwarded_for="203.0.113.9")                # cached
+    assert calls == ["caddy"]
+    # the proxy restarted with a new IP: an unknown peer resolves again (not before DNS_MISS_RETRY)
+    dns["caddy"] = {ipaddress.ip_address("172.20.0.9")}
+    assert seen(mw, "172.20.0.9", x_forwarded_for="203.0.113.9")["REMOTE_ADDR"] == "172.20.0.9"
+    now[0] += DNS_MISS_RETRY
+    assert seen(mw, "172.20.0.9", x_forwarded_for="203.0.113.9")["REMOTE_ADDR"] == "203.0.113.9"
+    assert "now resolves to 172.20.0.9 (previously 172.20.0.5)" in caplog.text
+    assert seen(mw, "172.20.0.5", x_forwarded_for="1.2.3.4")["REMOTE_ADDR"] == "172.20.0.5"   # old IP: not any more
+    # DNS fails: the last addresses stay valid, the error is logged once
+    del dns["caddy"]
+    now[0] += DNS_TTL
+    seen(mw, "172.20.0.9", x_forwarded_for="203.0.113.9")
+    now[0] += DNS_TTL
+    assert seen(mw, "172.20.0.9", x_forwarded_for="203.0.113.9")["REMOTE_ADDR"] == "203.0.113.9"
+    assert caplog.text.count("caddy cannot be resolved") == 1
+
+
+def test_recommendation_uses_the_container_name(caplog, monkeypatch):
+    caplog.set_level(logging.INFO, logger="mailrouter.web.proxy")
+    monkeypatch.delenv("MAILROUTER_TRUSTED_PROXIES", raising=False)
+    names = {"172.20.0.5": "caddy", "192.168.5.7": "traefik"}
+    mw = TrustedProxyMiddleware(None, reverse=names.get)
+    seen(mw, "172.20.0.5", x_forwarded_for="203.0.113.9")
+    assert "via the proxy 172.20.0.5 (caddy)" in caplog.text
+    assert "recommended entry in .env: MAILROUTER_TRUSTED_PROXIES=caddy" in caplog.text
+    seen(mw, "192.168.5.7", x_forwarded_for="203.0.113.9")               # untrusted: the name to enter
+    assert "from 192.168.5.7 (traefik) ignored" in caplog.text and "MAILROUTER_TRUSTED_PROXIES=traefik" in caplog.text
+    asked = []
+    seen(TrustedProxyMiddleware(None, reverse=lambda ip: asked.append(ip)), "127.0.0.1", x_forwarded_for="1.2.3.4")
+    assert asked == []                                                    # loopback: no name lookup
 
 
 @pytest.fixture

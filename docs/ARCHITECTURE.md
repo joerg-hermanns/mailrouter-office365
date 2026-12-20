@@ -242,7 +242,7 @@ receives the helpers it needs as a `SimpleNamespace` `h`. New routes that need t
 
 **Request pipeline** (order matters):
 
-1. `TrustedProxyMiddleware` – client IP / scheme from `X-Forwarded-*` only for `MAILROUTER_TRUSTED_PROXIES`.
+1. `TrustedProxyMiddleware` – client IP / scheme from `X-Forwarded-*` only for `MAILROUTER_TRUSTED_PROXIES` (IPs, networks or host names; names resolved via DNS, refreshed after 60 s or when an unknown peer arrives).
 2. `_access_list` (`before_request`, registered first) – `access.txt`; `/healthz` is exempt.
 3. `_csrf` – every POST needs the session token in the `X-CSRF-Token` header (fetch) or form field `_csrf`.
    Templates use `{{ csrf }}`; `base.html` puts it in `<meta name="csrf-token">` for `app.js`.

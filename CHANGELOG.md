@@ -2,6 +2,15 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 4.10.0 – 2026-12-20
+- `MAILROUTER_TRUSTED_PROXIES` also takes **host names**, e.g. the container name of the reverse proxy
+  (`MAILROUTER_TRUSTED_PROXIES=caddy`). Names are resolved through Docker's internal DNS, again every 60 s and right
+  away when an unknown address sends a request (at most every 10 s) – a proxy with a new IP after a restart keeps
+  working. On a DNS error the last addresses stay valid; the log shows what a name resolves to and when it changes.
+- The proxy line in the log shows the container name, and the recommended entry for `.env` is the container name
+  when Docker's DNS knows it (checked by resolving it back), otherwise the IP.
+- README, SECURITY, `.env.example` and tests updated.
+
 ## 4.9.0 – 2026-12-20
 - Log: names the reverse proxy the requests come through – once per proxy address, with its first request:
   *Requests arrive via the proxy 172.20.0.5 (client address from its X-Forwarded-For header: 203.0.113.9).*

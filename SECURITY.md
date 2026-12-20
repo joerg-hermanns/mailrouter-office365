@@ -18,7 +18,7 @@ Details are in the [README](README.md) (*Access from the network / HTTPS* and *C
 
 - Grant the app registration access only to the mailboxes MailRouter needs (Exchange "RBAC for Applications").
 - Use HTTPS via a reverse proxy and publish the port only on `127.0.0.1` (`"127.0.0.1:8080:8080"`).
-- Set `MAILROUTER_TRUSTED_PROXIES` to the exact address of your proxy (or `none` without one).
+- Set `MAILROUTER_TRUSTED_PROXIES` to the exact address or container name of your proxy (or `none` without one).
 - Use a long `MAILROUTER_WEB_PASSWORD` (or `MAILROUTER_WEB_PASSWORD_HASH`); keep `.env` out of version control.
 - Restrict the UI with the access list (*App-Settings → Access*) where possible.
 - Treat `data/` and backup ZIPs as confidential: they contain webhook URLs, executor secrets, the monitoring token
