@@ -2,6 +2,10 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 4.3.1 – 2026-12-20
+- Rule form: the explanation of the placeholders (`{regex-…}`, `{body:512}`, `[[ … ]]`) is no longer a paragraph at
+  the end of the step but folds out with the **i** at the end of every *Insert* bar.
+
 ## 4.3.0 – 2026-12-20
 - Rules: the action **move** is gone – a rule may now have **no action**, then the mail is only filed (target folder,
   *Mark as read* …), exactly what *move* did. Existing rules, Excel/CSV and JSON imports with `move` keep working:

@@ -208,6 +208,15 @@ const MR = (() => {
   const remember = (ev) => { if (insertable(ev.target) && ev.target.closest('form')) window.MR_LAST_FIELD = ev.target; };
   ['focusin', 'input', 'click', 'keyup'].forEach((t) => document.addEventListener(t, remember));
   document.addEventListener('mousedown', (ev) => { if (ev.target.closest && ev.target.closest('.rx-ins')) ev.preventDefault(); });
+  // the "i" in a placeholder bar (rule form, 4.3.1) folds its help text in and out
+  document.addEventListener('click', (ev) => {
+    const btn = ev.target.closest && ev.target.closest('.ph-help-btn');
+    if (!btn) return;
+    const help = btn.parentElement.querySelector('.ph-help');
+    const open = help.classList.toggle('hidden') === false;
+    btn.classList.toggle('open', open);
+    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  });
   document.addEventListener('click', (ev) => {
     const b = ev.target.closest && ev.target.closest('.rx-ins');
     if (!b) return;

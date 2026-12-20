@@ -184,7 +184,7 @@ Hier legst du fest, **was mit der Mail passiert**. Jede Aktion ist eine Karte mi
 
 Mehrere Aktionen lassen sich kombinieren, z. B. **teams** + **forward**. Schaltest du **keine** Aktion ein, wird die Mail nur abgelegt (siehe *Then: file the mail* unten).
 
-In Betreff und Text setzt du Platzhalter ein. Unter jeder eingeschalteten Aktion steht dafür die Leiste **Insert**. Ein Klick fügt den Platzhalter in das zuletzt benutzte Feld dieser Aktion ein, an der Cursorposition (sonst ans Ende des Textes):
+In Betreff und Text setzt du Platzhalter ein. Unter jeder eingeschalteten Aktion steht dafür die Leiste **Insert**. Ein Klick fügt den Platzhalter in das zuletzt benutzte Feld dieser Aktion ein, an der Cursorposition (sonst ans Ende des Textes). Das **i** am Ende der Leiste klappt eine kurze Erklärung auf:
 
 | Platzhalter | wird ersetzt durch |
 |---|---|

@@ -11,6 +11,12 @@
   <span class="hidden" data-rx-list="placeholder"><span class="rx-list"></span></span>
   <button type="button" class="rx-chip rx-ins ph-wrap" data-wrap data-kind="text"
     title="Only if it has a value: select a part of the text (e.g. Phone: {customer_phone}) and click – it becomes [[Phone: {customer_phone}]] and is left out completely when a placeholder in it is empty">[[ … ]]</button>
+  <button type="button" class="hint-btn ph-help-btn" aria-expanded="false" title="Help on placeholders">i</button>
+  <small class="ph-help muted hidden">A click inserts at the cursor of the field of this action used last (otherwise at the end of
+    its text). <code>{regex-name}</code> stands for each named group <code>(?P&lt;name&gt;…)</code> of the search regex.
+    <code>{body:512}</code> inserts at most 512 characters (a longer text is cut and ends with “…”).
+    <code>[[Order: {regex-order}]]</code> shows the part only if every placeholder in it has a value; otherwise it is
+    left out completely (on a line of its own with the line). Select text and click <code>[[ … ]]</code> to wrap it.</small>
 </div>
 {%- endmacro %}
 <div class="page-head">
@@ -307,11 +313,6 @@
         <select name="delete_mode">{% for k, v in delete_modes.items() %}<option value="{{ k }}" {{ 'selected' if e.delete_mode == k }}>{{ v }}</option>{% endfor %}</select>
         <small>“delete” replaces moving to the target folder and only happens after all other actions have succeeded.</small></label>
     </div>
-    <p class="small muted">Placeholders: the bar <strong>Insert</strong> under each action inserts them at the cursor;
-      <code>{regex-name}</code> stands for each named group <code>(?P&lt;name&gt;…)</code> of the search regex.
-      Maximum length: <code>{body:512}</code> inserts at most 512 characters (a longer text is cut and ends with “…”).
-      <code>[[Order: {regex-order}]]</code> shows the part only if every placeholder in it has a value; otherwise it is
-      left out completely (on a line of its own with the line).</p>
 
     {# 4.2.0: the former step "Folders" – what happens after the actions belongs to them #}
     <div class="then-block" id="folders-card">
