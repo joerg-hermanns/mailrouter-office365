@@ -245,6 +245,7 @@ def app(tmp_path, monkeypatch):
             self.config = Config.load(tmp_path / "config.yaml")
             self.status = WorkerStatus()
             self.triggered, self.previews = [], []
+            self.pusher = None
 
         def trigger_dedup(self, entry_id):
             self.triggered.append(entry_id)
@@ -335,3 +336,33 @@ def test_web_rights_poweruser_and_readonly(app):
     assert ro.get(f"/dedup/{a_id}").status_code == 403
     assert ro.post(f"/dedup/{a_id}/toggle", data={"_csrf": ro.csrf}).status_code == 403
     assert ro.post("/dedup/new", data=form(ro)).status_code == 403
+
+
+# ------------------------------------------------------------ 4.6: defaults in the settings
+def test_defaults_normalize_and_validate():
+    assert dd.normalize_defaults(None) == dd.builtin_defaults()
+    d = dd.normalize_defaults({"subfolder": "/Doppelte/", "similarity": "85", "days": "500", "keep": "2"})
+    assert d == {"subfolder": "Doppelte", "similarity": 85, "days": dd.DAYS_DEFAULT, "keep": 2}
+    e = dd.new_entry(d)
+    assert e["target"] == "Inbox/Doppelte" and e["similarity"] == 85 and e["keep"] == 2
+    probs = " | ".join(dd.validate_defaults({"subfolder": " ", "similarity": "10", "days": "0", "keep": "x"}))
+    for text in ("must not be empty", "similarity", "time window", "keep"):
+        assert text in probs
+
+
+def test_web_defaults_in_settings_and_form(app):
+    c = login(app, "admin", "secret")
+    page = c.get("/settings").get_data(as_text=True)
+    assert 'id="dedup-defaults"' in page and "built-in values" in page
+    bad = c.post("/settings/dedup-defaults", data={"_csrf": c.csrf, "subfolder": "", "similarity": "90",
+                                                   "days": "7", "keep": "1", "action": "save"}, follow_redirects=True)
+    assert "must not be empty" in bad.get_data(as_text=True)
+    c.post("/settings/dedup-defaults", data={"_csrf": c.csrf, "subfolder": "Doppelte", "similarity": "80",
+                                             "days": "3", "keep": "2", "action": "save"})
+    form = c.get("/dedup/new?mailbox=a@x.de").get_data(as_text=True)
+    assert 'data-subfolder="Doppelte"' in form and 'value="Inbox/Doppelte"' in form and "MR.dedupForm()" in form
+    assert re.search(r'name="similarity"[^>]*value="80"', form) and re.search(r'name="keep"[^>]*value="2"', form)
+    assert re.search(r'name="days"[^>]*value="3"', form)
+    assert "changed" in c.get("/settings").get_data(as_text=True)
+    c.post("/settings/dedup-defaults", data={"_csrf": c.csrf, "action": "reset"})
+    assert 'data-subfolder="Duplicates"' in c.get("/dedup/new?mailbox=a@x.de").get_data(as_text=True)

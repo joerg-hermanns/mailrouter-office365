@@ -328,6 +328,34 @@
   <button class="btn ghost small">Clean up history now</button>
 </form>
 
+<form method="post" action="{{ url_for('settings_dedup_defaults') }}" data-tab="processing">
+  <input type="hidden" name="_csrf" value="{{ csrf }}">
+  <section class="card" id="dedup-defaults">
+    <div class="section-head">
+      <h2>Deduplicate – defaults for new entries</h2>
+      {% if dd_custom %}<span class="pill ok">changed</span>{% else %}<span class="pill muted">built-in values</span>{% endif %}
+    </div>
+    <p class="muted small">Pre-filled in every new entry under <a href="{{ url_for('dedup_page') }}">Mail-Rules → Deduplicate</a>.
+      Existing entries keep their values.</p>
+    <div class="grid cols2">
+      <label>Name of the duplicates folder
+        <input name="subfolder" value="{{ dd_defaults.subfolder }}" maxlength="{{ dd.SUBFOLDER_MAX }}" required>
+        <small>Created below the folder to check, e.g. <em>Inbox/{{ dd_defaults.subfolder }}</em>.</small></label>
+      <label>Similarity at least
+        <span class="inline-field"><input type="number" name="similarity" min="{{ dd.SIMILARITY_MIN }}" max="{{ dd.SIMILARITY_MAX }}" value="{{ dd_defaults.similarity }}" required class="inline-num"> %</span></label>
+      <label>Look at the last
+        <span class="inline-field"><input type="number" name="days" min="{{ dd.DAYS_MIN }}" max="{{ dd.DAYS_MAX }}" value="{{ dd_defaults.days }}" required class="inline-num"> day(s)</span></label>
+      <label>Keep the newest
+        <span class="inline-field"><input type="number" name="keep" min="{{ dd.KEEP_MIN }}" max="{{ dd.KEEP_MAX }}" value="{{ dd_defaults.keep }}" required class="inline-num"> mail(s) of each group</span></label>
+    </div>
+    <div class="form-actions mt">
+      {% if dd_custom %}<button class="btn ghost" name="action" value="reset" formnovalidate
+              data-confirm-click="Reset the deduplicate defaults to the built-in ones?">Reset to built-in values</button>{% endif %}
+      <button class="btn primary" name="action" value="save">Save defaults</button>
+    </div>
+  </section>
+</form>
+
 <section class="card form-rows" id="monitoring-card" data-tab="monitoring">
   <div class="section-head">
     <h2>Monitoring (PRTG)</h2>

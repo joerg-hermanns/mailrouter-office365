@@ -2,6 +2,14 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 4.6.0 – 2026-12-20
+- Deduplicate form: choosing another **folder to check** sets **move duplicates to** to `<folder>/Duplicates`
+  (can still be changed afterwards).
+- New in *Settings → Processing*: **Deduplicate – defaults for new entries** – name of the duplicates subfolder,
+  similarity, time window in days and mails to keep (stored in `settings.json` as `dedup_defaults`, with *Reset to
+  built-in values*). Existing entries keep their values.
+- User guide: defaults described, new picture; README updated.
+
 ## 4.5.0 – 2026-12-20
 - Folder pickers (rule form, clean-up, deduplicate) show the **real names** of Inbox, Archive, Sent Items … in the
   language of each mailbox, read from Graph – *Posteingang* in a German mailbox. Saved paths like `Inbox/Invoices` are

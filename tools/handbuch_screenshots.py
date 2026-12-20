@@ -342,6 +342,10 @@ def run(base: str, user: str, password: str, data: Path, only: set[str]) -> None
             if want("27-dedup-vorschau"):
                 b.go(edit + "/preview?similarity=50")
                 b.shot("27-dedup-vorschau", "main", pad=-2)
+        if want("28-dedup-vorgaben"):
+            b.go(f"{base}/settings#dedup-defaults")
+            b.settle(0.5)
+            b.shot("28-dedup-vorgaben", "#dedup-defaults", pad=12)
         if want("19-einstellungen"):
             b.go(f"{base}/settings")
             b.shot("19-einstellungen", "main", pad=-2)

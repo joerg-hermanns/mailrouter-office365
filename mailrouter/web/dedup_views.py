@@ -71,7 +71,8 @@ def register(app, h: SimpleNamespace) -> None:
 
     def _form(e: dict, is_new: bool, problems: list[str] | None = None):
         return render_template("dedup_form.html", e=e, is_new=is_new, problems=problems or [],
-                               all_mailboxes=h.editable_mailboxes(), dd=dd)
+                               all_mailboxes=h.editable_mailboxes(), dd=dd,
+                               subfolder=h.dedup_defaults()["subfolder"])
 
     @app.route("/dedup/new", methods=["GET", "POST"])
     @app.route("/dedup/<entry_id>", methods=["GET", "POST"])
@@ -87,7 +88,7 @@ def register(app, h: SimpleNamespace) -> None:
             if existing and not h.can_edit(existing["mailbox"]):
                 abort(403)
             if request.method == "GET":
-                e = existing or dd.new_entry()
+                e = existing or dd.new_entry(h.dedup_defaults())
                 boxes = [m.lower() for m in h.editable_mailboxes()]
                 pre = (request.args.get("mailbox") or "").lower()
                 if not existing and (pre in boxes or len(boxes) == 1):

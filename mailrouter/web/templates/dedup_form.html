@@ -13,7 +13,7 @@
 </div>
 {% endif %}
 
-<form method="post" class="rule-form" id="dedupform">
+<form method="post" class="rule-form" id="dedupform" data-subfolder="{{ subfolder }}">
   <input type="hidden" name="_csrf" value="{{ csrf }}">
 
   <section class="card">
@@ -44,7 +44,8 @@
         <input class="fp-input hidden" placeholder="name of the new folder, e.g. Duplicates">
         <input type="hidden" name="target" value="{{ e.target }}">
         <small class="fp-status muted"></small>
-        <small>Created if it does not exist yet.</small>
+        <small>Follows the folder to check: choosing another one sets <em>&lt;folder&gt;/{{ subfolder }}</em> here (the name
+          is set under Settings → Processing). Created if it does not exist yet.</small>
       </div>
     </div>
   </section>
@@ -81,4 +82,4 @@
   </div>
 </form>
 {% endblock %}
-{% block scripts %}<script>MR.folderPickers();</script>{% endblock %}
+{% block scripts %}<script>MR.folderPickers(); MR.dedupForm();</script>{% endblock %}

@@ -603,6 +603,11 @@ created if missing). Nothing is deleted and the read state is not touched – re
 - **Per entry:** folder, target folder, similarity, how many of the newest mails of a group stay (*Keep the newest*,
   default 1), time window (only mails received in the last *N* days, default 7) and an **interval** in minutes
   (default 15). At most 2,000 mails (the newest) are compared per entry and run.
+- **Target follows the folder:** choosing another *folder to check* in the form sets the target to
+  `<folder>/Duplicates`; it can still be changed.
+- **Defaults** for new entries (administrators, *Settings → Processing → Deduplicate – defaults for new entries*): name
+  of the duplicates subfolder (default *Duplicates*), similarity, time window and mails to keep. Stored in
+  `settings.json` (`dedup_defaults`); existing entries keep their values.
 - **When:** every entry on its own interval, always right after a mailbox run, so the rules see new mails first.
   Mails whose rule actions are still pending (*actions done / failed, not moved yet*, *error*) are left alone. A new
   entry first waits one interval. *Pause* also holds the deduplication back; *Run now* still works.

@@ -353,12 +353,22 @@ MailRouter vergleicht nur Mails **vom selben Absender**. Vor dem Vergleich blend
 | Feld | Bedeutung |
 |---|---|
 | **Mailbox** / **Folder to check** | Postfach und Ordner, der aufgeräumt wird, meist *Inbox* |
-| **Move duplicates to** | Zielordner für die älteren Mails. Fehlt er, legt MailRouter ihn an. |
+| **Move duplicates to** | Zielordner für die älteren Mails. Wählst du einen anderen **Folder to check**, stellt MailRouter hier automatisch *dieser Ordner/Duplicates* ein. Du kannst ihn danach noch ändern. Fehlt der Ordner, legt MailRouter ihn an. |
 | **Similarity at least** | ab wie viel Prozent Mails als gleich gelten (50–100 %, Vorschlag 90 %) |
 | **Keep the newest** | wie viele der neuesten Mails jeder Gruppe im Ordner bleiben |
 | **Look at the last** | nur Mails der letzten *N* Tage werden verglichen |
 | **Run every** | alle wie viele Minuten der Eintrag läuft |
 | **active** | Haken weg = läuft nicht automatisch |
+
+**Vorgaben für neue Einträge** (nur Administratoren): Unter **Settings → Processing → Deduplicate – defaults for new entries** stellst du ein, womit neue Einträge starten:
+- den Namen des Unterordners für die Duplikate, z. B. *Doppelte* statt *Duplicates*
+- die Ähnlichkeit
+- die Anzahl der Tage
+- wie viele Mails jeder Gruppe bleiben
+
+Vorhandene Einträge behalten ihre Werte. **Reset to built-in values** stellt die eingebauten Werte wieder her.
+
+![Vorgaben für neue Deduplicate-Einträge in den Einstellungen](img/28-dedup-vorgaben.jpg)
 
 ### Erst ansehen, dann laufen lassen
 

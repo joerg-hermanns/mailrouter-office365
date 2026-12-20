@@ -11,7 +11,7 @@
 //      basics ............ csrf(), esc() (HTML-escape every server or user value put into innerHTML), post()
 //      dashboard ......... pollStatus (worker state pill), dashIdle ("rules without hits")
 //      rule form ......... ruleForm, search regex variables / chips (regexVars, regexVarChips, .rx-ins),
-//                          regexChoice, actionTabs, regexTest, regexFile, ruleNumber, folderPickers, conditionEditor,
+//                          regexChoice, actionTabs, regexTest, regexFile, ruleNumber, folderPickers, dedupForm, conditionEditor,
 //                          ruleSummary, ruleSteps (wizard: one section at a time)
 //      rules list ........ ruleTest (test dialog), ruleFilter (also reminders, templates, recipients, …)
 //      log viewer ........ logViewer
@@ -478,6 +478,21 @@ const MR = (() => {
       inp.addEventListener('input', sync);
       parent.addEventListener('change', sync);
       p._sync = sync;
+      // set the value from a script (dedup form: the target follows the folder to check); a folder that does not
+      // exist yet gets its own option "… will be created" (one at a time)
+      p._set = (value) => {
+        if (sel.classList.contains('hidden')) { inp.value = value; sync(); return; }
+        sel.querySelectorAll('option[data-auto]').forEach((o) => o.remove());
+        let opt = [...sel.options].find((o) => o.value !== NEW && o.value.toLowerCase() === value.toLowerCase());
+        if (!opt) {
+          opt = new Option(`${value} (does not exist yet – will be created)`, value);
+          opt.dataset.auto = '1';
+          sel.insertBefore(opt, sel.options[1] || null);
+        }
+        sel.value = opt.value;
+        sync();
+        hidden.dispatchEvent(new Event('input', { bubbles: true }));     // dirty-state of the form
+      };
     };
 
     const fill = (p, folders, keepValue, error, aliases, inbox) => {
@@ -552,6 +567,20 @@ const MR = (() => {
       btn.disabled = false; btn.textContent = '↻ Reload folders';
     });
     load(true);
+  }
+
+  /* dedup form: choosing another "folder to check" sets "move duplicates to" to <folder>/<subfolder>
+     (subfolder name from Settings → Processing, data-subfolder on the form). Call after folderPickers(). */
+  function dedupForm() {
+    const form = document.getElementById('dedupform');
+    const src = form && form.querySelector('.folder-picker[data-name=folder]');
+    const dst = form && form.querySelector('.folder-picker[data-name=target]');
+    if (!src || !dst) return;
+    const sub = form.dataset.subfolder || 'Duplicates';
+    src.querySelector('.fp-select').addEventListener('change', () => {
+      const folder = src.querySelector('input[type=hidden]').value;
+      if (folder && dst._set) dst._set(`${folder}/${sub}`);
+    });
   }
 
   /* settings page: folder suggestions (<datalist id=listId>) of the default mailbox */
@@ -1950,7 +1979,7 @@ const MR = (() => {
   dashIdle();
 
   // the page-specific entry points, called by the templates as MR.<name>(…)
-  return { senderDetails, pollStatus, ruleForm, folderPickers, loadFolders, ruleTest, logViewer, settingsPage,
+  return { senderDetails, pollStatus, ruleForm, folderPickers, dedupForm, loadFolders, ruleTest, logViewer, settingsPage,
            ruleFilter, regexTest, regexFile, reminderForm, templateForm, visibilityUsers, conditionEditor, executorsPage, executorForm, tableSearch };
 })();
 

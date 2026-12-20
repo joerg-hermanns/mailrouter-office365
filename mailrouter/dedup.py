@@ -54,7 +54,10 @@ SIMILARITY_MIN, SIMILARITY_MAX, SIMILARITY_DEFAULT = 50, 100, 90
 KEEP_MIN, KEEP_MAX, KEEP_DEFAULT = 1, 100, 1
 DAYS_MIN, DAYS_MAX, DAYS_DEFAULT = 1, 90, 7
 INTERVAL_MIN, INTERVAL_MAX, INTERVAL_DEFAULT = 5, 1440, 15
-DEFAULT_TARGET = "Inbox/Duplicates"
+DEFAULT_SUBFOLDER = "Duplicates"           # the target is "<folder to check>/<subfolder>" unless chosen otherwise
+DEFAULT_TARGET = f"Inbox/{DEFAULT_SUBFOLDER}"
+SUBFOLDER_MAX = 60
+SETTINGS_KEY = "dedup_defaults"            # settings.json: defaults for new entries (Settings → Processing)
 MAX_MAILS = 2000              # mails read per entry and run – the newest ones; a bigger folder is only partly compared
 SUBJECT_WEIGHT = 0.4
 HISTORY_META = "dedup_history"
@@ -69,11 +72,51 @@ def dedup_path(config) -> Path:
 
 
 # ------------------------------------------------------------------ entries
-def new_entry() -> dict:
-    """An empty entry with defaults (Inbox, 90 %, keep 1, last 7 days, every 15 minutes)."""
+def new_entry(defaults: dict | None = None) -> dict:
+    """An empty entry with defaults (Inbox, 90 %, keep 1, last 7 days, every 15 minutes); `defaults` from
+    load_defaults() – the values set under Settings → Processing – take their place."""
+    d = defaults or builtin_defaults()
     return {"id": uuid.uuid4().hex[:12], "no": None, "mailbox": "", "folder": "Inbox",
-            "similarity": SIMILARITY_DEFAULT, "keep": KEEP_DEFAULT, "target": DEFAULT_TARGET,
-            "days": DAYS_DEFAULT, "interval": INTERVAL_DEFAULT, "active": True}
+            "similarity": d["similarity"], "keep": d["keep"], "target": f"Inbox/{d['subfolder']}",
+            "days": d["days"], "interval": INTERVAL_DEFAULT, "active": True}
+
+
+# ------------------------------------------------------- defaults (settings)
+def builtin_defaults() -> dict:
+    return {"subfolder": DEFAULT_SUBFOLDER, "similarity": SIMILARITY_DEFAULT, "days": DAYS_DEFAULT,
+            "keep": KEEP_DEFAULT}
+
+
+def normalize_defaults(raw) -> dict:
+    """Defaults from settings.json or the settings form; invalid values fall back to the built-in ones."""
+    d = builtin_defaults()
+    if not isinstance(raw, dict):
+        return d
+    sub = str(raw.get("subfolder") or "").strip().strip("/")
+    if sub and len(sub) <= SUBFOLDER_MAX:
+        d["subfolder"] = sub
+    for key, lo, hi in (("similarity", SIMILARITY_MIN, SIMILARITY_MAX), ("days", DAYS_MIN, DAYS_MAX),
+                        ("keep", KEEP_MIN, KEEP_MAX)):
+        n = _int(raw.get(key), d[key])
+        if lo <= n <= hi:
+            d[key] = n
+    return d
+
+
+def validate_defaults(raw: dict) -> list[str]:
+    """Problems of the values typed in the settings form (empty list = ok)."""
+    problems = []
+    sub = str(raw.get("subfolder") or "").strip().strip("/")
+    if not sub:
+        problems.append("the name of the duplicates folder must not be empty")
+    elif len(sub) > SUBFOLDER_MAX:
+        problems.append(f"the name of the duplicates folder may have at most {SUBFOLDER_MAX} characters")
+    for key, lo, hi, text in (("similarity", SIMILARITY_MIN, SIMILARITY_MAX, "similarity must be between {} and {} %"),
+                              ("days", DAYS_MIN, DAYS_MAX, "the time window must be between {} and {} days"),
+                              ("keep", KEEP_MIN, KEEP_MAX, "mails to keep must be between {} and {}")):
+        if not lo <= _int(raw.get(key), 0) <= hi:
+            problems.append(text.format(lo, hi))
+    return problems
 
 
 def _int(v, default: int) -> int:

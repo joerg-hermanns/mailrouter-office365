@@ -56,6 +56,7 @@ from werkzeug.security import check_password_hash
 
 from .. import __version__, build_date
 from .. import cleanup as fc
+from .. import dedup as dd
 from .. import state as st
 from ..actions import get_actions
 from ..config import (EXECUTOR_NAME, EXECUTOR_TIMEOUT_MAX, EXECUTOR_TIMEOUT_MIN, format_fingerprint, parse_executor,
@@ -1531,6 +1532,41 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         return {"start": rm.DEFAULT_START, "steps": [{"before": b, "every": n} for b, n in rm.DEFAULT_STEPS],
                 "custom": False}
 
+    def dedup_defaults() -> dict:
+        """Defaults for new deduplicate entries (Settings → Processing; built-in values if not set)."""
+        try:
+            raw = (Config.read_overrides(config_path) if config_path.exists() else {}).get(dd.SETTINGS_KEY)
+        except Exception:
+            raw = None
+        return dd.normalize_defaults(raw)
+
+    @app.post("/settings/dedup-defaults")
+    @admin_required
+    def settings_dedup_defaults():
+        """Administrators: defaults for new deduplicate entries – name of the duplicates subfolder, similarity, time
+        window, mails to keep. Own form on the settings page (tab Processing); existing entries keep their values."""
+        overrides = Config.read_overrides(config_path) if config_path.exists() else {}
+        me = current_user()["username"]
+        if request.form.get("action") == "reset":
+            overrides.pop(dd.SETTINGS_KEY, None)
+            Config.write_overrides(config_path, overrides)
+            log.info("Deduplicate defaults reset to the built-in ones by %s", me)
+            flash("Defaults for new deduplicate entries reset to the built-in ones.", "ok")
+            return redirect(url_for("settings") + "#dedup-defaults")
+        raw = {k: request.form.get(k, "") for k in ("subfolder", "similarity", "days", "keep")}
+        problems = dd.validate_defaults(raw)
+        if problems:
+            for p in problems:
+                flash(f"Deduplicate defaults: {p}.", "err")
+        else:
+            d = dd.normalize_defaults(raw)
+            overrides[dd.SETTINGS_KEY] = d
+            Config.write_overrides(config_path, overrides)
+            log.info("Deduplicate defaults changed by %s: subfolder '%s', %d %%, %d days, keep %d", me,
+                     d["subfolder"], d["similarity"], d["days"], d["keep"])
+            flash("Defaults for new deduplicate entries saved. Existing entries keep their values.", "ok")
+        return redirect(url_for("settings") + "#dedup-defaults")
+
     @app.post("/settings/reminder-schedule")
     @admin_required
     def settings_reminder_schedule():
@@ -1776,7 +1812,8 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                                default_tpl=default_template_id(), default_instr=rm.default_instructions(),
                                instructions_max=rm.INSTRUCTIONS_MAX, app_name_max=branding.NAME_MAX,
                                all_templates=sorted(rt.load(templates_file()), key=rt.sort_key),
-                               rs=reminder_schedule(),
+                               rs=reminder_schedule(), dd_defaults=dedup_defaults(), dd=dd,
+                               dd_custom=bool(overrides.get(dd.SETTINGS_KEY)),
                                wording_cases=rm.WORDING_CASES, wording_custom=rm.wording_custom(),
                                wording_max=rm.WORDING_MAX, wording_english=rm.wording_english(),
                                date_formats=rm.DATE_FORMATS, date_sample=date(2026, 12, 31),
@@ -3462,5 +3499,5 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         login_required=login_required, writer_required=writer_required, can_see=can_see, can_edit=can_edit,
         is_admin=is_admin, current_user=current_user, visible_mailboxes=visible_mailboxes,
         editable_mailboxes=editable_mailboxes, mailbox_addresses=mailbox_addresses, start_step=start_step,
-        worker=worker, cfg=cfg, store=store, data_dir=data_dir))
+        worker=worker, cfg=cfg, store=store, data_dir=data_dir, dedup_defaults=dedup_defaults))
     return app
