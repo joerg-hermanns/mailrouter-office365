@@ -293,6 +293,18 @@ def run(base: str, user: str, password: str, data: Path, only: set[str]) -> None
                 step(b, "Actions")
                 b.js("document.querySelectorAll('.sticky-bar').forEach(e => e.style.visibility = 'hidden')")
                 b.shot("07b-regel-ablegen", "#folders-card", pad=12)        # the save bar would cover its end
+        if want("07c-neuer-ordner"):                    # 4.5: new folder with parent – in the German demo mailbox
+            b.go(f"{base}/rules")
+            b.go(href(b, "Confirm order + Teams"))
+            step(b, "Actions")
+            b.settle(1.0)
+            b.js("""(() => { const p = document.getElementById('target-wrap'); const s = p.querySelector('.fp-select');
+              s.value = '__new__'; s.dispatchEvent(new Event('change'));
+              const par = p.querySelector('.fp-parent'); par.value = 'Posteingang/Done'; par.dispatchEvent(new Event('change'));
+              const i = p.querySelector('.fp-input'); i.value = 'Bestellungen 2027'; i.dispatchEvent(new Event('input'));
+              p.scrollIntoView({block: 'center'}); })()""")
+            b.js("document.querySelectorAll('.sticky-bar').forEach(e => e.style.visibility = 'hidden')")
+            b.shot("07c-neuer-ordner", "#target-wrap", pad=14)
         if want("09-verarbeitete-mails"):
             b.go(f"{base}/messages")
             b.shot("09-verarbeitete-mails", "main", pad=-2)

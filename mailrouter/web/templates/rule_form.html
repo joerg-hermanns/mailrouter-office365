@@ -324,9 +324,9 @@
       <div id="target-wrap" class="folder-picker" data-name="target_folder" data-value="{{ e.target_folder }}" data-required="1">
         <span class="field-label">Target folder on success</span>
         <select class="fp-select"><option value="">– choose a mailbox first –</option></select>
-        <input class="fp-input hidden" placeholder="new folder, e.g. Inbox/Done/Invoices">
+        <input class="fp-input hidden" placeholder="name of the new folder, e.g. Invoices">
         <input type="hidden" name="target_folder" value="{{ e.target_folder }}">
-        <small class="fp-status muted">Folders of the selected mailbox. “New folder …” creates it on first use; separate subfolders with <code>/</code>.</small>
+        <small class="fp-status muted">Folders of the selected mailbox, with their real names (e.g. <em>Posteingang</em> in a German mailbox). “+ New folder …”: choose the folder it goes under and type its name – it is created on first use.</small>
         <label class="check mt"><input type="checkbox" name="mark_read" {{ 'checked' if e.mark_read }}>
           Mark as read when moving</label>
         <details class="more" {{ 'open' if e.categories or e.importance or e.flag }}>
@@ -353,7 +353,7 @@
       <div class="folder-picker" data-name="error_folder" data-value="{{ e.error_folder }}" data-empty="default error folder from the settings">
         <span class="field-label">Error folder <span class="muted">(optional)</span></span>
         <select class="fp-select"><option value="">– choose a mailbox first –</option></select>
-        <input class="fp-input hidden" placeholder="new folder, e.g. Inbox/Errors">
+        <input class="fp-input hidden" placeholder="name of the new folder, e.g. Errors">
         <input type="hidden" name="error_folder" value="{{ e.error_folder }}">
         <small class="fp-status muted"></small>
       </div>

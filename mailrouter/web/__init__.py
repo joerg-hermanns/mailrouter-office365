@@ -66,6 +66,7 @@ from ..rules import (ATTACHMENT, COND_MAX_DEPTH, COND_MAX_LEAVES, DELETE_MODES, 
                      LIMITED_ACTIONS, ACTION_TEXT_FIELDS, ACTION_TEXT_KEYS, TEXT_DEFAULTS, RULE_MODES, SEARCH_IN_LABELS, SEARCH_REGEX_MAX, SEARCH_REGEX_IN_LABELS, WEEKDAYS, MailView, build_ruleset,
                      condition_leaves, describe_condition, describe_time, migrate_action_texts, migrate_numbering, new_entry, next_number,
                      normalize_entry, read_entries, read_table_entries, save_entries, entry_regex_risks, extra_dict)
+from ..graph import folder_aliases, same_folder
 from ..netguard import internal_target
 from ..regexguard import check as regex_check
 from .. import numbering
@@ -252,6 +253,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
     failed_logins: dict[str, deque] = defaultdict(deque)       # per client IP: 10 in 10 minutes
     failed_names: dict[str, deque] = defaultdict(deque)        # per user name: 30 in 10 minutes, whatever the IP
     folder_cache: dict[str, tuple[float, list[str]]] = {}     # mailbox -> (time read, folder paths) for /api/folders
+    wk_cache: dict[str, dict[str, str]] = {}                  # mailbox -> real names of Inbox, Archive … (4.5)
 
     # the built-in administrator: always exists, also with SSO (emergency login); a random password is logged
     # when none is configured, so a fresh installation is never open
@@ -1954,7 +1956,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                                     "subfolders": f.get("subfolders") == "on", "active": f.get("active") == "on"})
             problems = fc.validate_entry(e, mailbox_addresses())
             dup = next((x for x in data["entries"] if x["id"] != e["id"] and x["mailbox"] == e["mailbox"]
-                        and x["folder"].lower() == e["folder"].lower()), None)
+                        and same_folder(x["folder"], e["folder"])), None)
             if dup:
                 problems.append("this folder already has a clean-up entry in this mailbox – edit that one instead")
             if (f.get("no") or "").strip() and e["no"] is None:
@@ -2062,8 +2064,20 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         if hasattr(g_, "clear_folder_cache"):
             g_.clear_folder_cache()            # forget folder IDs too (renamed/deleted folders)
         folders = g_.list_folder_paths(max_depth=worker.config.folder_list_depth)
+        try:                                   # real names of Inbox, Archive … in the language of the mailbox
+            wk_cache[mailbox.lower()] = g_.well_known_names() if hasattr(g_, "well_known_names") else {}
+        except Exception as exc:
+            log.debug("Well-known folder names of %s not available: %s", mailbox, exc)
+            wk_cache[mailbox.lower()] = {}
         folder_cache[mailbox.lower()] = (time.time(), folders)
         return folders
+
+    def folder_answer(mbx: str, folders: list[str], loaded: float):
+        """JSON for the folder pickers: the paths plus `aliases` (Inbox / Posteingang / … -> real name of the
+        well-known folder in this mailbox) and `inbox` (real name of the inbox, the default parent of new folders)."""
+        names = wk_cache.get(mbx, {})
+        return jsonify(folders=folders, loaded=loaded, aliases=folder_aliases(names),
+                       inbox=names.get("inbox") or "Inbox")
 
     @app.post("/folders/refresh")
     @writer_required
@@ -2095,11 +2109,11 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         if mbx not in {m.address.lower() for m in worker.config.mailboxes}:
             return jsonify(folders=[], error=f"mailbox {mbx} is not configured"), 404
         cached = folder_cache.get(mbx)
-        if cached and cached[0] > time.time() - 300 and request.args.get("refresh") != "1":
-            return jsonify(folders=cached[1], loaded=cached[0])
+        if cached and cached[0] > time.time() - 300 and request.args.get("refresh") != "1" and mbx in wk_cache:
+            return folder_answer(mbx, cached[1], cached[0])
         try:
             folders = read_folders(mbx)
-            return jsonify(folders=folders, loaded=folder_cache[mbx][0])
+            return folder_answer(mbx, folders, folder_cache[mbx][0])
         except Exception as exc:
             log.debug("Folder list not available: %s", exc)
             return jsonify(folders=[], error=str(exc))

@@ -16,6 +16,7 @@ from types import SimpleNamespace
 from flask import abort, flash, redirect, render_template, request, url_for
 
 from .. import dedup as dd
+from ..graph import same_folder
 
 log = logging.getLogger(__name__)
 
@@ -102,7 +103,7 @@ def register(app, h: SimpleNamespace) -> None:
             if e["mailbox"] and not h.can_edit(e["mailbox"]):
                 problems.append("you may not change entries of this mailbox")
             dup = next((x for x in data["entries"] if x["id"] != e["id"] and x["mailbox"] == e["mailbox"]
-                        and x["folder"].lower() == e["folder"].lower()), None)
+                        and same_folder(x["folder"], e["folder"])), None)
             if dup:
                 problems.append("this folder already has a dedup entry in this mailbox – edit that one instead")
             if problems:

@@ -34,11 +34,38 @@ GRAPH = "https://graph.microsoft.com/v1.0"
 WELL_KNOWN = {
     "inbox": "inbox", "posteingang": "inbox",
     "archive": "archive", "archiv": "archive",
-    "deleteditems": "deleteditems", "gelöschte elemente": "deleteditems",
-    "sentitems": "sentitems", "gesendete elemente": "sentitems",
-    "junkemail": "junkemail", "junk-e-mail": "junkemail",
+    "deleteditems": "deleteditems", "deleted items": "deleteditems", "gelöschte elemente": "deleteditems",
+    "sentitems": "sentitems", "sent items": "sentitems", "gesendete elemente": "sentitems",
+    "junkemail": "junkemail", "junk email": "junkemail", "junk e-mail": "junkemail", "junk-e-mail": "junkemail",
     "drafts": "drafts", "entwürfe": "drafts",
 }
+
+
+def folder_aliases(names: dict[str, str]) -> dict[str, str]:
+    """Alias (lower case) -> the real display name of a well-known folder in one mailbox.
+
+    names: well-known id -> display name, from GraphClient.well_known_names() – e.g. {"inbox": "Posteingang"} in a
+    German or {"inbox": "Bandeja de entrada"} in a Spanish mailbox. Every English / German alias of WELL_KNOWN and the
+    real name itself point to the real name, so a saved path "Inbox/Invoices" is shown as "Posteingang/Invoices" in
+    the folder pickers of that mailbox (both resolve to the same folder)."""
+    out = {alias: names[wk] for alias, wk in WELL_KNOWN.items() if names.get(wk)}
+    out.update({display.lower(): display for display in names.values() if display})
+    return out
+
+
+def localize_path(path: str, aliases: dict[str, str]) -> str:
+    """'Inbox/Invoices' -> 'Posteingang/Invoices' with the aliases of folder_aliases(); other paths unchanged."""
+    first, sep, rest = (path or "").strip().strip("/").partition("/")
+    real = aliases.get(first.strip().lower())
+    return f"{real}{sep}{rest}" if real else (path or "").strip().strip("/")
+
+
+def same_folder(a: str, b: str) -> bool:
+    """Do two folder paths mean the same folder? Case-insensitive; 'Inbox/X' and 'Posteingang/X' are the same."""
+    def canon(p: str) -> str:
+        first, sep, rest = (p or "").strip().strip("/").lower().partition("/")
+        return f"::{WELL_KNOWN.get(first.strip(), first.strip())}{sep}{rest}"
+    return canon(a) == canon(b)
 
 MESSAGE_FIELDS = (
     "id,internetMessageId,subject,from,sender,toRecipients,ccRecipients,"
@@ -162,6 +189,7 @@ class GraphClient:
             client_credential=client_secret,
         )
         self._folder_cache: dict[str, str] = {}
+        self._wk_names: dict[str, str] | None = None
 
     def secret_expiry(self, client_id: str, client_secret: str) -> dict:
         """When the client secret of this app registration expires: {"expires": iso, "name": description,
@@ -186,6 +214,7 @@ class GraphClient:
         clone = copy.copy(self)
         clone.mailbox = mailbox
         clone._folder_cache = {}
+        clone._wk_names = None
         return clone
 
     # ------------------------------------------------------------------ HTTP
@@ -309,6 +338,25 @@ class GraphClient:
     def clear_folder_cache(self) -> None:
         """Forget cached folder IDs (after folders were created, renamed or deleted in Outlook)."""
         self._folder_cache.clear()
+        self._wk_names = None
+
+    def well_known_names(self) -> dict[str, str]:
+        """Real display names of the well-known folders of this mailbox, in its language:
+        {"inbox": "Posteingang", "sentitems": "Gesendete Elemente", …}. A folder the mailbox does not have (e.g. no
+        archive) is left out. Cached until clear_folder_cache()."""
+        if self._wk_names is None:
+            names = {}
+            for wk in dict.fromkeys(WELL_KNOWN.values()):
+                try:
+                    f = self.request("GET", f"{self._user}/mailFolders/{wk}", params={"$select": "id,displayName"})
+                except GraphError as exc:
+                    log.debug("Well-known folder %s not available in %s: %s", wk, self.mailbox, exc)
+                    continue
+                if f and f.get("displayName"):
+                    names[wk] = f["displayName"]
+                    self._folder_cache[f["displayName"].lower()] = f["id"]
+            self._wk_names = names
+        return dict(self._wk_names)
 
     # ------------------------------------------------------------- messages
     def list_message_ids(self, folder_id: str, since_iso: str | None) -> Iterator[dict]:

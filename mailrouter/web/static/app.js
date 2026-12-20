@@ -435,40 +435,69 @@ const MR = (() => {
     sel.addEventListener('change', () => { if (!typed && next[sel.value]) inp.value = next[sel.value]; });
   }
 
-  /* Folder pickers (rule form, clean-up form): a select with the folders of the selected mailbox, plus
-     "New folder …". The real form value lives in a hidden input. Falls back to a text field if the list cannot be loaded.
+  /* Folder pickers (rule form, clean-up and dedup forms): a select with the folders of the selected mailbox, plus
+     "New folder …" – then a second select "under" (the parent folder, default: the inbox) and a field for the name.
+     The real form value lives in a hidden input. Falls back to a text field if the list cannot be loaded.
+     4.5: the server also sends `aliases` – the real names of Inbox, Archive, Sent Items … in the language of the
+     mailbox; a saved "Inbox/Invoices" is shown (and saved again) as "Posteingang/Invoices" in a German mailbox.
      Markup: .folder-picker[data-required][data-existing-only][data-empty] with .fp-select, .fp-input, .fp-status. */
   function folderPickers() {
     const mailboxSel = document.getElementById('mailbox-select');
     const pickers = [...document.querySelectorAll('.folder-picker')];
     const NEW = '__new__';
+    const localize = (path, aliases) => {           // "Inbox/X" -> "Posteingang/X" (see graph.localize_path)
+      const parts = (path || '').replace(/^\/+|\/+$/g, '').split('/');
+      const real = aliases && aliases[parts[0].trim().toLowerCase()];
+      if (real) parts[0] = real;
+      return parts.join('/');
+    };
 
     const setup = (p) => {
       const sel = p.querySelector('.fp-select');
       const inp = p.querySelector('.fp-input');
       const hidden = p.querySelector('input[type=hidden]');
+      // "New folder …": parent folder + name (created on first use)
+      const under = document.createElement('label');
+      under.className = 'fp-under hidden';
+      under.innerHTML = '<span class="small muted">Create the new folder under</span><select class="fp-parent"></select>';
+      inp.before(under);
+      const parent = under.querySelector('.fp-parent');
       const sync = () => {
-        const isNew = sel.value === NEW || sel.classList.contains('hidden');
+        const free = sel.classList.contains('hidden');          // no folder list: the whole path is typed
+        const isNew = sel.value === NEW || free;
         inp.classList.toggle('hidden', !isNew);
+        under.classList.toggle('hidden', !isNew || free);
         inp.required = isNew && p.dataset.required === '1';
-        hidden.value = isNew ? inp.value.trim() : sel.value;
+        inp.placeholder = free ? 'folder path, e.g. Inbox/Invoices' : 'name of the new folder, e.g. Invoices';
+        const name = inp.value.trim().replace(/^\/+|\/+$/g, '');
+        if (!isNew) hidden.value = sel.value;
+        else if (free) hidden.value = inp.value.trim();
+        else hidden.value = name ? (parent.value ? `${parent.value}/${name}` : name) : '';
       };
       sel.addEventListener('change', () => { if (sel.value === NEW) { inp.value = ''; inp.focus(); } sync(); });
       inp.addEventListener('input', sync);
+      parent.addEventListener('change', sync);
       p._sync = sync;
     };
 
-    const fill = (p, folders, keepValue, error) => {
+    const fill = (p, folders, keepValue, error, aliases, inbox) => {
       const sel = p.querySelector('.fp-select');
       const inp = p.querySelector('.fp-input');
       const status = p.querySelector('.fp-status');
-      const current = keepValue ? p.querySelector('input[type=hidden]').value : '';
+      const current = keepValue ? localize(p.querySelector('input[type=hidden]').value, aliases) : '';
       if (error) {                                   // list not available -> free text
         sel.classList.add('hidden'); sel.required = false;
         inp.classList.remove('hidden'); inp.value = current;
         status.textContent = `Folder list not available (${error}) – enter the path.`;
         status.classList.add('err-text');
         p._sync(); return;
+      }
+      const parent = p.querySelector('.fp-parent');
+      if (parent) {
+        parent.innerHTML = ['<option value="">– top level (next to the inbox) –</option>',
+          ...folders.map((f) => `<option value="${esc(f)}">${esc(f)}</option>`)].join('');
+        const inboxOpt = [...parent.options].find((o) => o.value.toLowerCase() === (inbox || '').toLowerCase());
+        parent.value = inboxOpt ? inboxOpt.value : '';
       }
       sel.classList.remove('hidden'); status.classList.remove('err-text');
       const opts = [`<option value="">${esc(p.dataset.empty || '– choose a folder –')}</option>`];
@@ -500,13 +529,15 @@ const MR = (() => {
         return;
       }
       pickers.forEach((p) => { p.querySelector('.fp-select').innerHTML = '<option value="">loading folders …</option>'; });
-      let folders = [], error = null;
+      let folders = [], error = null, aliases = {}, inbox = '';
       try {
         const r = await (await fetch(`/api/folders?mailbox=${encodeURIComponent(mbx)}${refresh ? '&refresh=1' : ''}`)).json();
         folders = r.folders || [];
+        aliases = r.aliases || {};
+        inbox = r.inbox || '';
         if (r.error || !folders.length) error = r.error || 'no folders returned';
       } catch (e) { error = 'connection problem'; }
-      pickers.forEach((p) => fill(p, folders, keepValue, error));
+      pickers.forEach((p) => fill(p, folders, keepValue, error, aliases, inbox));
     };
 
     pickers.forEach(setup);

@@ -2,6 +2,16 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 4.5.0 – 2026-12-20
+- Folder pickers (rule form, clean-up, deduplicate) show the **real names** of Inbox, Archive, Sent Items … in the
+  language of each mailbox, read from Graph – *Posteingang* in a German mailbox. Saved paths like `Inbox/Invoices` are
+  shown as `Posteingang/Invoices` (same folder) instead of "does not exist yet – will be created"; defaults such as
+  *Inbox* / *Inbox/Duplicates* follow the mailbox too. Folder lists per mailbox in the settings already did.
+- **+ New folder …** now asks *under which folder* the new one goes (default: the inbox) and only for its name.
+- Same-folder checks (clean-up, deduplicate) treat *Inbox* and *Posteingang* as the same folder.
+- Settings: note that the English names work in every mailbox language. Demo: the support mailbox is German.
+- User guide: new picture *Neuer Ordner*, README updated.
+
 ## 4.4.0 – 2026-12-20
 - New: **Mail-Rules → Deduplicate** – keeps only the newest mails of similar mails in a folder and moves the others
   to a target folder (e.g. *Inbox/Duplicates*, created if missing); nothing is deleted, the read state is not touched.

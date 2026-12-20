@@ -44,6 +44,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import numbering
+from .graph import same_folder
 
 log = logging.getLogger(__name__)
 
@@ -129,7 +130,7 @@ def validate_entry(e: dict, known_mailboxes: list[str] | None = None) -> list[st
         problems.append("no folder selected")
     if not e.get("target"):
         problems.append("no target folder for the duplicates")
-    elif e.get("folder") and e["target"].lower() == e["folder"].lower():
+    elif e.get("folder") and same_folder(e["target"], e["folder"]):
         problems.append("the target folder must be another folder")
     checks = (("similarity", SIMILARITY_MIN, SIMILARITY_MAX, "similarity must be between {} and {} %"),
               ("keep", KEEP_MIN, KEEP_MAX, "mails to keep must be between {} and {}"),

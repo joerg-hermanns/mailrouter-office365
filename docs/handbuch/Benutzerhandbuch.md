@@ -215,7 +215,12 @@ Unten im Schritt **Actions** legst du fest, was **nach** den Aktionen mit der Ma
 
 ![Then: file the mail – Zielordner, Mark as read und Fehlerordner](img/07b-regel-ablegen.jpg)
 
-- **Target folder on success:** wohin die Mail nach erfolgreicher Verarbeitung kommt. Über *New folder …* gibst du einen neuen Ordner ein (Unterordner mit `/`, z. B. `Inbox/Done/Invoices`). Er wird beim ersten Treffer angelegt.
+- **Target folder on success:** wohin die Mail nach erfolgreicher Verarbeitung kommt. Die Liste zeigt die Ordner mit ihren **echten Namen** im Postfach, in einem deutschen Postfach also *Posteingang* statt *Inbox*.
+- **+ New folder …** legt einen neuen Ordner an. Bei **Create the new folder under** wählst du, unter welchem Ordner er entstehen soll (vorgewählt ist der Posteingang). Darunter tippst du nur den Namen. Der Ordner wird beim ersten Treffer angelegt.
+
+![Neuer Ordner: übergeordneten Ordner wählen und Namen eingeben](img/07c-neuer-ordner.jpg)
+
+> **Gut zu wissen:** Ältere Regeln mit *Inbox/…* funktionieren auch in einem deutschen oder spanischen Postfach. MailRouter erkennt *Inbox*, *Archive*, *Sent Items*, *Deleted Items*, *Junk Email* und *Drafts* (und die deutschen Namen) in jeder Sprache. Im Formular erscheinen sie mit dem echten Namen.
 - **Mark as read when moving:** Mail beim Verschieben als gelesen markieren.
 - **Categories, flag and importance** (aufklappen): Outlook-Kategorien hinzufügen, eine Kennzeichnung oder eine Wichtigkeit setzen.
 - **Error folder:** wohin die Mail kommt, wenn eine Aktion scheitert. Leer = Standard-Fehlerordner aus den Einstellungen.
@@ -631,7 +636,7 @@ Suche sie unter **Processed mails**. In der Zeile steht die Fehlermeldung. Beheb
 Teste mit **Test a sample mail** oder **▶ Simulate**. Greift eine allgemeinere Regel zuerst, gib der speziellen Regel eine niedrigere Nummer.
 
 **Ein neuer Outlook-Ordner fehlt in der Auswahl.**
-Klicke auf **↻ Reload folders**. Oder gib im Regelformular über *New folder …* den Ordnernamen direkt ein.
+Klicke auf **↻ Reload folders**. Oder wähle im Regelformular **+ New folder …**, den übergeordneten Ordner und den Namen.
 
 **Deduplicate hat zwei verschiedene Meldungen zusammengefasst.**
 Erhöhe **Similarity at least**, z. B. auf 90 oder 95 %. Prüfe den Wert vorher mit **Preview** und **Try similarity**. Die verschobenen Mails findest du im Zielordner, z. B. *Inbox/Duplicates*. Von dort ziehst du sie in Outlook zurück.

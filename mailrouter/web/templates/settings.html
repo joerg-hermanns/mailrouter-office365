@@ -89,7 +89,10 @@
     <h2>Processing</h2>
     <div class="grid cols3">
       <label>Default source folder <input name="source" value="{{ c.source_folder }}" list="folders" required>
-        <small><code>Inbox</code> covers both Focused and Other.</small></label>
+        <small><code>Inbox</code> covers both Focused and Other. The English names <code>Inbox</code>, <code>Archive</code>,
+          <code>Sent Items</code>, <code>Deleted Items</code>, <code>Junk Email</code> and <code>Drafts</code> (or the German
+          ones) mean that folder in every mailbox, whatever its language – use them for defaults that apply to several
+          mailboxes.</small></label>
       <label>Default error folder <input name="error" value="{{ c.error_folder }}" list="folders" required></label>
       <label>Default folder for unmatched mails <input name="unmatched" value="{{ c.unmatched_folder or '' }}" list="folders" placeholder="empty = leave them in place"></label>
       <label>Interval (seconds) <input type="number" name="poll_interval_seconds" min="30" value="{{ c.poll_interval_seconds }}"></label>

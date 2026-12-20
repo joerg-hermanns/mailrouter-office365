@@ -270,6 +270,8 @@ dialog input[type=file] { margin: 8px 0; }
 .chip.chip-warn { border-color: var(--warn); color: var(--warn); }
 .folder-picker { display: flex; flex-direction: column; gap: 5px; }
 .folder-picker .fp-status { font-size: 12px; }
+.folder-picker .fp-under { display: flex; flex-direction: column; gap: 3px; margin: 2px 0 0; }
+.folder-picker .fp-under.hidden { display: none; }
 .section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 .section-head h2 { margin: 0; }
 dialog.wide-dialog { max-width: 860px; }

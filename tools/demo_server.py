@@ -24,7 +24,14 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from mailrouter import graph as graph_mod  # noqa: E402
-from mailrouter.graph import GraphError  # noqa: E402
+from mailrouter.graph import WELL_KNOWN, GraphError  # noqa: E402
+
+# 4.5: the support mailbox is a German one – its well-known folders have German names ("Posteingang" …), so the
+# folder pickers show the real names; paths are stored internally with the English name (see resolve_folder)
+GERMAN = {"inbox": "Posteingang", "archive": "Archiv", "sentitems": "Gesendete Elemente",
+          "deleteditems": "Gelöschte Elemente", "junkemail": "Junk-E-Mail", "drafts": "Entwürfe"}
+ENGLISH = {"inbox": "Inbox", "archive": "Archive", "sentitems": "Sent Items", "deleteditems": "Deleted Items",
+           "junkemail": "Junk Email", "drafts": "Drafts"}
 
 # (sender address, sender name, subject, body, inbox tab) – match the example rules of rules.xlsx
 SAMPLES = [
@@ -103,14 +110,19 @@ class DemoGraph:
         return self._boxes[mailbox]
 
     def resolve_folder(self, path, create=False):
-        return path
+        first, sep, rest = path.strip().strip("/").partition("/")       # "Posteingang/X" and "Inbox/X" -> "Inbox/X"
+        wk = WELL_KNOWN.get(first.lower())
+        return f"{ENGLISH[wk]}{sep}{rest}" if wk else path.strip().strip("/")
+
+    def well_known_names(self):
+        return dict(GERMAN if self.mailbox.startswith("support") else ENGLISH)
 
     extra_folders: list = []   # unused – folders "created in Outlook" later come from $DEMO_DIR/new_folders.txt
 
     def list_folder_paths(self, max_depth=50):
         if self.mailbox.startswith("support"):
-            paths = ["Archive", "Inbox", "Inbox/Done", "Inbox/Done/Orders", "Inbox/No rule", "Inbox/Tickets",
-                     "Inbox/Tickets/Closed"]
+            paths = ["Archiv", "Posteingang", "Posteingang/Done", "Posteingang/Done/Orders", "Posteingang/No rule",
+                     "Posteingang/Tickets", "Posteingang/Tickets/Closed", "Gesendete Elemente"]
         else:
             paths = ["Archive", "Inbox", "Inbox/Done", "Inbox/Done/Invoices", "Inbox/Done/Invoices/2026",
                      "Inbox/Done/Invoices/2026/Q4", "Inbox/Done/Invoices/2026/Q4/Supplier A",
@@ -161,7 +173,8 @@ class DemoGraph:
 
     # folder clean-up (demo: every folder holds a few hundred old mails)
     def list_subfolder_ids(self, folder_id):
-        return [p for p in self.list_folder_paths() if p.lower().startswith(folder_id.lower() + "/")]
+        paths = [self.resolve_folder(p) for p in self.list_folder_paths()]
+        return [p for p in paths if p.lower().startswith(folder_id.lower() + "/")]
 
     def list_messages_before(self, folder_id, before_iso):
         gone = getattr(self, "_purged", set())
