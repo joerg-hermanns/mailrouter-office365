@@ -218,7 +218,10 @@
           <span class="action-text"><strong>{{ a.label if a.label is defined and a.label else name }}</strong><small>{{ name }}</small></span>
           <span class="switch" aria-hidden="true"></span>
         </label>
-        <div class="action-panel grid cols2 action-fields hidden" data-panel-for="{{ name }}"></div>
+        <div class="action-panel grid cols2 action-fields hidden" data-panel-for="{{ name }}">
+          {%- if name == 'move' %}<p class="span2 small muted action-hint">Target folder, <strong>Mark as read</strong>,
+            categories, flag and importance are set in the step <a href="#folders-card" data-go-step>Folders ›</a></p>{% endif -%}
+        </div>
       </div>
       {% endfor %}
       <div class="action-item hidden" id="action-orphans">

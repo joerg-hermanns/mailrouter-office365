@@ -310,7 +310,7 @@ const MR = (() => {
       Object.entries(panels).forEach(([key, panel]) => {
         const b = boxes.find((x) => x.value === key);
         const on = !!(b && b.checked);
-        let any = false;
+        let any = !!(on && panel.querySelector('.action-hint'));   // a fixed hint (move, delete) shows the panel too
         if (on) {
           fieldsOf(b).forEach((f) => {
             const el = els[f];
@@ -1361,6 +1361,15 @@ const MR = (() => {
         if (i >= 0 && !all && i !== cur) { jumped = true; go(i, false); setTimeout(() => { jumped = false; }, 0); }
       }, true);
     }
+    // links to another step, e.g. the "move" panel → Folders (<a href="#folders-card" data-go-step>)
+    layout.addEventListener('click', (ev) => {
+      const a = ev.target.closest && ev.target.closest('a[data-go-step]');
+      if (!a) return;
+      const i = steps.findIndex((el) => `#${el.id}` === a.getAttribute('href'));
+      if (i < 0) return;
+      ev.preventDefault();
+      go(i, true);
+    });
     setTimeout(refresh, 600);                                  // folder pickers & co. fill their fields after loading
     go(cur, false);
   }

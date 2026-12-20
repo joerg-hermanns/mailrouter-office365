@@ -173,7 +173,7 @@ Hier legst du fest, **was mit der Mail passiert**. Jede Aktion ist eine Karte mi
 
 | Aktion | Wirkung |
 |---|---|
-| **move** | Mail nur in den Zielordner verschieben |
+| **move** | Mail nur in den Zielordner verschieben. Zielordner, *Mark as read*, Kategorien, Markierung und Wichtigkeit stellst du im Schritt **Folders** ein; der Link unter der Aktion führt dorthin |
 | **forward** | Mail mit Anhängen weiterleiten, dein Text steht oben |
 | **send_mail** | eine neue Mail schicken, z. B. eine Info an das Team |
 | **reply** | dem Absender antworten (nicht bei automatischen Mails wie Abwesenheitsnotizen, Unzustellbarkeitsberichten, Newslettern, Verteilerlisten oder „noreply“-Absendern) |
