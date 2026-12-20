@@ -1668,9 +1668,30 @@ const MR = (() => {
   }
   themeToggle();
 
-  /* 3.31: list rows – the buttons of a row (except the main one) go into a ⋯ menu; rows with a state get a dot.
-     Opt-in per table with data-rowmenu; the forms are moved as they are, so confirmations keep working. */
-  const MORE_SVG = '<svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg>';
+  /* 3.31: list rows – rows with a state get a dot. 4.8: the buttons of a row (except the main one: .primary /
+     data-keep) become small icon buttons instead of a ⋯ menu; the label moves into the tooltip. Opt-in per table with
+     data-rowmenu; the forms stay as they are, so confirmations keep working. Same paths as _icons.html. */
+  const ROW_ICONS = {
+    edit: 'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4',
+    trash: 'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3',
+    pause: 'M9 5v14M15 5v14',
+    power: 'M12 3v9M6.3 6.3a8 8 0 1 0 11.4 0',
+    play: 'M7 4l13 8-13 8z',
+    eye: 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
+    copy: 'M9 9h11v11H9zM5 15H4V4h11v1',
+    send: 'M22 2L11 13M22 2l-7 20-4-9-9-4z',
+    refresh: 'M20 11a8 8 0 0 0-14.9-3M4 4v4h4M4 13a8 8 0 0 0 14.9 3M20 20v-4h-4',
+    check: 'M5 12l5 5L20 7',
+    test: 'M9 3h6M10 3v6l-5 9a2 2 0 0 0 1.7 3h10.6a2 2 0 0 0 1.7-3l-5-9V3',
+    external: 'M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5',
+  };
+  const ROW_ICON_RULES = [            // first match on the button text (or its title, for symbol-only buttons)
+    [/^done\b/, 'check'], [/^send/, 'send'], [/process again|reprocess/, 'refresh'], [/^link test/, 'test'],
+    [/^test\b/, 'test'], [/duplicate|copy/, 'copy'], [/preview|count only/, 'eye'], [/^open\b/, 'external'],
+    [/^(disable|deactivate)/, 'pause'], [/^(enable|activate)/, 'power'], [/run/, 'play'], [/^edit/, 'edit'],
+    [/delete|remove/, 'trash'],
+  ];
+  const svgIcon = (path, size = 16) => `<svg class="ico" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${path}"/></svg>`;
   function rowMenus() {
     document.querySelectorAll('table[data-rowmenu]').forEach((table) => {
       table.querySelectorAll('tbody > tr').forEach((tr) => {
@@ -1690,24 +1711,26 @@ const MR = (() => {
         const move = items.filter((el) => !keep.includes(el) && ctl(el));
         if (!move.length) return;
         cell.classList.add('row-actions');
-        const det = document.createElement('details');
-        det.className = 'menu-more row-menu';
-        const name = (tr.querySelector('td a strong, td strong') || {}).textContent || '';
-        det.innerHTML = `<summary class="icon-btn small" aria-label="Actions${name ? ' for ' + esc(name.trim()) : ''}" title="More actions">${MORE_SVG}</summary><div class="menu-pop right fixed"></div>`;
-        const pop = det.querySelector('.menu-pop');
+        const name = ((tr.querySelector('td a strong, td strong') || {}).textContent || '').trim();
+        const box = document.createElement('span');          // icons in one row, two per row when space is short
+        box.className = 'row-icons';
         move.forEach((el) => {
           const c = ctl(el);
-          const text = c.textContent.replace(/\s+/g, ' ').trim();
-          if (!/[A-Za-zÄÖÜäöü]{2}/.test(text) && c.title) c.textContent = `${text} ${c.title}`.trim();
-          const danger = c.classList.contains('danger');
-          c.classList.remove('btn', 'small', 'ghost', 'danger');
-          c.classList.add('menu-item');
-          if (danger) c.classList.add('danger');
-          if (danger && pop.children.length && !pop.querySelector('hr')) pop.appendChild(document.createElement('hr'));
-          if (el.matches('form')) el.classList.remove('inline');
-          pop.appendChild(el);
+          const text = c.textContent.replace(/\s+/g, ' ').trim().replace(/^[^A-Za-zÄÖÜäöü]+/, '').replace(/[\s…↗]+$/, '');
+          const label = /[A-Za-zÄÖÜäöü]{2}/.test(text) ? text : (c.title || '');
+          const key = label.toLowerCase();
+          const hit = ROW_ICON_RULES.find(([re]) => re.test(key));
+          if (!hit) return;                                   // unknown action: stays a text button
+          const tip = c.title && c.title.toLowerCase() !== key && !c.title.toLowerCase().startsWith(key)
+            ? (label === c.title ? label : `${label} – ${c.title}`) : label;
+          c.classList.remove('btn', 'ghost');
+          c.classList.add('icon-btn', 'small', 'row-ico');
+          c.innerHTML = svgIcon(ROW_ICONS[hit[1]]);
+          c.title = tip;
+          c.setAttribute('aria-label', name ? `${label} – ${name}` : label);
+          box.appendChild(el);
         });
-        holder.appendChild(det);
+        if (box.children.length) holder.appendChild(box);
       });
     });
   }

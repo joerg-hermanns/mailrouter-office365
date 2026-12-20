@@ -274,7 +274,7 @@ change ends old sessions. Use the helpers, never check roles by hand:
 `data-` attributes, so templates contain no inline handlers. Examples: `data-confirm="…"` on a form /
 `data-confirm-click="…"` on a button (confirmation dialog), `data-tabs` / `data-tab` / `data-panel-for` (tabs),
 `data-field` (rule-form fields shown per ticked action), `data-table-search` / `data-table-filter` (list filters),
-`data-rowmenu` (row menus), `data-ph` / `data-ins` (placeholder chips). AJAX calls use `fetch` with
+`data-rowmenu` (row buttons → small icon buttons, `ROW_ICONS` in app.js), `data-ph` / `data-ins` (placeholder chips). AJAX calls use `fetch` with
 `X-CSRF-Token`. Short success messages are flashed with category `ok` and shown as fading notes. Static files are
 cache-busted with `?v={{ version }}` – one more reason to bump the version.
 

@@ -82,7 +82,7 @@ def new_entry(defaults: dict | None = None) -> dict:
     d = defaults or builtin_defaults()
     return {"id": uuid.uuid4().hex[:12], "no": None, "mailbox": "", "folder": "Inbox",
             "similarity": d["similarity"], "keep": d["keep"], "target": f"Inbox/{d['subfolder']}",
-            "days": d["days"], "interval": INTERVAL_DEFAULT, "subfolders": False, "active": True}
+            "days": d["days"], "interval": INTERVAL_DEFAULT, "subfolders": False, "active": False}  # off until switched on
 
 
 # ------------------------------------------------------- defaults (settings)

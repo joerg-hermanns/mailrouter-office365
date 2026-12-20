@@ -51,7 +51,20 @@ Nach der Anmeldung landen Administratoren auf dem **Dashboard**, alle anderen au
 
 - Oben in jeder Liste stehen die Filter: Suchfeld, Zustand und bei mehreren Postfächern **Mailboxes ▾**. Aktive Filter erscheinen als kleine Schilder, die du mit ✕ entfernst.
 - Ein farbiger Punkt vor jeder Zeile zeigt den Zustand: grün = aktiv, grau = abgeschaltet, rot = Fehler.
-- Die Knöpfe einer Zeile stehen am Zeilenende. In der Regelliste stecken sie im Menü **⋯**.
+- Die Knöpfe einer Zeile stehen am Zeilenende: der wichtigste als Text (z. B. **Preview**, **✓ Done**, **Open ↗**), die übrigen als kleine Symbole. Fährst du mit der Maus darüber, zeigt ein Hinweis, was das Symbol tut:
+
+  | Symbol | Bedeutung |
+  |---|---|
+  | Stift | **Edit** – bearbeiten |
+  | Pause-Zeichen | **Disable** – abschalten |
+  | Ein-Schalter | **Enable** – einschalten |
+  | Dreieck (Play) | **Run now** – sofort einmal ausführen |
+  | Auge | **Preview** – nur ansehen, nichts ändern |
+  | zwei Blätter | **Duplicate** – Kopie anlegen |
+  | Papierflieger | **Send now** – sofort senden |
+  | Kreispfeile | **Process again** – noch einmal verarbeiten |
+  | Reagenzglas | **Test** / **Link test** |
+  | Papierkorb | **Delete** / **Remove** – mit Rückfrage |
 - Lange Formulare zeigen links die Schritte. Du klickst dich mit **Next step ›** und **‹ Back** durch oder springst direkt in einen Schritt. **Show all sections** zeigt alles auf einer Seite.
 - Unten im Formular stehen **Save** und **Cancel**. Links daneben steht **Unsaved changes**, solange es ungespeicherte Änderungen gibt.
 - Ein kleines **i** neben einem Feldnamen öffnet eine Hilfe zu diesem Feld.
@@ -117,7 +130,7 @@ Im Menü **⋯** oben findest du weitere Funktionen:
 | **Import …** | liest Regeln aus einer Datei ein (siehe *Regeln exportieren und importieren*) |
 | **↻ Reload folders** | liest die Outlook-Ordner neu ein |
 
-Im Menü **⋯** einer Regelzeile kannst du die Regel bearbeiten (**Edit**), ein- und ausschalten (**Enable** / **Disable**), duplizieren (**⧉ Duplicate**) oder löschen (**✕ Delete …**).
+Am Ende jeder Regelzeile stehen die Symbole zum Bearbeiten (**Edit**), Ein- und Ausschalten (**Enable** / **Disable**), Duplizieren (**Duplicate**) und Löschen (**Delete**, mit Rückfrage).
 
 ## Eine Regel anlegen
 
@@ -319,9 +332,12 @@ Unter **Mail-Rules → Clean-up** (nur Administratoren) legst du pro Postfach fe
 - **Runs daily at:** Uhrzeit des täglichen Laufs.
 - **Older than:** Alter in Tagen, gezählt ab Empfang.
 - **How:** *Deleted Items* (wiederherstellbar) oder *permanently* (endgültig).
-- **Preview** zählt nur, was gelöscht würde. **🗑 Run clean-up now** löscht sofort.
+- **active:** Nur aktive Einträge laufen täglich mit.
+- **Preview** (Auge) zählt nur, was gelöscht würde. **Run now** (Dreieck in der Zeile) oder **🗑 Run clean-up now** löscht sofort.
 
-> **Vorsicht:** Prüfe neue Einträge immer erst mit **Preview**. *permanently* gelöschte Mails sind weg.
+> **Wichtig – neue Einträge sind abgeschaltet:** Bei einem neuen Clean-up-Eintrag ist **active** aus Sicherheitsgründen **nicht** angehakt. Er löscht also noch nichts. Prüfe ihn erst mit **Preview** und schalte ihn dann ein (Haken **active** im Formular oder **Enable** in der Liste).
+
+> **Vorsicht:** *permanently* gelöschte Mails sind weg.
 
 ## Doppelte Mails wegräumen (Deduplicate)
 
@@ -359,7 +375,9 @@ MailRouter vergleicht nur Mails **vom selben Absender**. Vor dem Vergleich blend
 | **Look at the last** | nur Mails der letzten *N* Tage werden verglichen |
 | **Run every** | alle wie viele Minuten der Eintrag läuft |
 | **include all subfolders** | Jeder Ordner unterhalb des geprüften Ordners wird ebenfalls aufgeräumt, jeder für sich: Mails aus verschiedenen Ordnern werden nie miteinander verglichen. Die Duplikate aus allen Ordnern landen im Ordner unter **Move duplicates to**. Dieser Ordner selbst und alles darunter wird nie geprüft, auch wenn er unterhalb des geprüften Ordners liegt. |
-| **active** | Haken weg = läuft nicht automatisch |
+| **active** | Haken gesetzt = läuft automatisch. Bei einem neuen Eintrag ist der Haken **nicht** gesetzt (siehe unten). |
+
+> **Wichtig – neue Einträge sind abgeschaltet:** Bei einem neuen Deduplicate-Eintrag ist **active** aus Sicherheitsgründen **nicht** angehakt. Er verschiebt also noch nichts. Schau dir erst die **Preview** an und schalte ihn dann ein (Haken **active** im Formular oder **Enable** in der Liste).
 
 **Vorgaben für neue Einträge** (nur Administratoren): Unter **Settings → Processing → Deduplicate – defaults for new entries** stellst du ein, womit neue Einträge starten:
 - den Namen des Unterordners für die Duplikate, z. B. *Doppelte* statt *Duplicates*
@@ -379,7 +397,7 @@ Vorhandene Einträge behalten ihre Werte. **Reset to built-in values** stellt di
 
 - Bei **Try similarity** gibst du einen anderen Wert ein und klickst **Show**. Das wird nicht gespeichert.
 - Passt das Ergebnis, übernimmt **Use … % for this entry** den Wert.
-- **▶ Run now** im **⋯**-Menü der Zeile verschiebt sofort einmal. Das Ergebnis steht danach unter **Last result** und in **Recent runs**.
+- **Run now** (Dreieck am Zeilenende) verschiebt sofort einmal. Das Ergebnis steht danach unter **Last result** und in **Recent runs**.
 
 ### Automatisch
 

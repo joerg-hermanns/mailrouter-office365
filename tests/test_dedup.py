@@ -121,7 +121,7 @@ def env(tmp_path):
 
 
 def entry(**kw):
-    return {**dd.new_entry(), "mailbox": "box@x.de", "folder": "Inbox", "target": "Inbox/Duplicates", **kw}
+    return {**dd.new_entry(), "mailbox": "box@x.de", "folder": "Inbox", "target": "Inbox/Duplicates", "active": True, **kw}
 
 
 def test_run_moves_all_but_the_newest(env):
@@ -449,3 +449,11 @@ def test_list_subfolders_paths():
             return iter(tree[url.split("/mailFolders/")[1].split("/")[0]])
 
     assert G().list_subfolders("R") == [("A", "A"), ("B", "A/B"), ("C", "C")]
+
+
+def test_new_entry_starts_inactive(app):
+    assert dd.new_entry()["active"] is False and dd.new_entry(dd.builtin_defaults())["active"] is False
+    assert dd.normalize_entry({"mailbox": "b@x.de", "folder": "Inbox"})["active"] is True   # old entries stay on
+    c = login(app, "admin", "secret")
+    page = c.get("/dedup/new?mailbox=a@x.de").get_data(as_text=True)
+    assert re.search(r'<input type="checkbox" name="active"\s*>', page)

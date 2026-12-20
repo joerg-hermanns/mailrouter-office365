@@ -49,9 +49,9 @@ def cleanup_path(config) -> Path:
 
 # ------------------------------------------------------------------ entries
 def new_entry() -> dict:
-    """An empty folder entry with defaults (90 days, to Deleted Items, without subfolders)."""
+    """An empty folder entry with defaults (90 days, to Deleted Items, without subfolders, inactive – switched on by hand after a look at the preview)."""
     return {"id": uuid.uuid4().hex[:12], "no": None, "mailbox": "", "folder": "", "days": 90, "mode": "trash",
-            "subfolders": False, "active": True}
+            "subfolders": False, "active": False}
 
 
 def normalize_entry(raw: dict) -> dict:

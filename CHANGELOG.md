@@ -2,6 +2,18 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 4.8.0 – 2026-12-20
+- All lists: the actions of a row are small **icon buttons** at the end of the row instead of a **⋯** menu (edit,
+  enable/disable, run now, preview, duplicate, send now, process again, test, delete); the tooltip says what each one
+  does, delete still asks first. The main button of a row (*Preview*, *Done*, *Open*) stays a text button.
+- **Clean-up:** new folder entries start **inactive**, like new deduplicate entries – check them with *Preview*,
+  then switch them on. Existing entries keep their state.
+- User guide: icon table, the inactive start is highlighted for Clean-up and Deduplicate; README updated.
+
+## 4.7.1 – 2026-12-20
+- Deduplicate: new entries start **inactive** (checkbox *active* not ticked) – for safety: check the preview first,
+  then switch the entry on. Existing entries keep their state.
+
 ## 4.7.0 – 2026-12-20
 - Deduplicate: new checkbox **include all subfolders** – every folder below the folder to check is deduplicated as
   well, each folder on its own. The duplicates of all of them go to the one target folder; that folder (and anything

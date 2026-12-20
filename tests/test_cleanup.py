@@ -69,7 +69,7 @@ def env(tmp_path):
 
 def entry(**kw):
     e = fc.new_entry()
-    e.update({"mailbox": "box@x.de", "folder": "Inbox/Monitoring", "days": 30}, **kw)
+    e.update({"mailbox": "box@x.de", "folder": "Inbox/Monitoring", "days": 30, "active": True}, **kw)
     return e
 
 
@@ -254,10 +254,10 @@ def test_web_add_edit_run_delete(client):
 
 def test_web_grouped_by_mailbox_with_filter(client):
     fc.save(client.path, {"entries": [
-        {**fc.new_entry(), "mailbox": "box@x.de", "folder": "Inbox/Monitoring", "days": 30, "subfolders": True},
-        {**fc.new_entry(), "mailbox": "box@x.de", "folder": "Archive/Old", "days": 365, "mode": "permanent",
+        {**fc.new_entry(), "active": True, "mailbox": "box@x.de", "folder": "Inbox/Monitoring", "days": 30, "subfolders": True},
+        {**fc.new_entry(), "active": True, "mailbox": "box@x.de", "folder": "Archive/Old", "days": 365, "mode": "permanent",
          "active": False},
-        {**fc.new_entry(), "mailbox": "gone@x.de", "folder": "Inbox/X", "days": 10}]})
+        {**fc.new_entry(), "active": True, "mailbox": "gone@x.de", "folder": "Inbox/X", "days": 10}]})
     page = client.get("/cleanup").get_data(as_text=True)
     assert 'id="rule-filter" data-key="mailrouter.cleanup.mailboxes" data-noun="folder|folders"' in page
     assert 'id="mbx-chips"' in page and 'value="tag:permanent"' in page and "MR.ruleFilter()" in page
@@ -332,3 +332,8 @@ def test_web_number_new_folder_and_renumber(client):
     assert "renumbered" in r.get_data(as_text=True)
     nums = {e["folder"]: e["no"] for e in json.loads(client.path.read_text())["entries"]}
     assert nums == {"A": 10, "C": 20, "B": 30}                   # same order, start 10, step 10
+
+
+def test_new_entry_starts_inactive():
+    assert fc.new_entry()["active"] is False
+    assert fc.normalize_entry({"mailbox": "b@x.de", "folder": "Inbox/X", "days": 5})["active"] is True   # old entries

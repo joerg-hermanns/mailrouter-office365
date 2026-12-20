@@ -576,6 +576,16 @@ small.hint-folded { display: none !important; }
   background: color-mix(in srgb, var(--muted) 12%, transparent); color: var(--text); vertical-align: top; }
 .act-ico.del { background: var(--err-bg); color: var(--err); }
 .icon-btn.small { width: 30px; height: 30px; }
+/* 4.8: row actions as small icon buttons (tooltip = label) */
+.icon-btn.row-ico { width: 26px; height: 26px; border-color: transparent; color: var(--muted); background: transparent; }
+.icon-btn.row-ico:hover { color: var(--text); border-color: var(--muted); }
+.icon-btn.row-ico.danger:hover { color: var(--err, #c62828); border-color: currentColor; }
+.icon-btn.row-ico:disabled { opacity: .45; cursor: not-allowed; }
+.actions.row-actions { gap: 2px; align-items: center; }
+.row-icons { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 2px; min-width: 54px;
+  vertical-align: middle; }
+.row-icons > form { display: inline-flex; margin: 0 !important; }
+td.row-actions > .row-icons { margin-left: 4px; }
 .menu-pop .menu-item.danger { color: var(--err); }
 .row-menu .menu-pop { min-width: 180px; }
 .page-lead { margin-top: -6px; }

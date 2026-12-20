@@ -169,24 +169,20 @@
           <div class="muted">{{ s.last_hit|dt|truncate(10, True, '') if s.get('last_hit') else 'never' }}</div></td>
         <td class="right fit">
           {% if can_edit(e.mailbox) %}
-          <details class="menu-more row-menu">
-            <summary class="icon-btn small" aria-label="Actions for {{ e.name }}" title="Enable / disable, duplicate, delete">{{ icons.icon('more', 16) }}</summary>
-            <div class="menu-pop right fixed">
-              <a class="menu-item" href="{{ url_for('rule_edit', rule_id=e.id) }}">Edit</a>
-              <form method="post" action="{{ url_for('rule_op', rule_id=e.id, op='toggle') }}">
-                <input type="hidden" name="_csrf" value="{{ csrf }}">
-                <button class="menu-item">{{ 'Disable' if e.active else 'Enable' }}</button>
-              </form>
-              <form method="post" action="{{ url_for('rule_op', rule_id=e.id, op='duplicate') }}">
-                <input type="hidden" name="_csrf" value="{{ csrf }}"><button class="menu-item">⧉ Duplicate</button>
-              </form>
-              <hr>
-              <form method="post" action="{{ url_for('rule_op', rule_id=e.id, op='delete') }}"
-                    data-confirm="Really delete rule “{{ e.name }}”?">
-                <input type="hidden" name="_csrf" value="{{ csrf }}"><button class="menu-item danger">✕ Delete …</button>
-              </form>
-            </div>
-          </details>
+          <div class="actions row-actions"><span class="row-icons">
+            <a class="icon-btn small row-ico" href="{{ url_for('rule_edit', rule_id=e.id) }}" title="Edit" aria-label="Edit – {{ e.name }}">{{ icons.icon('edit', 16) }}</a>
+            <form method="post" action="{{ url_for('rule_op', rule_id=e.id, op='toggle') }}">
+              <input type="hidden" name="_csrf" value="{{ csrf }}">
+              <button class="icon-btn small row-ico" title="{{ 'Disable' if e.active else 'Enable' }}" aria-label="{{ 'Disable' if e.active else 'Enable' }} – {{ e.name }}">{{ icons.icon('pause' if e.active else 'power', 16) }}</button>
+            </form>
+            <form method="post" action="{{ url_for('rule_op', rule_id=e.id, op='duplicate') }}">
+              <input type="hidden" name="_csrf" value="{{ csrf }}"><button class="icon-btn small row-ico" title="Duplicate" aria-label="Duplicate – {{ e.name }}">{{ icons.icon('copy', 16) }}</button>
+            </form>
+            <form method="post" action="{{ url_for('rule_op', rule_id=e.id, op='delete') }}"
+                  data-confirm="Really delete rule “{{ e.name }}”?">
+              <input type="hidden" name="_csrf" value="{{ csrf }}"><button class="icon-btn small row-ico danger" title="Delete" aria-label="Delete – {{ e.name }}">{{ icons.icon('trash', 16) }}</button>
+            </form>
+          </span></div>
           {% endif %}
         </td>
       </tr>

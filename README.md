@@ -213,11 +213,14 @@ The old "Incoming Webhook" connectors (Office 365 connectors) were switched off 
 
 Side menu on the left (on a phone it opens with ☰): **Dashboard** · **Mail-Rules** (Rules, Processed mails, Inbox check, Regex library, Clean-up, Deduplicate) · **Mail-Reminders** (Reminders, Templates, Customers, Mail recipients) · **App-Settings** (Settings, Logs, Users, Access, Executors). Power users see Mail-Rules (without Regex library and Clean-up), Mail-Reminders (without Customers and Mail recipients) and App-Settings → Logs; read-only users the same without Templates.
 
+Row actions in all lists are small icon buttons at the end of the row (tooltip = what they do, delete asks first);
+the main one (*Preview*, *Done*, *Open*) stays a text button.
+
 | Page | What you do there |
 |---|---|
 | **Dashboard** | A status line (service state, next run, mailboxes), three tiles with the numbers of the last 24 h and the last 7 days compared with the 7 days before, reminders overdue / due within 7 days (grouped by customer) plus a 30-day timeline, rule hits per day (14 days), results as a stacked bar (24 h / 7 days), top rules (30 days, with trend), problem rules (error rate), mails without a rule by sender with **+ Rule** (new rule with that sender), active rules without hits for 30 / 60 / 90 days, activity per mailbox (*quiet* after 48 h without mail), actions per type, rules at their rate limit, executor state, a heat map of the mails per weekday and hour (28 days), runs of the last 24 h (duration, Graph throttling HTTP 429, failed runs), system state (version and update, client secret expiry, size of the processing history, last clean-up, copies of the rules file, last backup downloaded), last run with details, recent errors. Buttons *Run now* and *Pause*; *Dry run* (changes nothing), *Reload folders* and *Reprocess inbox …* are in the **⋯** menu. |
 | **Mail-Rules → Rules** | Rules grouped by mailbox, with a mailbox selection (remembered in the browser), search and a filter for active / disabled / faulty rules and rules without hits. Per rule the hits of the last 30 days, failed ones and the last hit. Create, edit, duplicate, enable/disable and delete rules – each for exactly one mailbox, with the target folders of that mailbox to choose from. Export/import as JSON (the export contains the selected mailboxes). Test a sample mail against the rules of a mailbox (⋯ menu); **▶ Simulate** on the newest real mails; **History** of all changes with restore. |
-| **Mail-Rules → Processed mails** | All processed mails with state, rule, folder and error text, with filters and search. **Process again** (⋯ menu of the row) moves a mail from the error folder back to the inbox. |
+| **Mail-Rules → Processed mails** | All processed mails with state, rule, folder and error text, with filters and search. **Process again** (icon at the end of the row) moves a mail from the error folder back to the inbox. |
 | **Mail-Rules → Inbox check** | The newest mails currently in the source folder – Focused *and* Other – and how MailRouter sees each of them (processed, not yet processed, ignored because received before the start date, …). |
 | **Mail-Rules → Clean-up** | Per mailbox (administrators only): folders whose mails are deleted after a chosen age (e.g. *Inbox/Monitoring* after 30 days). Runs daily at a chosen hour; *Preview* only counts, *Run clean-up now* deletes right away – for all folders or one. Grouped by mailbox with mailbox selection, search and a filter (disabled, with errors, permanently, with subfolders, …). |
 | **Mail-Rules → Deduplicate** | Per mailbox and folder: similar mails (same sender, similar subject and text – e.g. repeated status mails) are grouped; the newest *N* of each group stay, the others are moved to a target folder. Own interval per entry, *Preview* with a trial similarity, *Run now*, recent runs. See [Deduplicate](#deduplicate). |
@@ -583,7 +586,9 @@ Under **Clean-up** you pick, per mailbox, folders and an age: every mail receive
 
 - **How:** *Deleted Items* (default) – recoverable in Outlook; mails that already are in Deleted Items go to "Recover deleted items". *Permanently* – not restorable by the user.
 - **When:** once a day at the chosen hour (container time, `TZ` in `docker-compose.yml`). If the container was off at that time, the run is made up right after the start. A newly set up clean-up does **not** start right away – the first automatic run is at the next chosen hour, so you can check with *Preview* first.
-- **On demand:** *Run clean-up now* (all active folders) or 🗑 in a row (only that folder, also if it is disabled). *Preview* counts what would be deleted and changes nothing.
+- **New entries are inactive:** the *active* checkbox of a new clean-up folder (and of a new deduplicate entry) is
+  **not** ticked, for safety – check it with *Preview* first, then switch it on. Existing entries keep their state.
+- **On demand:** *Run clean-up now* (all active folders) or ▷ in a row (only that folder, also if it is disabled). *Preview* counts what would be deleted and changes nothing.
 - **Limit:** at most 5,000 mails per folder and run; a larger backlog is worked off over the following runs (or press the button again). Deleting uses Graph batching (20 mails per request).
 - **Order:** mailbox by mailbox (mailbox number), inside a mailbox by the running number **No.** of the folders – start and step per mailbox under *Settings → General → Mailboxes*, **⇅ Renumber** in the mailbox group numbers them anew in their current order.
 - *Pause* on the dashboard also holds back the daily clean-up; the buttons still work.
@@ -613,7 +618,7 @@ created if missing). Nothing is deleted and the read state is not touched – re
   `settings.json` (`dedup_defaults`); existing entries keep their values.
 - **When:** every entry on its own interval, always right after a mailbox run, so the rules see new mails first.
   Mails whose rule actions are still pending (*actions done / failed, not moved yet*, *error*) are left alone. A new
-  entry first waits one interval. *Pause* also holds the deduplication back; *Run now* still works.
+  entry starts inactive (switch it on after a look at the preview) and then first waits one interval. *Pause* also holds the deduplication back; *Run now* still works.
 - **Preview:** shows the groups (which mail stays, which would be moved, with its similarity) and changes nothing.
   *Try similarity* shows the effect of another value without saving it; *Use … % for this entry* takes it over.
 - **Limits:** messages that differ only in a word ("Server **A** down" / "Server **B** down") score around 50–60 % –

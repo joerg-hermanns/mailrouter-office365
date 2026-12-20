@@ -253,10 +253,10 @@ def main():
     if not (data / "folder_cleanup.json").exists():
         from mailrouter import cleanup as fc
         fc.save(data / "folder_cleanup.json", {"run_hour": 3, "entries": [
-            {**fc.new_entry(), "mailbox": "inbox@your-company.com", "folder": "Inbox/Done/Monitoring", "days": 30},
-            {**fc.new_entry(), "mailbox": "inbox@your-company.com", "folder": "Inbox/Done/Invoices", "days": 3650,
+            {**fc.new_entry(), "active": True, "mailbox": "inbox@your-company.com", "folder": "Inbox/Done/Monitoring", "days": 30},
+            {**fc.new_entry(), "active": True, "mailbox": "inbox@your-company.com", "folder": "Inbox/Done/Invoices", "days": 3650,
              "subfolders": True, "mode": "permanent"},
-            {**fc.new_entry(), "mailbox": "support@your-company.com", "folder": "Inbox/Tickets/Closed", "days": 180,
+            {**fc.new_entry(), "active": True, "mailbox": "support@your-company.com", "folder": "Inbox/Tickets/Closed", "days": 180,
              "active": False}]})
     if not (data / "dedup.json").exists():
         from mailrouter import dedup as dd

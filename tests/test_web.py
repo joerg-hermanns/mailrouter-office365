@@ -84,7 +84,7 @@ def test_create_edit_toggle_delete_rule(client, tmp_path):
     assert re.findall(r'value="(\w+)"', chips) == ["send_mail", "teams"]
     assert 'data-actions="teams send_mail"' in page and 'id="action-mode"' in page
     # 3.30: row menu, state dot, action icons, test dialog; the form shows one step at a time with action cards
-    assert 'class="menu-more row-menu"' in page and 'class="state-dot' in page and 'class="act-ico' in page
+    assert 'class="icon-btn small row-ico danger"' in page and 'class="menu-more row-menu"' not in page and 'class="state-dot' in page and 'class="act-ico' in page
     assert 'id="test-dialog"' in page and 'id="testform"' in page and 'id="filter-chips"' in page
     form_page = client.get(f"/rules/{e['id']}").get_data(as_text=True)
     assert "data-steps" in form_page and 'data-panel-for="teams"' in form_page and 'id="action-orphans"' in form_page
