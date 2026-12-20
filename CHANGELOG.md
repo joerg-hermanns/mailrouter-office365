@@ -2,6 +2,16 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 4.3.0 – 2026-12-20
+- Rules: the action **move** is gone – a rule may now have **no action**, then the mail is only filed (target folder,
+  *Mark as read* …), exactly what *move* did. Existing rules, Excel/CSV and JSON imports with `move` keep working:
+  `move` is simply dropped when a rule is read, no migration needed. The rule list shows such rules as
+  *Only file (no action)* (also in the Actions filter).
+- Rule form: the clickable placeholders (`{subject}`, `{regex-…}`, `[[ … ]]` …) are now a bar **Insert** right under
+  the fields of every switched-on action – no more scrolling to the end of the step. A click inserts into the field of
+  that action used last (otherwise at the end of its text).
+- User guide, README, rules template updated.
+
 ## 4.2.0 – 2026-12-20
 - Rule form: the step **Folders** is gone – its settings (target folder, *Mark as read*, categories, flag, importance,
   error folder) are now the block **Then: file the mail** at the end of the step **Actions**, because they belong to

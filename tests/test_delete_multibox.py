@@ -86,7 +86,8 @@ def test_delete_validation():
                                                    target_folder="X", mailboxes=["b@x.de"])),
                          normalize_entry(new_entry(name="c", senders=["*"], actions=["delete"],
                                                    delete_mode="gone", mailboxes=["b@x.de"]))], acts)
-    assert len(bad.errors) == 2
+    assert len(bad.errors) == 1                     # "move" is no action any more (4.3.0) – only "gone" is wrong
+    assert bad.rules[0].actions == ["delete"]
 
 
 def test_requeue_soft_deleted_but_not_hard(tmp_path):

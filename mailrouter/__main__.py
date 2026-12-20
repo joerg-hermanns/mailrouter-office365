@@ -25,7 +25,7 @@ from logging.handlers import RotatingFileHandler
 from .actions import get_actions
 from .config import Config, ConfigError
 from .logtext import PlainFormatter
-from .rules import MailView, load_rules
+from .rules import MailView, actions_text, load_rules
 
 log = logging.getLogger("mailrouter")
 
@@ -50,7 +50,7 @@ def cmd_check_rules(cfg: Config) -> int:
     print(f"{len(rs.rules)} valid active rules (in order of evaluation):")
     for r in rs.rules:
         print(f"  [{r.priority:>4}] {r.name}: senders={r.senders or '-'} keywords={r.keywords or '-'} "
-              f"({r.keyword_logic}, in {'+'.join(r.search_in)}) -> {', '.join(r.actions)} -> "
+              f"({r.keyword_logic}, in {'+'.join(r.search_in)}) -> {actions_text(r.actions)} -> "
               f"{('DELETE (' + r.delete_mode + ')') if r.deletes else r.target_folder}"
               + f"  [mailbox: {r.mailbox}]")
     if rs.errors:
@@ -69,7 +69,7 @@ def cmd_test_rule(cfg: Config, sender: str, subject: str, body: str) -> int:
                     received="", raw={})
     rule = rs.first_match(mail)
     if rule:
-        print(f"Match: rule '{rule.name}' (row {rule.row}) -> {', '.join(rule.actions)} -> "
+        print(f"Match: rule '{rule.name}' (row {rule.row}) -> {actions_text(rule.actions)} -> "
               f"{('DELETE (' + rule.delete_mode + ')') if rule.deletes else rule.target_folder}")
         return 0
     print("No rule matches.")

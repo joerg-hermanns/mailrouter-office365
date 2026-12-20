@@ -173,7 +173,6 @@ Hier legst du fest, **was mit der Mail passiert**. Jede Aktion ist eine Karte mi
 
 | Aktion | Wirkung |
 |---|---|
-| **move** | keine weitere Aktion – die Mail wird nur abgelegt (siehe *Then: file the mail* unten) |
 | **forward** | Mail mit Anhängen weiterleiten, dein Text steht oben |
 | **send_mail** | eine neue Mail schicken, z. B. eine Info an das Team |
 | **reply** | dem Absender antworten (nicht bei automatischen Mails wie Abwesenheitsnotizen, Unzustellbarkeitsberichten, Newslettern, Verteilerlisten oder „noreply“-Absendern) |
@@ -183,7 +182,9 @@ Hier legst du fest, **was mit der Mail passiert**. Jede Aktion ist eine Karte mi
 | **executor** | einen Befehl auf einem Windows- oder Linux-Rechner ausführen |
 | **delete** | die Mail löschen statt verschieben (in *Gelöschte Elemente* oder endgültig) – erst, wenn alle anderen Aktionen geklappt haben |
 
-Mehrere Aktionen lassen sich kombinieren, z. B. **teams** + **move**. In Betreff und Text setzt du Platzhalter ein. Ein Klick auf einen Platzhalter fügt ihn an der Cursorposition ein:
+Mehrere Aktionen lassen sich kombinieren, z. B. **teams** + **forward**. Schaltest du **keine** Aktion ein, wird die Mail nur abgelegt (siehe *Then: file the mail* unten).
+
+In Betreff und Text setzt du Platzhalter ein. Unter jeder eingeschalteten Aktion steht dafür die Leiste **Insert**. Ein Klick fügt den Platzhalter in das zuletzt benutzte Feld dieser Aktion ein, an der Cursorposition (sonst ans Ende des Textes):
 
 | Platzhalter | wird ersetzt durch |
 |---|---|
@@ -210,7 +211,7 @@ Gut zu wissen:
 
 #### Then: file the mail
 
-Unten im Schritt **Actions** legst du fest, was **nach** den Aktionen mit der Mail geschieht. Das gilt für jede Aktion, nicht nur für **move**: Haben alle Aktionen geklappt, kommt die Mail in den Zielordner.
+Unten im Schritt **Actions** legst du fest, was **nach** den Aktionen mit der Mail geschieht. Das gilt für jede Regel, auch für eine ohne Aktion: Haben alle Aktionen geklappt, kommt die Mail in den Zielordner.
 
 ![Then: file the mail – Zielordner, Mark as read und Fehlerordner](img/07b-regel-ablegen.jpg)
 

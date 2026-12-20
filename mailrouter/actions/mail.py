@@ -1,4 +1,4 @@
-"""Mail actions: send a new mail, forward / reply to the original, move only, delete.
+"""Mail actions: send a new mail, forward / reply to the original, delete.
 
 All mails go out through the GraphClient of the mailbox the mail came from (ctx.graph); graph.py adds the
 X-MailRouter loop header so MailRouter never processes its own notifications again. Recipients, subject and
@@ -95,17 +95,6 @@ class Reply:
         except GraphError as exc:
             raise ActionError(f"reply failed: {exc}") from exc
         return f"reply sent to {ctx.mail.sender}"
-
-
-@register
-class MoveOnly:
-    """No action – the mail is only moved to the target folder."""
-    name = "move"
-    label = "Move only (no other action)"
-    fields = []
-
-    def run(self, ctx: ActionContext) -> str:
-        return "move only"
 
 
 @register

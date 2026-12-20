@@ -370,7 +370,7 @@ history). An import with the old field names is converted the same way.
 | `webhook` | send the mail data as JSON to a URL (ticket system, n8n, …) | Webhook |
 | `executor` | run a command on a Windows or Linux machine via MailRouter Executor, the mail is sent along as `.eml` – see [Run commands on Windows or Linux](#run-commands-on-windows-or-linux-mailrouter-executor) | Executor, Executor command |
 | `messagerouter` | show a pop-up to logged-on Windows users – see [Pop-ups via Message Router](#pop-ups-via-message-router) | Recipients, Message Router set up in the settings |
-| `move` | just file the mail | Target folder |
+| *(none)* | no action – the mail is only filed (before 4.3.0 the action `move`; old rules and files with `move` still work) | Target folder |
 | `delete` | delete the mail instead of moving it | Delete mode |
 
 **Delete** is always the last step and replaces the target folder. It can be combined with other actions (e.g. `teams` + `delete`). The mail is only deleted if all other actions succeeded; otherwise it goes to the error folder as usual. Delete modes:

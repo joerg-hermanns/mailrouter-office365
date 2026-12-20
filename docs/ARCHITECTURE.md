@@ -93,7 +93,7 @@ In production MailRouter is one Docker container running `python -m mailrouter -
 | Module | Actions (`name`) |
 |---|---|
 | `__init__.py` | `REGISTRY`, `@register`, `ActionContext`, `ActionError`, `get_actions()` |
-| `mail.py` | `send_mail`, `forward`, `reply`, `move`, `delete` (terminal – done by the processor) |
+| `mail.py` | `send_mail`, `forward`, `reply`, `delete` (terminal – done by the processor). A rule may have no action at all: then the mail is only filed (the former action `move` is dropped when a rule is read) |
 | `teams.py` | `teams` (Workflows webhook, adaptive card); `resolve_url()`, `post_card()` also used for error notifications |
 | `webhook.py` | `webhook` (JSON POST/PUT/PATCH, no redirects) |
 | `executor.py` | `executor` – command on a Windows or Linux machine via MailRouter Executor (pinned TLS + HMAC-signed requests) |

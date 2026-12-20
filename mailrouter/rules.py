@@ -175,6 +175,14 @@ DELETE_MODES = {"trash": "Move to Deleted Items (recoverable)",
                 "permanent": "Delete permanently (not recoverable)"}
 DELETE_MODE_ALIASES = {"": "trash", "papierkorb": "trash", "endgültig": "permanent", "endgueltig": "permanent"}
 
+LEGACY_MOVE = "move"   # the former action "only move" – removed in 4.3.0, a rule without action does the same
+
+
+def actions_text(actions: list[str]) -> str:
+    """The actions of a rule for log lines and the CLI – "no action" for a rule that only files the mail."""
+    return ", ".join(actions) or "no action"
+
+
 ACTION_ALIASES = {
     "mail": "send_mail", "weiterleiten": "forward", "antworten": "reply",
     "verschieben": "move", "löschen": DELETE_ACTION, "loeschen": DELETE_ACTION,
@@ -989,7 +997,8 @@ def normalize_entry(raw: dict) -> dict:
 
     e["senders"] = split_list(raw.get("senders"))
     e["keywords"] = split_keywords(raw.get("keywords"))
-    e["actions"] = [ACTION_ALIASES.get(a.lower(), a.lower()) for a in _list_field(raw.get("actions"))]
+    e["actions"] = [a for a in (ACTION_ALIASES.get(a.lower(), a.lower()) for a in _list_field(raw.get("actions")))
+                    if a != LEGACY_MOVE]                 # "move" = no action (before 4.3.0); filing is not an action
     # one mailbox per rule; older versions stored a list ("mailboxes") – extra ones are split off in expand_entries
     boxes = [m.lower() for m in _list_field(raw.get("mailbox") or raw.get("mailboxes"))]
     e["mailbox"] = boxes[0] if boxes else ""
@@ -1135,17 +1144,13 @@ def entry_to_rule(e: dict, index: int, known_actions: dict[str, Any],
         problems.append(f"flag due in '{e['flag_days']}' days – must be 0 … 365")
     if any(len(c) > 255 or "," in c for c in e["categories"]):
         problems.append("a category name is too long or contains a comma")
-    if not e["actions"]:
-        problems.append("no action given")
-    for a in e["actions"]:
-        if a not in known_actions:
+    for a in e["actions"]:                               # no action at all is fine: the mail is only filed
+        if a not in known_actions and a != LEGACY_MOVE:
             problems.append(f"unknown action '{a}' (known: {', '.join(sorted(known_actions))})")
     deletes = DELETE_ACTION in e["actions"]
     if deletes:
         if e["delete_mode"] not in DELETE_MODES:
             problems.append(f"delete mode '{e['delete_mode']}' unknown (trash / permanent)")
-        if "move" in e["actions"]:
-            problems.append("'delete' and 'move' cannot be combined")
     elif not e["target_folder"]:
         problems.append("target folder missing")
 
@@ -1193,7 +1198,7 @@ def entry_to_rule(e: dict, index: int, known_actions: dict[str, Any],
     return Rule(row=index, name=e["name"] or f"Rule {index}", priority=e["priority"], senders=e["senders"],
                 keywords=e["keywords"], search_in=SEARCH_IN.get(e["search_in"], SEARCH_IN["subject+body"]),
                 keyword_logic=e["keyword_logic"], condition=e["condition"] if detailed else None,
-                actions=e["actions"], target_folder=e["target_folder"], error_folder=e["error_folder"] or None,
+                actions=[a for a in e["actions"] if a != LEGACY_MOVE], target_folder=e["target_folder"], error_folder=e["error_folder"] or None,
                 params=params, action_params=action_params, id=e["id"], mailbox=e["mailbox"],
                 delete_mode=e["delete_mode"] if deletes else None, inbox_tab=e["inbox_tab"],
                 newsletter_only=bool(e.get("newsletter_only")),

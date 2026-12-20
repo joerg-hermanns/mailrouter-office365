@@ -48,7 +48,8 @@ from .actions import ActionContext, get_actions
 from .actions.teams import adaptive_card, post_card
 from .config import Config, MailboxConfig
 from .graph import LOOP_HEADER, GraphClient, GraphError, has_loop_header
-from .rules import LIMIT_MINUTES_MAX, LIMITED_ACTIONS, MailView, Rule, RuleSet, extract_sender, load_rules
+from .rules import (LIMIT_MINUTES_MAX, LIMITED_ACTIONS, MailView, Rule, RuleSet, actions_text, extract_sender,
+                    load_rules)
 from .templating import context_for, mail_link
 from .branding import app_name
 
@@ -417,11 +418,11 @@ class Processor:
             else rule.target_folder
         nl = f" (newsletter: {'; '.join(mail.newsletter_reasons)})" if rule.newsletter_only else ""
         log.info("%s Rule '%s' matches '%s' from %s%s%s -> %s",
-                 tag, rule.name, mail.subject, mail.sender, tab, nl, ", ".join(rule.actions))
+                 tag, rule.name, mail.subject, mail.sender, tab, nl, actions_text(rule.actions))
         if self.dry_run:
             stats.success += 1
             stats.details.append(f"[DRY RUN] {tag} {mail.sender} | {mail.subject}{tab} -> rule '{rule.name}' "
-                                 f"-> {', '.join(rule.actions)} -> {_label(target)}")
+                                 f"-> {actions_text(rule.actions)} -> {_label(target)}")
             return
 
         # 4) run the actions (all must succeed); moving/deleting is the final step

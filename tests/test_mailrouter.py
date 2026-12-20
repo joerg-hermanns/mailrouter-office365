@@ -596,3 +596,14 @@ def test_failed_move_to_unmatched_folder_is_retried(tmp_path):
     assert graph.folder["m1"] == "NoRule"
     rec = store.get("m1")
     assert rec["status"] == st.NO_MATCH and rec["target"] == "NoRule" and rec["subject"] == "Invoice 4711"
+
+
+def test_rule_without_action_only_files_the_mail(tmp_path):
+    # "move" (before 4.3.0) and an empty action list mean the same: the mail is only filed
+    for actions in ("move", ""):
+        sub = tmp_path / (actions or "none")
+        sub.mkdir()
+        proc, graph, http, store = run(sub, [f"yes;1;R;*;;;;{actions};;;;;;Target;;"], [mail()])
+        stats = proc.run_once()
+        assert stats.success == 1 and graph.folder["m1"] == "Target" and not graph.sent
+        assert read_entries(sub / "rules.csv")[0]["actions"] == []

@@ -70,7 +70,7 @@
     </details>
     {% endif %}
     {% set used = {} %}
-    {% for g in groups %}{% for e in g.entries %}{% for a in e.actions %}{% set _ = used.update({a: used.get(a, 0) + 1}) %}{% endfor %}{% endfor %}{% endfor %}
+    {% for g in groups %}{% for e in g.entries %}{% for a in (e.actions or ['move']) %}{% set _ = used.update({a: used.get(a, 0) + 1}) %}{% endfor %}{% endfor %}{% endfor %}
     {% if used %}
     <details class="menu-more filter-drop">
       <summary class="btn">Actions <span class="drop-count" id="act-count"></span>{{ icons.icon('chevron', 14) }}</summary>
@@ -78,7 +78,7 @@
         <div class="chips stacked" id="action-chips">
           {% for a in (actions|list + ['move', 'delete'] + used|list)|unique if a in used %}
           <label class="chip-toggle" title="{{ a }}">
-            <input type="checkbox" value="{{ a }}"> {{ icons.action_icon(a, 16) }} <span class="grow">{{ actions[a].label if a in actions and actions[a].label else a }}</span> <span class="muted">{{ used[a] }}</span></label>
+            <input type="checkbox" value="{{ a }}"> {{ icons.action_icon(a, 16) }} <span class="grow">{{ 'Only file (no action)' if a == 'move' else (actions[a].label if a in actions and actions[a].label else a) }}</span> <span class="muted">{{ used[a] }}</span></label>
           {% endfor %}
         </div>
         <div class="drop-foot small" title="Several actions ticked: a rule must have one of them (any) or all of them (all)">
@@ -124,13 +124,14 @@
       {% if not s.get('total') %}{% set _ = stag.append('never') %}{% endif %}
       {% if s.get('failed') %}{% set _ = stag.append('failing') %}{% endif %}
       {% set when = describe_time(e.days, e.time_from, e.time_to) %}
-      {% set search = [e.name, e.senders|join(' '), e.keywords|join(' '), e.actions|join(' '), e.target_folder,
+      {% set acts = e.actions or ['move'] %}{# no action: the mail is only filed – shown and filtered as "move" #}
+      {% set search = [e.name, e.senders|join(' '), e.keywords|join(' '), acts|join(' '), e.target_folder,
                        e.error_folder, e.send_mail_recipients|join(' '), e.forward_recipients|join(' '), e.send_mail_subject, e.teams_subject, e.teams_webhook, e.webhook_url, e.messagerouter_recipients|join(' '), e.priority|string,
                        'newsletter' if e.newsletter_only else '', 'mark as read' if e.mark_read else '',
                        ('detailed ' ~ (condition_leaves(e.condition)|map(attribute='senders')|map('join', ' ')|join(' ')) ~ ' '
                         ~ (condition_leaves(e.condition)|map(attribute='keywords')|map('join', ' ')|join(' '))) if e.mode == 'detailed' else '']|select|join(' ')|lower %}
       <tr class="rule-row {{ 'inactive' if not e.active }} {{ 'has-error' if probs }}" data-search="{{ search }}"
-          data-state="{{ 'active' if e.active else 'inactive' }}" data-error="{{ '1' if probs else '' }}" data-tags="{{ stag|join(' ') }}" data-actions="{{ e.actions|join(' ') }}">
+          data-state="{{ 'active' if e.active else 'inactive' }}" data-error="{{ '1' if probs else '' }}" data-tags="{{ stag|join(' ') }}" data-actions="{{ acts|join(' ') }}">
         <td class="num fit"><span class="state-dot {{ 'err' if probs else ('ok' if e.active else 'off') }}"
           title="{{ 'has problems' if probs else ('active' if e.active else 'disabled') }}"></span>{{ e.priority }}</td>
         <td class="main">
@@ -157,7 +158,7 @@
             {{ e.keywords|join(', ') }} <span class="muted">({{ e.search_in }})</span></div>{% endif %}
           {% endif %}
         </td>
-        <td class="acts">{% for a in e.actions %}<span class="act-ico {{ 'del' if a == 'delete' }}" title="{{ actions[a].label if a in actions and actions[a].label else a }} ({{ a }})">{{ icons.action_icon(a, 16) }}<span class="sr-only">{{ a }}</span></span>{% endfor %}</td>
+        <td class="acts">{% for a in acts %}<span class="act-ico {{ 'del' if a == 'delete' }}" title="{{ 'Only file – no action' if a == 'move' else (actions[a].label if a in actions and actions[a].label else a) ~ ' (' ~ a ~ ')' }}">{{ icons.action_icon(a, 16) }}<span class="sr-only">{{ a }}</span></span>{% endfor %}</td>
         <td class="small target">{% if 'delete' in e.actions %}🗑 {{ 'delete permanently' if e.delete_mode == 'permanent' else 'Deleted Items' }}{% else %}{{ e.target_folder }}{% if e.mark_read %}<div class="muted" title="marked as read when moved">✓ mark as read</div>{% endif %}
           {% if e.categories %}<div class="muted" title="Outlook categories added when moved">🏷 {{ e.categories|join(', ') }}</div>{% endif %}
           {% if e.flag %}<div class="muted">🚩 {{ 'due in ' ~ e.flag_days ~ ' d' if e.flag == 'due' else 'flagged' }}</div>{% endif %}

@@ -214,6 +214,13 @@ const MR = (() => {
     const keyword = b.dataset.kind === 'keyword';
     let field = insertable(document.activeElement) ? document.activeElement : window.MR_LAST_FIELD;   // focus stays (mousedown)
     const visible = (el) => el && el.isConnected && el.offsetParent !== null;
+    // the bar under an action (4.3.0): into a field of that action – the one used last, else its first text area
+    const panel = b.closest('.action-panel');
+    if (panel && !(field && panel.contains(field))) {
+      const own = [...panel.querySelectorAll('textarea, input')].filter((el) => insertable(el) && visible(el));
+      const pick = own.find((el) => el.tagName === 'TEXTAREA') || own[0];
+      if (pick) { field = pick; field.setSelectionRange(field.value.length, field.value.length); }   // not used yet: at the end
+    }
     if (keyword && !(visible(field) && field.tagName === 'TEXTAREA' && (field.name || field.dataset.field) === 'keywords')) {
       field = [...document.querySelectorAll('textarea[name="keywords"], textarea[data-field="keywords"]')].find(visible) || field;
     }
@@ -310,7 +317,7 @@ const MR = (() => {
       Object.entries(panels).forEach(([key, panel]) => {
         const b = boxes.find((x) => x.value === key);
         const on = !!(b && b.checked);
-        let any = !!(on && panel.querySelector('.action-hint'));   // a fixed hint (move, delete) shows the panel too
+        let any = false;
         if (on) {
           fieldsOf(b).forEach((f) => {
             const el = els[f];
@@ -321,6 +328,8 @@ const MR = (() => {
             const others = (users[f] || []).filter((x) => x !== key);
             note(el, others.length ? `also used by ${others.join(', ')} – one value for all of them` : '');
           });
+          const bar = panel.querySelector(':scope > .ph-bar');            // the placeholder bar: right under the fields
+          if (bar) panel.appendChild(bar);
           if (limits[key]) { panel.appendChild(limits[key]); any = true; }
         }
         panel.classList.toggle('hidden', !any);

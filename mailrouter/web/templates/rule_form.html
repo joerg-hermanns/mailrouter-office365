@@ -2,6 +2,17 @@
 {% import "_icons.html" as icons %}
 {% block title %}{{ 'New rule' if is_new else e.name }}{% endblock %}
 {% block content %}
+{# 4.3.0: the clickable placeholders – one bar under the fields of every switched-on action, so they are always
+   right where they are used. A click inserts into the field of that action that was used last (else its text). #}
+{% macro ph_bar() -%}
+<div class="ph-bar span2 small"><span class="muted">Insert:</span>
+  {% for p in placeholders %}<button type="button" class="rx-chip rx-ins" data-ins="{{ '{' ~ p ~ '}' }}" data-kind="text"
+    title="Insert at the cursor of the last used field of this action">{{ '{' ~ p ~ '}' }}</button>{% endfor %}
+  <span class="hidden" data-rx-list="placeholder"><span class="rx-list"></span></span>
+  <button type="button" class="rx-chip rx-ins ph-wrap" data-wrap data-kind="text"
+    title="Only if it has a value: select a part of the text (e.g. Phone: {customer_phone}) and click – it becomes [[Phone: {customer_phone}]] and is left out completely when a placeholder in it is empty">[[ … ]]</button>
+</div>
+{%- endmacro %}
 <div class="page-head">
   <h1>{{ 'New rule' if is_new else 'Edit rule' }}</h1>
   <a class="btn ghost" href="{{ url_for('rules_list') }}">← Back</a>
@@ -207,7 +218,8 @@
 
   <section class="card" id="actions-card" data-nav="Actions">
     <h2>Actions</h2>
-    <p class="muted small">Several actions run one after the other. Only if <strong>all</strong> succeed does the mail go to the target folder – otherwise to the error folder.</p>
+    <p class="muted small">Several actions run one after the other. Only if <strong>all</strong> succeed does the mail go to the target folder – otherwise to the error folder.
+      <strong>No action</strong> switched on: the mail is only filed (see <em>Then: file the mail</em> below).</p>
     {# 3.30: one card per action – switched on, its settings open right below it #}
     <div class="action-list">
       {% for name, a in actions.items() %}
@@ -219,9 +231,7 @@
           <span class="switch" aria-hidden="true"></span>
         </label>
         <div class="action-panel grid cols2 action-fields hidden" data-panel-for="{{ name }}">
-          {%- if name == 'move' %}<p class="span2 small muted action-hint">No other action – the mail is only filed:
-            target folder, <strong>Mark as read</strong>, categories, flag and importance are set
-            <a href="#folders-card" data-go-step>below ↓</a></p>{% endif -%}
+          {%- if name != 'delete' %}{{ ph_bar() }}{% endif -%}
         </div>
       </div>
       {% endfor %}
@@ -297,16 +307,11 @@
         <select name="delete_mode">{% for k, v in delete_modes.items() %}<option value="{{ k }}" {{ 'selected' if e.delete_mode == k }}>{{ v }}</option>{% endfor %}</select>
         <small>“delete” replaces moving to the target folder and only happens after all other actions have succeeded.</small></label>
     </div>
-    <p class="small muted">Placeholders (click inserts at the cursor of the last used text field):
-      {% for p in placeholders %}<button type="button" class="rx-chip rx-ins" data-ins="{{ '{' ~ p ~ '}' }}" data-kind="text"
-        title="Insert at the cursor of the last used text field">{{ '{' ~ p ~ '}' }}</button> {% endfor %}
-      and <code>{regex-name}</code> for each
-      named group <code>(?P&lt;name&gt;…)</code> of the search regex
-      <span class="hidden" data-rx-list="placeholder">– this rule's search regex: <span class="rx-list"></span></span><br>
-      Maximum length: <code>{body:512}</code> inserts at most 512 characters (a longer text is cut and ends with “…”).<br>
-      Only if it has a value: <button type="button" class="rx-chip rx-ins ph-wrap" data-wrap data-kind="text"
-        title="Only if it has a value: select a part of the text (e.g. Phone: {customer_phone}) and click – it becomes [[Phone: {customer_phone}]] and is left out completely when a placeholder in it is empty">[[ … ]]</button> – <code>[[Order: {regex-order}]]</code> shows the part only if every placeholder
-      in it has a value; otherwise it is left out completely (on a line of its own with the line).</p>
+    <p class="small muted">Placeholders: the bar <strong>Insert</strong> under each action inserts them at the cursor;
+      <code>{regex-name}</code> stands for each named group <code>(?P&lt;name&gt;…)</code> of the search regex.
+      Maximum length: <code>{body:512}</code> inserts at most 512 characters (a longer text is cut and ends with “…”).
+      <code>[[Order: {regex-order}]]</code> shows the part only if every placeholder in it has a value; otherwise it is
+      left out completely (on a line of its own with the line).</p>
 
     {# 4.2.0: the former step "Folders" – what happens after the actions belongs to them #}
     <div class="then-block" id="folders-card">
