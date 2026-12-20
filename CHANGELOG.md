@@ -2,6 +2,11 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 4.8.1 – 2026-12-20
+- Fix: lists (e.g. Deduplicate) showed a horizontal scrollbar under every mailbox, because the row icons were allowed
+  to wrap and their column then got only its minimum width. The icons now stay in one row; only in narrow windows
+  (up to 1280 px) they wrap to two rows.
+
 ## 4.8.0 – 2026-12-20
 - All lists: the actions of a row are small **icon buttons** at the end of the row instead of a **⋯** menu (edit,
   enable/disable, run now, preview, duplicate, send now, process again, test, delete); the tooltip says what each one
