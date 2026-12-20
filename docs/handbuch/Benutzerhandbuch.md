@@ -173,7 +173,7 @@ Hier legst du fest, **was mit der Mail passiert**. Jede Aktion ist eine Karte mi
 
 | Aktion | Wirkung |
 |---|---|
-| **move** | Mail nur in den Zielordner verschieben. Zielordner, *Mark as read*, Kategorien, Markierung und Wichtigkeit stellst du im Schritt **Folders** ein; der Link unter der Aktion führt dorthin |
+| **move** | keine weitere Aktion – die Mail wird nur abgelegt (siehe *Then: file the mail* unten) |
 | **forward** | Mail mit Anhängen weiterleiten, dein Text steht oben |
 | **send_mail** | eine neue Mail schicken, z. B. eine Info an das Team |
 | **reply** | dem Absender antworten (nicht bei automatischen Mails wie Abwesenheitsnotizen, Unzustellbarkeitsberichten, Newslettern, Verteilerlisten oder „noreply“-Absendern) |
@@ -208,20 +208,24 @@ Gut zu wissen:
 - Suchmuster mit `re:` und verschachtelten Wiederholungen wie `(a+)+` lehnt MailRouter beim Speichern ab. Solche Muster können die Verarbeitung aller Postfächer minutenlang blockieren.
 - Nur Administratoren dürfen Webhooks oder Teams-Kanäle mit Adressen im eigenen Netz verwenden.
 
-### Schritt 5: Folders
+#### Then: file the mail
+
+Unten im Schritt **Actions** legst du fest, was **nach** den Aktionen mit der Mail geschieht. Das gilt für jede Aktion, nicht nur für **move**: Haben alle Aktionen geklappt, kommt die Mail in den Zielordner.
+
+![Then: file the mail – Zielordner, Mark as read und Fehlerordner](img/07b-regel-ablegen.jpg)
 
 - **Target folder on success:** wohin die Mail nach erfolgreicher Verarbeitung kommt. Über *New folder …* gibst du einen neuen Ordner ein (Unterordner mit `/`, z. B. `Inbox/Done/Invoices`). Er wird beim ersten Treffer angelegt.
 - **Mark as read when moving:** Mail beim Verschieben als gelesen markieren.
 - **Categories, flag and importance** (aufklappen): Outlook-Kategorien hinzufügen, eine Kennzeichnung oder eine Wichtigkeit setzen.
 - **Error folder:** wohin die Mail kommt, wenn eine Aktion scheitert. Leer = Standard-Fehlerordner aus den Einstellungen.
 
-Fehlt ein Ordner, den du in Outlook angelegt hast, in der Liste, klicke auf **↻ Reload folders**.
+Ist **delete** eingeschaltet, gibt es keinen Zielordner – die Mail wird stattdessen gelöscht. Fehlt ein Ordner, den du in Outlook angelegt hast, in der Liste, klicke auf **↻ Reload folders**.
 
-### Schritt 6: Advanced
+### Schritt 5: Advanced
 
 Zusätzliche Parameter als JSON (**Extra JSON**), z. B. eine Kopie an eine weitere Adresse: `{"cc": ["chef@firma.de"]}`. Meist bleibt das Feld leer. Einen Suchausdruck, einen eigenen Executor-Befehl oder einen Absender (`from`) außerhalb deiner Postfächer dürfen hier nur Administratoren eintragen.
 
-### Schritt 7: History
+### Schritt 6: History
 
 Hier siehst du jede Änderung an dieser Regel. Zeigst du auf ein geändertes Feld, siehst du *alt → neu*.
 

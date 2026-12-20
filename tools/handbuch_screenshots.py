@@ -281,7 +281,7 @@ def run(base: str, user: str, password: str, data: Path, only: set[str]) -> None
               f.body.value = 'Please find attached our invoice.'; f.querySelector('button.primary').click(); })()""")
             b.settle(1.0)
             b.shot("08-testmail", "#test-dialog", pad=4)
-        if any(want(n) for n in ("05-regel-allgemein", "06-regel-bedingung", "07-regel-aktionen")):
+        if any(want(n) for n in ("05-regel-allgemein", "06-regel-bedingung", "07-regel-aktionen", "07b-regel-ablegen")):
             b.go(f"{base}/rules")
             b.go(href(b, "Supplier invoices"))
             for name, label in (("05-regel-allgemein", "General"), ("06-regel-bedingung", "Condition"),
@@ -289,6 +289,10 @@ def run(base: str, user: str, password: str, data: Path, only: set[str]) -> None
                 if want(name):
                     step(b, label)
                     b.shot(name, "main", pad=-2)
+            if want("07b-regel-ablegen"):
+                step(b, "Actions")
+                b.js("document.querySelectorAll('.sticky-bar').forEach(e => e.style.visibility = 'hidden')")
+                b.shot("07b-regel-ablegen", "#folders-card", pad=12)        # the save bar would cover its end
         if want("09-verarbeitete-mails"):
             b.go(f"{base}/messages")
             b.shot("09-verarbeitete-mails", "main", pad=-2)

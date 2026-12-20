@@ -337,6 +337,7 @@ fieldset.plain { display: contents; border: 0; margin: 0; padding: 0; min-width:
 [data-nav] { scroll-margin-top: 76px; }
 .card > h2:first-child, .card > .section-head:first-child { margin-top: 0; }
 .card h2 { font-size: 16px; }
+.then-block { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); }   /* rule form: "Then: file the mail" */
 
 /* stacked fields inside a card: a little air between them */
 .stack { display: flex; flex-direction: column; gap: 14px; }

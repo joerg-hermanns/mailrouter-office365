@@ -2,6 +2,13 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 4.2.0 – 2026-12-20
+- Rule form: the step **Folders** is gone – its settings (target folder, *Mark as read*, categories, flag, importance,
+  error folder) are now the block **Then: file the mail** at the end of the step **Actions**, because they belong to
+  every action, not only to *move*. The form has one step less; the step summary of *Actions* shows the actions and
+  the target folder. The note under *move* links to the block.
+- User guide: section *Then: file the mail* with a new screenshot, steps renumbered.
+
 ## 4.1.1 – 2026-12-20
 - Rule form: the action **move** now shows where its settings are – target folder, *Mark as read*, categories, flag
   and importance are in the step **Folders**; the link jumps there.

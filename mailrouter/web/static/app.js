@@ -1286,8 +1286,11 @@ const MR = (() => {
       'condition-card': () => (form.querySelector('[name=mode]:checked') || {}).value === 'detailed'
         ? 'detailed (AND / OR)' : `${plural(lines('[name=senders]'), 'sender')} · ${plural(lines('[name=keywords]'), 'keyword')}`,
       'regex-card': () => { const r = form.querySelector('#regex-choice'); return r && r.value ? r.selectedOptions[0].textContent.trim() : 'none'; },
-      'actions-card': () => { const a = [...form.querySelectorAll('input[name=actions]:checked')].map((x) => x.value); return a.length ? a.join(', ') : 'only move'; },
-      'folders-card': () => (form.querySelector('input[name=actions][value=delete]:checked') ? 'delete the mail' : val('[name=target_folder]') || 'no target folder yet'),
+      'actions-card': () => {
+        const a = [...form.querySelectorAll('input[name=actions]:checked')].map((x) => x.value).filter((x) => x !== 'delete' && x !== 'move');
+        const end = form.querySelector('input[name=actions][value=delete]:checked') ? 'delete' : `→ ${val('[name=target_folder]') || 'no target folder yet'}`;
+        return [...a, end].join(', ');
+      },
       advanced: () => (val('[name=extra]') ? 'Extra JSON set' : 'nothing set'),
       history: () => { const c = document.querySelector('#history .group-count'); return c ? c.textContent.trim() : ''; },
       // reminder form
@@ -1361,14 +1364,17 @@ const MR = (() => {
         if (i >= 0 && !all && i !== cur) { jumped = true; go(i, false); setTimeout(() => { jumped = false; }, 0); }
       }, true);
     }
-    // links to another step, e.g. the "move" panel → Folders (<a href="#folders-card" data-go-step>)
+    // links to a part of the form (<a href="#id" data-go-step>), e.g. the "move" panel → "Then: file the mail":
+    // open the step that contains it, then scroll to it
     layout.addEventListener('click', (ev) => {
       const a = ev.target.closest && ev.target.closest('a[data-go-step]');
       if (!a) return;
-      const i = steps.findIndex((el) => `#${el.id}` === a.getAttribute('href'));
+      const target = document.getElementById(a.getAttribute('href').slice(1));
+      const i = target ? steps.findIndex((el) => el.contains(target)) : -1;
       if (i < 0) return;
       ev.preventDefault();
-      go(i, true);
+      if (i !== cur) go(i, false);
+      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
     setTimeout(refresh, 600);                                  // folder pickers & co. fill their fields after loading
     go(cur, false);

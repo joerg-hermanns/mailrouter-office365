@@ -219,8 +219,9 @@
           <span class="switch" aria-hidden="true"></span>
         </label>
         <div class="action-panel grid cols2 action-fields hidden" data-panel-for="{{ name }}">
-          {%- if name == 'move' %}<p class="span2 small muted action-hint">Target folder, <strong>Mark as read</strong>,
-            categories, flag and importance are set in the step <a href="#folders-card" data-go-step>Folders ›</a></p>{% endif -%}
+          {%- if name == 'move' %}<p class="span2 small muted action-hint">No other action – the mail is only filed:
+            target folder, <strong>Mark as read</strong>, categories, flag and importance are set
+            <a href="#folders-card" data-go-step>below ↓</a></p>{% endif -%}
         </div>
       </div>
       {% endfor %}
@@ -306,11 +307,11 @@
       Only if it has a value: <button type="button" class="rx-chip rx-ins ph-wrap" data-wrap data-kind="text"
         title="Only if it has a value: select a part of the text (e.g. Phone: {customer_phone}) and click – it becomes [[Phone: {customer_phone}]] and is left out completely when a placeholder in it is empty">[[ … ]]</button> – <code>[[Order: {regex-order}]]</code> shows the part only if every placeholder
       in it has a value; otherwise it is left out completely (on a line of its own with the line).</p>
-  </section>
 
-  <section class="card" id="folders-card" data-nav="Folders">
+    {# 4.2.0: the former step "Folders" – what happens after the actions belongs to them #}
+    <div class="then-block" id="folders-card">
     <div class="section-head">
-      <h2>Folders</h2>
+      <h2>Then: file the mail <span class="muted small">– after all actions succeeded</span></h2>
       <button type="button" class="btn small ghost" id="reload-folders" title="Read the folders of this mailbox again, e.g. after creating a new folder in Outlook">↻ Reload folders</button>
     </div>
     <div class="stack">
@@ -350,6 +351,7 @@
         <input type="hidden" name="error_folder" value="{{ e.error_folder }}">
         <small class="fp-status muted"></small>
       </div>
+    </div>
     </div>
   </section>
 
