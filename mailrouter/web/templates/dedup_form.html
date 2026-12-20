@@ -48,6 +48,10 @@
           is set under Settings → Processing). Created if it does not exist yet.</small>
       </div>
     </div>
+    <label class="check mt"><input type="checkbox" name="subfolders" {{ 'checked' if e.subfolders }}> include all subfolders</label>
+    <small class="muted">Every folder below the folder to check is deduplicated as well – each folder on its own, mails
+      of different folders are never compared. The duplicates of all of them go to the folder under “Move duplicates to”. That folder
+      itself (and anything below it) is never checked, also when it lies inside the folder to check.</small>
   </section>
 
   <section class="card">

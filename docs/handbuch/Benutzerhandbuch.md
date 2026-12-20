@@ -358,6 +358,7 @@ MailRouter vergleicht nur Mails **vom selben Absender**. Vor dem Vergleich blend
 | **Keep the newest** | wie viele der neuesten Mails jeder Gruppe im Ordner bleiben |
 | **Look at the last** | nur Mails der letzten *N* Tage werden verglichen |
 | **Run every** | alle wie viele Minuten der Eintrag läuft |
+| **include all subfolders** | Jeder Ordner unterhalb des geprüften Ordners wird ebenfalls aufgeräumt, jeder für sich: Mails aus verschiedenen Ordnern werden nie miteinander verglichen. Die Duplikate aus allen Ordnern landen im Ordner unter **Move duplicates to**. Dieser Ordner selbst und alles darunter wird nie geprüft, auch wenn er unterhalb des geprüften Ordners liegt. |
 | **active** | Haken weg = läuft nicht automatisch |
 
 **Vorgaben für neue Einträge** (nur Administratoren): Unter **Settings → Processing → Deduplicate – defaults for new entries** stellst du ein, womit neue Einträge starten:

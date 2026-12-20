@@ -2,6 +2,14 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 4.7.0 – 2026-12-20
+- Deduplicate: new checkbox **include all subfolders** – every folder below the folder to check is deduplicated as
+  well, each folder on its own. The duplicates of all of them go to the one target folder; that folder (and anything
+  below it) is never checked itself, also when it lies inside the folder to check. The list shows *+ subfolders*,
+  the preview names the folder of every group, the result says in how many folders it looked.
+- Graph: `list_subfolders()` – all folders below a folder with their relative paths.
+- User guide, README and tests updated.
+
 ## 4.6.0 – 2026-12-20
 - Deduplicate form: choosing another **folder to check** sets **move duplicates to** to `<folder>/Duplicates`
   (can still be changed afterwards).

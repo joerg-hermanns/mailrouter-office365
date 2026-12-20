@@ -39,6 +39,7 @@
     <tr class="rule-row {{ 'inactive' if not e.active }} {{ 'has-error' if probs }}">
       <td class="num fit">{{ e.no if e.no is not none else '–' }}</td>
       <td class="main">{% if grp.editable %}<a href="{{ url_for('dedup_edit', entry_id=e.id) }}"><strong>{{ e.folder }}</strong></a>{% else %}<strong>{{ e.folder }}</strong>{% endif %}
+        {% if e.subfolders %}<span class="tag">+ subfolders</span>{% endif %}
         {% if not e.active %}<span class="pill muted">disabled</span>{% endif %}
         <div class="muted small">→ {{ e.target }}</div>
         {% if probs %}<div class="err-text small">⚠ {{ probs|join('; ') }}</div>{% endif %}</td>

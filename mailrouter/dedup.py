@@ -9,7 +9,11 @@ The entries are kept in dedup.json next to the rules file:
 
     {"version": 1, "entries": [
         {"id": "…", "no": 10, "mailbox": "box@x.de", "folder": "Inbox", "similarity": 90, "keep": 1,
-         "target": "Inbox/Duplicates", "days": 7, "interval": 15, "active": true}]}
+         "target": "Inbox/Duplicates", "days": 7, "interval": 15, "subfolders": false, "active": true}]}
+
+With "subfolders" every folder below `folder` is deduplicated as well, each on its own (mails of different folders
+are never grouped); the duplicates of all of them go to `target`, which is itself never checked (nor anything below
+it) when it lies inside `folder`.
 
 Similarity (0–100 %)
 --------------------
@@ -78,7 +82,7 @@ def new_entry(defaults: dict | None = None) -> dict:
     d = defaults or builtin_defaults()
     return {"id": uuid.uuid4().hex[:12], "no": None, "mailbox": "", "folder": "Inbox",
             "similarity": d["similarity"], "keep": d["keep"], "target": f"Inbox/{d['subfolder']}",
-            "days": d["days"], "interval": INTERVAL_DEFAULT, "active": True}
+            "days": d["days"], "interval": INTERVAL_DEFAULT, "subfolders": False, "active": True}
 
 
 # ------------------------------------------------------- defaults (settings)
@@ -158,6 +162,7 @@ def normalize_entry(raw: dict) -> dict:
     e["keep"] = _int(raw.get("keep"), KEEP_DEFAULT)
     e["days"] = _int(raw.get("days"), DAYS_DEFAULT)
     e["interval"] = _int(raw.get("interval"), INTERVAL_DEFAULT)
+    e["subfolders"] = _bool(raw.get("subfolders", False))
     e["active"] = _bool(raw.get("active", True))
     return e
 
@@ -293,6 +298,7 @@ class Group:
     the newest mail of the group)."""
     sender: str
     subject: str
+    folder: str = ""               # path of the folder the group is in (option subfolders: each folder on its own)
     kept: list[dict] = field(default_factory=list)
     moved: list[dict] = field(default_factory=list)
 
@@ -340,6 +346,7 @@ class EntryResult:
     moved: int = 0
     failed: int = 0
     skipped: int = 0               # mails left alone because their rule actions are still pending
+    folders: int = 1               # folders checked (more than 1 with the option subfolders)
     more: bool = False             # MAX_MAILS reached – only the newest mails were compared
     error: str | None = None
     errors: list[str] = field(default_factory=list)
@@ -355,8 +362,10 @@ class EntryResult:
         else:
             s = f"{self.moved} of {self.read} mail(s) moved ({self.groups} group(s))" + \
                 (f", {self.failed} failed" if self.failed else "")
+        if self.folders > 1:
+            s += f" in {self.folders} folders"
         if self.more:
-            s += f" – only the newest {MAX_MAILS} compared"
+            s += f" – only the newest {MAX_MAILS} per folder compared"
         return s
 
 
@@ -483,6 +492,25 @@ class Deduplicator:
             self._remember(run)
         return run
 
+    def _folders(self, g, e: dict) -> list[tuple[str, str]]:
+        """(id, path) of the folders an entry checks: the folder itself and – option subfolders – every folder below
+        it, except the target folder and the folders below the target (if it lies inside the checked folder)."""
+        root = g.resolve_folder(e["folder"], create=False)
+        folders = [(root, e["folder"])]
+        if not e.get("subfolders"):
+            return folders
+        try:
+            target_id = g.resolve_folder(e["target"], create=False)
+        except Exception:                      # not created yet -> nothing to leave out
+            target_id = None
+        subs = g.list_subfolders(root)
+        skip = next((p for fid, p in subs if fid == target_id), None)
+        for fid, rel in subs:
+            if skip is not None and (rel == skip or rel.startswith(skip + "/")):
+                continue
+            folders.append((fid, f"{e['folder']}/{rel}"))
+        return folders
+
     def _read(self, g, folder_id: str, since: str, res: EntryResult) -> list[Mail]:
         mails = []
         for m in g.list_messages_since(folder_id, since):
@@ -506,11 +534,17 @@ class Deduplicator:
             return res
         g = self.graph.for_mailbox(e["mailbox"])
         try:
-            folder_id = g.resolve_folder(e["folder"], create=False)
             since = _iso(datetime.now(timezone.utc) - timedelta(days=e["days"]))
-            mails = self._read(g, folder_id, since, res)
-            res.read = len(mails)
-            groups = group_mails(mails, threshold, e["keep"])
+            groups: list[Group] = []
+            folders = self._folders(g, e)
+            res.folders = len(folders)
+            for folder_id, path in folders:
+                mails = self._read(g, folder_id, since, res)
+                res.read += len(mails)
+                for grp in group_mails(mails, threshold, e["keep"]):   # every folder on its own
+                    grp.folder = path
+                    groups.append(grp)
+            groups.sort(key=lambda grp: grp.size, reverse=True)
             res.groups = len(groups)
             ids = [m["id"] for grp in groups for m in grp.moved]
             res.found = len(ids)

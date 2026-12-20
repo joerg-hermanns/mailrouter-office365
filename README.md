@@ -603,6 +603,9 @@ created if missing). Nothing is deleted and the read state is not touched – re
 - **Per entry:** folder, target folder, similarity, how many of the newest mails of a group stay (*Keep the newest*,
   default 1), time window (only mails received in the last *N* days, default 7) and an **interval** in minutes
   (default 15). At most 2,000 mails (the newest) are compared per entry and run.
+- **Include all subfolders** (checkbox): every folder below the folder to check is deduplicated as well, each on
+  its own (mails of different folders are never grouped). The duplicates of all of them go to the one target folder,
+  which itself (and anything below it) is never checked, also when it lies inside the folder to check.
 - **Target follows the folder:** choosing another *folder to check* in the form sets the target to
   `<folder>/Duplicates`; it can still be changed.
 - **Defaults** for new entries (administrators, *Settings → Processing → Deduplicate – defaults for new entries*): name

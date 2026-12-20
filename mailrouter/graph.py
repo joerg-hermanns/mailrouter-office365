@@ -573,6 +573,22 @@ class GraphClient:
         walk(folder_id, 1)
         return ids
 
+    def list_subfolders(self, folder_id: str, max_depth: int = 50) -> list[tuple[str, str]]:
+        """All folders below folder_id (any depth) as (id, path relative to folder_id), parents before children –
+        e.g. [("…", "Tickets"), ("…", "Tickets/Closed")]. Used by the deduplicator (option subfolders)."""
+        out: list[tuple[str, str]] = []
+
+        def walk(fid: str, prefix: str, depth: int) -> None:
+            for f in self._paged(f"{self._user}/mailFolders/{fid}/childFolders",
+                                 params={"$select": "id,displayName,childFolderCount", "$top": "100"}):
+                path = f"{prefix}/{f['displayName']}" if prefix else f["displayName"]
+                out.append((f["id"], path))
+                if f.get("childFolderCount") and depth < max_depth:
+                    walk(f["id"], path, depth + 1)
+
+        walk(folder_id, "", 1)
+        return out
+
     def list_messages_before(self, folder_id: str, before_iso: str) -> Iterator[dict]:
         """Mails of one folder received before the given time, oldest first."""
         params = {"$select": "id,receivedDateTime", "$filter": f"receivedDateTime lt {before_iso}",

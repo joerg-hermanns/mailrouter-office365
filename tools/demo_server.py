@@ -84,6 +84,12 @@ class DemoGraph:
             for srv, h in (("A", 5), ("B", 6), ("A", 9)):
                 self._add("alerts@nas-example.com", "NAS Monitor", f"CRITICAL: Server {srv} down",
                           f"Ping timeout for server {srv} since 3 minutes.", "focused", now - timedelta(hours=h))
+            # 4.7: repeated mails in a subfolder (option "include all subfolders") – already filed by a rule
+            for i in range(4):
+                t = now - timedelta(hours=1 + i * 3)
+                mid = self._add("monitoring@your-company.com", "Monitoring", f"Certificate expires in {30 - i} days",
+                                f"The certificate of portal.example expires on {t:%Y-%m-%d}.", "focused", t)
+                self.folder[mid] = "Inbox/Done/Monitoring"
 
     def secret_expiry(self, client_id, client_secret):
         """Dashboard (3.22): the demo secret expires in 21 days – shows the warning banner."""
@@ -191,6 +197,14 @@ class DemoGraph:
         return len(ids), []
 
     # deduplicator (4.4)
+    def list_subfolders(self, folder_id, max_depth=50):
+        out = []
+        for p in self.list_folder_paths():
+            real = self.resolve_folder(p)
+            if real.lower().startswith(folder_id.lower() + "/"):
+                out.append((real, real[len(folder_id) + 1:]))
+        return out
+
     def list_messages_since(self, folder_id, since_iso):
         ids = [i for i, f in self.folder.items() if f == folder_id and self.msgs[i]["receivedDateTime"] >= since_iso]
         return sorted((self.msgs[i] for i in ids), key=lambda m: m["receivedDateTime"], reverse=True)

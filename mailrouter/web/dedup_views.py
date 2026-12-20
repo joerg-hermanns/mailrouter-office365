@@ -99,6 +99,7 @@ def register(app, h: SimpleNamespace) -> None:
                                     "mailbox": f.get("mailbox"), "folder": f.get("folder"),
                                     "target": f.get("target"), "similarity": f.get("similarity"),
                                     "keep": f.get("keep"), "days": f.get("days"), "interval": f.get("interval"),
+                                    "subfolders": f.get("subfolders") == "on",
                                     "active": f.get("active") == "on"})
             problems = dd.validate_entry(e, h.mailbox_addresses())
             if e["mailbox"] and not h.can_edit(e["mailbox"]):
@@ -117,8 +118,9 @@ def register(app, h: SimpleNamespace) -> None:
             else:
                 data["entries"].append(e)
             dd.save(path, data)
-        log.info("[%s] Deduplication %s by %s: '%s' -> '%s', %d %%, keep %d, %d days, every %d min%s", e["mailbox"],
-                 "changed" if existing else "added", h.current_user()["username"], e["folder"], e["target"],
+        log.info("[%s] Deduplication %s by %s: '%s'%s -> '%s', %d %%, keep %d, %d days, every %d min%s", e["mailbox"],
+                 "changed" if existing else "added", h.current_user()["username"], e["folder"],
+                 " with subfolders" if e["subfolders"] else "", e["target"],
                  e["similarity"], e["keep"], e["days"], e["interval"], "" if e["active"] else " (disabled)")
         flash(f"Deduplication for “{e['folder']}” saved. Use “Preview” to see which mails it would move.", "ok")
         return redirect(url_for("dedup_page") + f"#group-{e['mailbox']}")

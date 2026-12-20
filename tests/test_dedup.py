@@ -366,3 +366,86 @@ def test_web_defaults_in_settings_and_form(app):
     assert "changed" in c.get("/settings").get_data(as_text=True)
     c.post("/settings/dedup-defaults", data={"_csrf": c.csrf, "action": "reset"})
     assert 'data-subfolder="Duplicates"' in c.get("/dedup/new?mailbox=a@x.de").get_data(as_text=True)
+
+
+# ------------------------------------------------------------ 4.7: subfolders
+class TreeGraph:
+    """Inbox with subfolders A, A/B and the target Dup (inside Inbox) with Dup/Old; mails per folder id."""
+
+    def __init__(self):
+        self.ids = {"inbox": "I", "inbox/dup": "D", "elsewhere": "E"}
+        self.subs = [("A", "A"), ("AB", "A/B"), ("D", "Dup"), ("DO", "Dup/Old")]
+        mk = lambda p, n: [gmail(f"{p}{i}", f"Job {i} failed", f"at {i}:00", i) for i in range(1, n + 1)]
+        self.mails = {"I": mk("i", 2), "A": mk("a", 3), "AB": mk("b", 1), "D": mk("d", 4), "DO": mk("o", 4),
+                      "E": []}
+        self.moved, self.created = [], []
+
+    def for_mailbox(self, m):
+        return self
+
+    def resolve_folder(self, path, create=False):
+        key = path.lower()
+        if key not in self.ids:
+            if not create:
+                raise GraphError(f"folder '{path}' not found")
+            self.created.append(path)
+            self.ids[key] = "NEW"
+        return self.ids[key]
+
+    def list_subfolders(self, fid, max_depth=50):
+        return list(self.subs) if fid == "I" else []
+
+    def list_messages_since(self, fid, since):
+        return iter(sorted(self.mails[fid], key=lambda m: m["receivedDateTime"], reverse=True))
+
+    def move_messages(self, ids, dest):
+        self.moved += [(i, dest) for i in ids]
+        return len(ids), []
+
+
+def test_subfolders_each_on_its_own_and_target_left_out(tmp_path):
+    g, store = TreeGraph(), st.StateStore(tmp_path / "s.db")
+    d = dd.Deduplicator(g, store, tmp_path / dd.FILE_NAME, ["box@x.de"])
+    e = entry(folder="Inbox", target="Inbox/Dup", subfolders=True)
+    r = d.run([e]).results[0]
+    # Inbox keeps i1, A keeps a1, A/B has one mail only; Dup and Dup/Old (the target) are not checked
+    assert sorted(i for i, _ in g.moved) == ["a2", "a3", "i2"] and {t for _, t in g.moved} == {"D"}
+    assert r.folders == 3 and r.read == 6 and r.groups == 2 and "in 3 folders" in r.summary(False)
+    prev = d.run([e], dry_run=True).results[0]
+    assert {grp["folder"] for grp in prev.details} == {"Inbox", "Inbox/A"}
+
+    # without the option only the folder itself
+    g2 = TreeGraph()
+    r2 = dd.Deduplicator(g2, store, tmp_path / dd.FILE_NAME, ["box@x.de"]).run([entry(target="Inbox/Dup")]).results[0]
+    assert r2.folders == 1 and [i for i, _ in g2.moved] == ["i2"]
+
+    # target outside the checked folder / not created yet: all subfolders are checked, the target is created
+    g3 = TreeGraph()
+    r3 = dd.Deduplicator(g3, store, tmp_path / dd.FILE_NAME, ["box@x.de"]).run(
+        [entry(target="Archive/Dups", subfolders=True)]).results[0]
+    assert r3.folders == 5 and g3.created == ["Archive/Dups"]
+
+
+def test_web_subfolders_checkbox(app):
+    c = login(app, "admin", "secret")
+    c.post("/dedup/new", data=form(c, subfolders="on"))
+    e = dd.load(app.config["PATH"])["entries"][0]
+    assert e["subfolders"] is True
+    assert "+ subfolders" in c.get("/dedup").get_data(as_text=True)
+    assert 'name="subfolders" checked' in c.get(f"/dedup/{e['id']}").get_data(as_text=True)
+    c.post(f"/dedup/{e['id']}", data=form(c))
+    assert dd.load(app.config["PATH"])["entries"][0]["subfolders"] is False
+
+
+def test_list_subfolders_paths():
+    class G(GraphClient):
+        def __init__(self):
+            self.mailbox = "b@x.de"
+
+        def _paged(self, url, params=None):
+            tree = {"R": [{"id": "A", "displayName": "A", "childFolderCount": 1},
+                          {"id": "C", "displayName": "C", "childFolderCount": 0}],
+                    "A": [{"id": "B", "displayName": "B", "childFolderCount": 0}]}
+            return iter(tree[url.split("/mailFolders/")[1].split("/")[0]])
+
+    assert G().list_subfolders("R") == [("A", "A"), ("B", "A/B"), ("C", "C")]

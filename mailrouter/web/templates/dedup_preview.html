@@ -5,7 +5,7 @@
   <h1>Preview: {{ e.folder }}</h1>
   <a class="btn ghost" href="{{ url_for('dedup_page') }}#group-{{ e.mailbox }}">← Back</a>
 </div>
-<p class="muted">{{ e.mailbox }} · mails of the last {{ e.days }} day(s) · keeps the newest {{ e.keep }} of each group ·
+<p class="muted">{{ e.mailbox }}{% if e.subfolders %} · with all subfolders (each on its own){% endif %} · mails of the last {{ e.days }} day(s) · keeps the newest {{ e.keep }} of each group ·
   moves the others to <strong>{{ e.target }}</strong>. This page only reads – nothing is moved.</p>
 
 <div class="card actions">
@@ -32,7 +32,7 @@
 </div>
 {% for g in result.details %}
 <section class="card flush">
-  <div class="group-head"><h2>{{ g.subject or '(no subject)' }} <span class="muted group-count">{{ g.size }} mails · {{ g.sender or '(no sender)' }}</span></h2></div>
+  <div class="group-head"><h2>{{ g.subject or '(no subject)' }} <span class="muted group-count">{{ g.size }} mails · {{ g.sender or '(no sender)' }}{% if e.subfolders %} · in {{ g.folder }}{% endif %}</span></h2></div>
   <table class="table compact">
     <thead><tr><th class="fit">Received</th><th>Subject</th><th class="fit">Similarity</th><th class="fit"></th></tr></thead>
     <tbody>
