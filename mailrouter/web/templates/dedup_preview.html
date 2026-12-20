@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Preview · Deduplicate {{ e.folder }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Preview: {{ e.folder }}</h1>
+  <a class="btn ghost" href="{{ url_for('dedup_page') }}#group-{{ e.mailbox }}">← Back</a>
+</div>
+<p class="muted">{{ e.mailbox }} · mails of the last {{ e.days }} day(s) · keeps the newest {{ e.keep }} of each group ·
+  moves the others to <strong>{{ e.target }}</strong>. This page only reads – nothing is moved.</p>
+
+<div class="card actions">
+  <form method="get" class="actions">
+    <span>Try similarity</span>
+    <span class="inline-field"><input type="number" name="similarity" min="{{ dd.SIMILARITY_MIN }}" max="{{ dd.SIMILARITY_MAX }}" value="{{ similarity }}" class="inline-num" aria-label="Similarity in percent"> %</span>
+    <button class="btn">Show</button>
+    <span class="muted small">saved: {{ e.similarity }} %</span>
+  </form>
+  {% if tried and similarity != e.similarity and editable %}
+  <form method="post" action="{{ url_for('dedup_op', entry_id=e.id, op='similarity') }}">
+    <input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="similarity" value="{{ similarity }}">
+    <button class="btn primary">Use {{ similarity }} % for this entry</button>
+  </form>
+  {% endif %}
+</div>
+
+{% if error %}<div class="flash err">{{ error }}</div>{% endif %}
+
+{% if result and not result.error %}
+<div class="card">
+  <p><strong>{{ result.summary(true) }}</strong>{% if result.skipped %} <span class="muted">· {{ result.skipped }} mail(s) left alone – the rules have not finished them yet</span>{% endif %}</p>
+  {% if result.groups > result.details|length %}<p class="muted small">Showing the {{ result.details|length }} biggest of {{ result.groups }} groups.</p>{% endif %}
+</div>
+{% for g in result.details %}
+<section class="card flush">
+  <div class="group-head"><h2>{{ g.subject or '(no subject)' }} <span class="muted group-count">{{ g.size }} mails · {{ g.sender or '(no sender)' }}</span></h2></div>
+  <table class="table compact">
+    <thead><tr><th class="fit">Received</th><th>Subject</th><th class="fit">Similarity</th><th class="fit"></th></tr></thead>
+    <tbody>
+    {% for m in g.kept %}<tr><td class="fit small">{{ m.received|dt }}</td><td>{{ m.subject }}</td><td class="fit">–</td><td class="fit"><span class="pill ok">stays</span></td></tr>{% endfor %}
+    {% for m in g.moved %}<tr class="inactive"><td class="fit small">{{ m.received|dt }}</td><td>{{ m.subject }}</td><td class="fit">{{ m.similarity|round|int }} %</td><td class="fit"><span class="pill muted">→ {{ e.target }}</span></td></tr>{% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endfor %}
+{% endif %}
+{% endblock %}

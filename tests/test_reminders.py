@@ -602,7 +602,7 @@ def test_menu_structure_per_role(app):
     nav = re.search(r"<nav>(.*?)</nav>", admin.get("/reminders").get_data(as_text=True), re.S).group(1)
     labels = re.findall(r'>([A-Z][A-Za-z -]+?)</(?:a|div)>', nav)
     assert labels == ["Dashboard", "Mail-Rules", "Rules", "Processed mails", "Inbox check", "Regex library", "Clean-up",
-                      "Mail-Reminders", "Reminders", "Templates", "Customers", "Mail recipients", "App-Settings",
+                      "Deduplicate", "Mail-Reminders", "Reminders", "Templates", "Customers", "Mail recipients", "App-Settings",
                       "Settings", "Logs", "Users", "Access", "Executors"]
     # the group of the current page is highlighted
     nav = re.search(r"<nav>(.*?)</nav>", admin.get("/messages").get_data(as_text=True), re.S).group(1)
@@ -612,7 +612,7 @@ def test_menu_structure_per_role(app):
     ro = login(app, "ro", "password1")
     nav = re.search(r"<nav>(.*?)</nav>", ro.get("/reminders").get_data(as_text=True), re.S).group(1)
     labels = re.findall(r'>([A-Z][A-Za-z -]+?)</(?:a|div)>', nav)
-    assert labels == ["Mail-Rules", "Rules", "Processed mails", "Inbox check", "Mail-Reminders", "Reminders",
+    assert labels == ["Mail-Rules", "Rules", "Processed mails", "Inbox check", "Deduplicate", "Mail-Reminders", "Reminders",
                       "App-Settings", "Logs"]
 
 

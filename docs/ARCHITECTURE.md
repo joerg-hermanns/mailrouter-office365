@@ -30,6 +30,7 @@ In production MailRouter is one Docker container running `python -m mailrouter -
  │        ├─ folder clean-up if due              (cleanup.FolderCleaner)                │
  │        ├─ reminders every 60 s + status mail  (reminders.ReminderService)            │
  │        ├─ mail run every poll_interval_seconds (processor.Processor.run_once)        │
+ │        │    └─ then due deduplication entries   (dedup.Deduplicator)                  │
  │        ├─ PRTG push if due                    (monitoring.Pusher)                    │
  │        └─ daily system checks ──► short-lived thread "system-checks"                 │
  │  thread "executor-watch"     Worker._exec_loop(): ping executors, Message Router     │
@@ -70,6 +71,7 @@ In production MailRouter is one Docker container running `python -m mailrouter -
 | `reminders.py` | Reminder model, schedule (`is_due`, `interval`, `next_send`), rendering, `ReminderService` |
 | `reminder_templates.py` / `recipients.py` / `customers.py` | JSON lists used by reminders (templates, recipient list, customers) |
 | `cleanup.py` | Folder clean-up (delete mails older than N days per folder), once a day or by button |
+| `dedup.py` | Deduplicator: groups similar mails of a folder (same sender, normalized subject/text, Jaccard on words and word pairs), keeps the newest N and moves the rest; per-entry interval, after each mail run. Web pages in `web/dedup_views.py` |
 | `search_regexes.py` | Library of named search regexes (administrators) |
 | `rule_history.py` | Append-only change history of rules (`rule_history.jsonl`), restore |
 | `numbering.py` | Rule / clean-up numbers per mailbox (10, 20, 30 …) |
@@ -205,6 +207,7 @@ All runtime data lives in the directory of `config.yaml` (`/data` in Docker; `da
 | `search_regexes.json` | `search_regexes.save` | library regexes, part of the rules fingerprint |
 | `reminders.json`, `reminder_templates.json`, `reminder_recipients.json`, `customers.json` | reminders UI / worker | all guarded by `reminders.LOCK` |
 | `folder_cleanup.json` | clean-up UI / worker | |
+| `dedup.json` | Deduplicate UI / worker | last runs per entry and history in the `meta` table |
 | `users.json` | `users.UserStore` | password hashes, roles, mailboxes, theme |
 | `access.txt` | access page or by hand | re-read within seconds, editable while stopped (lock-out recovery) |
 | `.secret_key` | `create_app` | session signing key unless `MAILROUTER_SECRET_KEY` is set |

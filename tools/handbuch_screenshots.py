@@ -319,6 +319,17 @@ def run(base: str, user: str, password: str, data: Path, only: set[str]) -> None
         if want("18-aufraeumen"):
             b.go(f"{base}/cleanup")
             b.shot("18-aufraeumen", "main", pad=-2)
+        if any(want(n) for n in ("25-deduplizieren", "26-dedup-formular", "27-dedup-vorschau")):
+            b.go(f"{base}/dedup")
+            if want("25-deduplizieren"):
+                b.shot("25-deduplizieren", "main", pad=-2)
+            edit = href(b, "Inbox")
+            if want("26-dedup-formular"):
+                b.go(edit)
+                b.shot("26-dedup-formular", "main", pad=-2)
+            if want("27-dedup-vorschau"):
+                b.go(edit + "/preview?similarity=50")
+                b.shot("27-dedup-vorschau", "main", pad=-2)
         if want("19-einstellungen"):
             b.go(f"{base}/settings")
             b.shot("19-einstellungen", "main", pad=-2)

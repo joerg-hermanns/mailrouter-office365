@@ -36,7 +36,7 @@ Nach der Anmeldung landen Administratoren auf dem **Dashboard**, alle anderen au
 
 | Gruppe | Seiten |
 |---|---|
-| **Mail-Rules** | Rules, Processed mails, Inbox check, Regex library, Clean-up |
+| **Mail-Rules** | Rules, Processed mails, Inbox check, Regex library, Clean-up, Deduplicate |
 | **Mail-Reminders** | Reminders, Templates, Customers, Mail recipients |
 | **App-Settings** | Settings, Logs, Users, Access, Executors |
 
@@ -62,8 +62,8 @@ Nach der Anmeldung landen Administratoren auf dem **Dashboard**, alle anderen au
 | Rolle | Darf |
 |---|---|
 | **Administrator** | alles: alle Postfächer, Dashboard, Einstellungen, Benutzer, Aufräumen, Regex library, Kunden- und Empfängerlisten |
-| **Power user** | Regeln und Reminder für die zugewiesenen Postfächer anlegen, ändern und löschen; Vorlagen pflegen; Mails erneut verarbeiten lassen |
-| **Read-only** | Regeln, verarbeitete Mails, Inbox check, Reminder und Logs der zugewiesenen Postfächer ansehen; Regeln mit einer Testmail prüfen |
+| **Power user** | Regeln, Reminder und Deduplicate-Einträge für die zugewiesenen Postfächer anlegen, ändern und löschen; Vorlagen pflegen; Mails erneut verarbeiten lassen |
+| **Read-only** | Regeln, verarbeitete Mails, Inbox check, Reminder, Deduplicate-Einträge und Logs der zugewiesenen Postfächer ansehen; Regeln mit einer Testmail prüfen |
 
 **Reminder-Empfänger:** Ist dein Benutzername eine Mailadresse (bei Microsoft-Anmeldung immer), siehst du zusätzlich alle Reminder, an die deine Adresse Mails bekommt – auch ohne Zugriff auf deren Postfach. Wer sich zum ersten Mal mit Microsoft anmeldet, bekommt automatisch die Rolle **Read-only** ohne Postfächer.
 
@@ -318,6 +318,67 @@ Unter **Mail-Rules → Clean-up** (nur Administratoren) legst du pro Postfach fe
 
 > **Vorsicht:** Prüfe neue Einträge immer erst mit **Preview**. *permanently* gelöschte Mails sind weg.
 
+## Doppelte Mails wegräumen (Deduplicate)
+
+Manche Absender schicken dieselbe Meldung immer wieder, z. B. „Backup job 4711 failed at 03:12“, eine halbe Stunde später „Backup job 4712 failed at 03:41“. Unter **Mail-Rules → Deduplicate** sorgst du dafür, dass von solchen Meldungen nur die neueste im Ordner bleibt. Die älteren verschiebt MailRouter in einen anderen Ordner, z. B. *Inbox/Duplicates*.
+
+- Es wird **nichts gelöscht**, nur verschoben.
+- Gelesen oder ungelesen bleibt, wie es ist. Beide werden gleich behandelt.
+
+![Deduplicate: Einträge pro Postfach mit letztem Ergebnis](img/25-deduplizieren.jpg)
+
+### Wann sind Mails „gleich“?
+
+MailRouter vergleicht nur Mails **vom selben Absender**. Vor dem Vergleich blendet es alles aus, was sich bei jeder Meldung ändert:
+
+- Datum, Uhrzeit, Zahlen und Nummern
+- IDs, Links und Mailadressen
+- zitierte ältere Mails
+
+Übrig bleibt das „Muster“ der Meldung, z. B. *backup job # failed at #*. Daraus berechnet MailRouter eine **Ähnlichkeit in Prozent**. Der Betreff zählt 40 %, der Text 60 %. Erreicht eine Mail den eingestellten Wert, kommt sie in die Gruppe der ähnlichsten neueren Mail.
+
+> **Gut zu wissen:** Meldungen, die sich nur in einem Wort unterscheiden („Server **A** down“ und „Server **B** down“), haben etwa 50–60 % Ähnlichkeit. Mit **90 %** bleiben sie getrennt, mit einem niedrigen Wert landen sie in einer Gruppe. Fang mit 90 % an und probier andere Werte in der **Preview** aus.
+
+### Einen Eintrag anlegen
+
+**+ Add folder** oder **+ Folder for this mailbox** öffnet das Formular.
+
+![Formular eines Deduplicate-Eintrags](img/26-dedup-formular.jpg)
+
+| Feld | Bedeutung |
+|---|---|
+| **Mailbox** / **Folder to check** | Postfach und Ordner, der aufgeräumt wird, meist *Inbox* |
+| **Move duplicates to** | Zielordner für die älteren Mails. Fehlt er, legt MailRouter ihn an. |
+| **Similarity at least** | ab wie viel Prozent Mails als gleich gelten (50–100 %, Vorschlag 90 %) |
+| **Keep the newest** | wie viele der neuesten Mails jeder Gruppe im Ordner bleiben |
+| **Look at the last** | nur Mails der letzten *N* Tage werden verglichen |
+| **Run every** | alle wie viele Minuten der Eintrag läuft |
+| **active** | Haken weg = läuft nicht automatisch |
+
+### Erst ansehen, dann laufen lassen
+
+**Preview** in der Zeile zeigt die gefundenen Gruppen. Bei jeder Mail steht, ob sie bleibt (**stays**) oder verschoben würde, und wie ähnlich sie ist. Dabei wird nichts verschoben.
+
+![Preview mit Probe-Wert: welche Mail bleibt, welche verschoben würde](img/27-dedup-vorschau.jpg)
+
+- Bei **Try similarity** gibst du einen anderen Wert ein und klickst **Show**. Das wird nicht gespeichert.
+- Passt das Ergebnis, übernimmt **Use … % for this entry** den Wert.
+- **▶ Run now** im **⋯**-Menü der Zeile verschiebt sofort einmal. Das Ergebnis steht danach unter **Last result** und in **Recent runs**.
+
+### Automatisch
+
+- Jeder aktive Eintrag läuft in seinem eigenen Abstand (**Run every**), immer direkt nach einem Durchlauf der Regeln. So sehen deine Regeln neue Mails zuerst.
+- Mails, die MailRouter noch fertig bearbeiten muss, lässt der Deduplizierer in Ruhe.
+- Ein neuer Eintrag wartet zuerst einen Abstand lang. In der Zeit kannst du die **Preview** prüfen.
+- **Pause** auf dem Dashboard hält auch den Deduplizierer an. **Run now** geht trotzdem.
+- Pro Eintrag und Lauf werden höchstens die neuesten 2000 Mails verglichen.
+
+**Wer darf was?**
+
+- **Administrator:** alles.
+- **Power user:** Einträge für die eigenen Postfächer anlegen, ändern, laufen lassen und löschen.
+- **Read-only:** die Einträge der eigenen Postfächer und ihre **Preview** ansehen.
+
 # Mail-Reminder
 
 ## So funktionieren Reminder
@@ -537,7 +598,7 @@ Das **Dashboard** ist die Startseite für Administratoren. Es zeigt auf einen Bl
 | Knopf | Wirkung |
 |---|---|
 | **Run now** | startet sofort einen Lauf, statt auf den nächsten zu warten |
-| **Pause** / **Resume** | hält die Verarbeitung an – auch Reminder und Aufräumen – bzw. setzt sie fort |
+| **Pause** / **Resume** | hält die Verarbeitung an – auch Reminder, Aufräumen und Deduplicate – bzw. setzt sie fort |
 | **⋯ → Dry run** | liest die Postfächer und zeigt, was passieren würde. Es wird nichts verändert. |
 | **⋯ → ↻ Reload folders** | liest die Ordner neu ein, z. B. nachdem du in Outlook einen Ordner angelegt hast |
 | **⋯ → ⟳ Reprocess inbox …** | prüft alle Mails, die im Posteingang liegen, noch einmal gegen die Regeln – auch ältere – und führt die Aktionen aus. Große Ordner laufen über mehrere Durchgänge; **Stop full scan** bricht ab. |
@@ -571,6 +632,12 @@ Teste mit **Test a sample mail** oder **▶ Simulate**. Greift eine allgemeinere
 
 **Ein neuer Outlook-Ordner fehlt in der Auswahl.**
 Klicke auf **↻ Reload folders**. Oder gib im Regelformular über *New folder …* den Ordnernamen direkt ein.
+
+**Deduplicate hat zwei verschiedene Meldungen zusammengefasst.**
+Erhöhe **Similarity at least**, z. B. auf 90 oder 95 %. Prüfe den Wert vorher mit **Preview** und **Try similarity**. Die verschobenen Mails findest du im Zielordner, z. B. *Inbox/Duplicates*. Von dort ziehst du sie in Outlook zurück.
+
+**Deduplicate verschiebt nichts, obwohl es doppelte Mails gibt.**
+Liegen die Mails außerhalb des Zeitfensters (**Look at the last**)? Kommen sie von verschiedenen Absendern? Ist der Eintrag aktiv? Ein neuer Eintrag läuft erst nach einem Abstand automatisch. Mit **▶ Run now** startest du ihn sofort.
 
 **Ich habe eine Regel versehentlich geändert oder gelöscht.**
 **Rules → ⋯ → History**, die alte Fassung suchen, **↺ Restore**.

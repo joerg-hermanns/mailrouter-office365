@@ -7,8 +7,8 @@ screenshots and .claude/launch.json use data/demo. Environment: PORT (default 80
 (password of the built-in admin login, default "demo"). Prerequisite: the project's virtualenv with its requirements.
 
 Writes into DATA_DIR: config.yaml (overwritten on every start – two demo mailboxes, Teams channel names),
-rules.xlsx (copied from the project root once, as long as there is no rules.json yet, so the app imports it) and
-folder_cleanup.json (sample clean-up jobs, once). Everything else (rules.json, reminders, users …) is created by the
+rules.xlsx (copied from the project root once, as long as there is no rules.json yet, so the app imports it),
+folder_cleanup.json (sample clean-up jobs, once) and dedup.json (sample deduplication entries, once). Everything else (rules.json, reminders, users …) is created by the
 app itself as usual.
 
 How it works: DemoGraph replaces GraphClient (every run "receives" 1–4 random sample mails, send_mail fails at
@@ -62,6 +62,21 @@ class DemoGraph:
         # a few older mails (before the start date) in the Other tab – visible on the inbox check page
         for i, (addr, name, subj, body, _tab) in enumerate(SAMPLES[3:6]):
             self._add(addr, name, subj, body, "other", datetime.now(timezone.utc) - timedelta(days=10 + i))
+        # 4.4: repeated status mails from the last two days – something for the deduplicator (page Deduplicate)
+        if self.mailbox.startswith("inbox"):
+            now = datetime.now(timezone.utc)
+            for i in range(9):
+                t = now - timedelta(hours=2 + i * 4, minutes=7 * i)
+                self._add("alerts@nas-example.com", "NAS Monitor", f"Backup job {4711 + i} failed at {t:%H:%M}",
+                          f"Job Nightly-SQL on srv-db01 failed at {t:%Y-%m-%d %H:%M:%S}. Error 0x8007000{i % 3}.\n"
+                          f"Details: https://nas.example/jobs/{4711 + i}", "focused", t)
+            for i in range(5):
+                t = now - timedelta(hours=3 + i * 6)
+                self._add("alerts@nas-example.com", "NAS Monitor", f"Disk space low on srv-file01: {91 + i} % used",
+                          f"Volume D: on srv-file01 has only {9 - i} % free space ({120 - 10 * i} GB).", "focused", t)
+            for srv, h in (("A", 5), ("B", 6), ("A", 9)):
+                self._add("alerts@nas-example.com", "NAS Monitor", f"CRITICAL: Server {srv} down",
+                          f"Ping timeout for server {srv} since 3 minutes.", "focused", now - timedelta(hours=h))
 
     def secret_expiry(self, client_id, client_secret):
         """Dashboard (3.22): the demo secret expires in 21 days – shows the warning banner."""
@@ -99,7 +114,7 @@ class DemoGraph:
         else:
             paths = ["Archive", "Inbox", "Inbox/Done", "Inbox/Done/Invoices", "Inbox/Done/Invoices/2026",
                      "Inbox/Done/Invoices/2026/Q4", "Inbox/Done/Invoices/2026/Q4/Supplier A",
-                     "Inbox/Done/Monitoring", "Inbox/MailRouter-Errors"]
+                     "Inbox/Done/Monitoring", "Inbox/Duplicates", "Inbox/MailRouter-Errors"]
             extra = Path(os.environ.get("DEMO_DIR", "/tmp")) / "new_folders.txt"
             if extra.exists():
                 paths += [p.strip() for p in extra.read_text().splitlines() if p.strip()]
@@ -162,6 +177,16 @@ class DemoGraph:
         self._purged.update(ids)
         return len(ids), []
 
+    # deduplicator (4.4)
+    def list_messages_since(self, folder_id, since_iso):
+        ids = [i for i, f in self.folder.items() if f == folder_id and self.msgs[i]["receivedDateTime"] >= since_iso]
+        return sorted((self.msgs[i] for i in ids), key=lambda m: m["receivedDateTime"], reverse=True)
+
+    def move_messages(self, ids, dest):
+        for mid in ids:
+            self.folder[mid] = dest
+        return len(ids), []
+
     def send_mail(self, *a, **kw):
         # every 4th mail fails on average – so the demo shows error folders, failed reminders and retries
         if random.random() < 0.25:
@@ -205,6 +230,13 @@ def main():
             {**fc.new_entry(), "mailbox": "inbox@your-company.com", "folder": "Inbox/Done/Invoices", "days": 3650,
              "subfolders": True, "mode": "permanent"},
             {**fc.new_entry(), "mailbox": "support@your-company.com", "folder": "Inbox/Tickets/Closed", "days": 180,
+             "active": False}]})
+    if not (data / "dedup.json").exists():
+        from mailrouter import dedup as dd
+        dd.save(data / "dedup.json", {"entries": [
+            {**dd.new_entry(), "no": 10, "mailbox": "inbox@your-company.com", "folder": "Inbox", "keep": 1},
+            {**dd.new_entry(), "no": 10, "mailbox": "support@your-company.com", "folder": "Inbox/Tickets",
+             "target": "Inbox/Tickets/Duplicates", "similarity": 95, "keep": 2, "days": 3, "interval": 60,
              "active": False}]})
     os.environ.setdefault("MAILROUTER_WEB_PASSWORD", "demo")
     # patch every place that already imported the real classes by name

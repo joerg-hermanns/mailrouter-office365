@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% import "_icons.html" as icons %}
+{% block title %}Deduplicate{% endblock %}
+{% block head %}{% if busy %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Deduplicate</h1>
+  {% if can_write %}
+  <div class="actions">
+    <a class="btn primary" href="{{ url_for('dedup_edit') }}">+ Add folder</a>
+  </div>
+  {% endif %}
+</div>
+<p class="muted">Keeps only the newest mails of similar mails (same sender, similar subject and text – e.g. status or error
+  mails that come again and again) and moves the others to another folder. Nothing is deleted, the read state stays as
+  it is. Every entry runs on its own interval, right after the rules; mails the rules have not finished are left alone.</p>
+
+{% if busy %}<div class="flash">⏳ Deduplication is running … this page refreshes by itself.</div>{% endif %}
+{% if paused %}<div class="flash err">Automatic processing is paused – the deduplication waits too. “Run now” still works.</div>{% endif %}
+
+{% for grp in groups %}
+<section class="card flush rule-group" data-mailbox="{{ grp.mailbox }}" id="group-{{ grp.mailbox }}">
+  <div class="group-head">
+    <h2>{% if mailbox_no.get(grp.mailbox) %}<span class="group-no" title="Mailbox number – order of the groups">{{ mailbox_no[grp.mailbox] }}</span>{% endif %}{{ grp.mailbox }} <span class="muted group-count">{{ grp.entries|length }} folder{{ '' if grp.entries|length == 1 else 's' }}</span>
+      {% if not grp.configured %}<span class="pill err">not configured – skipped</span>{% endif %}</h2>
+    {% if grp.configured and grp.editable %}
+    <div class="actions">
+      <a class="btn small ghost" href="{{ url_for('dedup_edit', mailbox=grp.mailbox) }}">+ Folder for this mailbox</a>
+    </div>
+    {% endif %}
+  </div>
+  {% if grp.entries %}
+<table data-rowmenu class="table">
+  <thead><tr><th class="fit" title="Running number">No.</th><th>Folder → duplicates to</th><th>Settings</th><th>Last result</th><th class="right fit"></th></tr></thead>
+  <tbody>
+  {% for e in grp.entries %}
+    {% set probs = problems.get(e.id) %}
+    {% set last = last_per_entry.get(e.id) %}
+    <tr class="rule-row {{ 'inactive' if not e.active }} {{ 'has-error' if probs }}">
+      <td class="num fit">{{ e.no if e.no is not none else '–' }}</td>
+      <td class="main">{% if grp.editable %}<a href="{{ url_for('dedup_edit', entry_id=e.id) }}"><strong>{{ e.folder }}</strong></a>{% else %}<strong>{{ e.folder }}</strong>{% endif %}
+        {% if not e.active %}<span class="pill muted">disabled</span>{% endif %}
+        <div class="muted small">→ {{ e.target }}</div>
+        {% if probs %}<div class="err-text small">⚠ {{ probs|join('; ') }}</div>{% endif %}</td>
+      <td class="small">similarity ≥ <strong>{{ e.similarity }} %</strong> · keeps the newest <strong>{{ e.keep }}</strong><br>
+        <span class="muted">last {{ e.days }} day{{ '' if e.days == 1 else 's' }} · every {{ e.interval }} min</span></td>
+      <td class="small">{% if last %}{% set run, r = last %}
+          <span class="muted">{{ run.finished|dt }}{{ ' · preview' if run.dry_run }}:</span>
+          <span class="{{ 'err-text' if r.error or r.failed }}">{{ r.summary(run.dry_run) }}</span>
+        {% else %}<span class="muted">–</span>{% endif %}
+        {% if next_runs.get(e.id) %}<div class="muted">next: {{ next_runs[e.id]|dt }}</div>{% endif %}</td>
+      <td class="right fit">
+        <div class="actions row-actions">
+          <a class="btn small" data-keep href="{{ url_for('dedup_preview', entry_id=e.id) }}" title="Show the groups – nothing is moved">Preview</a>
+          {% if grp.editable %}
+          <form method="post" action="{{ url_for('dedup_op', entry_id=e.id, op='run') }}"
+                data-confirm="Move the duplicates in “{{ e.folder }}” ({{ e.mailbox }}) to “{{ e.target }}” now?">
+            <input type="hidden" name="_csrf" value="{{ csrf }}"><button class="btn small" {{ 'disabled' if busy }} title="Run once now">▶ Run now</button></form>
+          <form method="post" action="{{ url_for('dedup_op', entry_id=e.id, op='toggle') }}">
+            <input type="hidden" name="_csrf" value="{{ csrf }}"><button class="btn small">{{ 'Disable' if e.active else 'Enable' }}</button></form>
+          <form method="post" action="{{ url_for('dedup_op', entry_id=e.id, op='delete') }}"
+                data-confirm="Remove this entry? No mails are moved or deleted by this.">
+            <input type="hidden" name="_csrf" value="{{ csrf }}"><button class="btn small danger" title="Remove entry">✕</button></form>
+          {% endif %}
+        </div>
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+  {% else %}
+    <p class="muted" style="padding:0 16px 14px">No folders for this mailbox yet.</p>
+  {% endif %}
+</section>
+{% else %}
+<div class="card"><p class="empty">No mailbox available.</p></div>
+{% endfor %}
+
+<section class="card">
+  <h2>Recent runs</h2>
+  {% if history %}
+  <table class="table compact">
+    <thead><tr><th class="fit">Finished</th><th class="fit">Trigger</th><th>Result</th></tr></thead>
+    <tbody>
+    {% for run in history %}
+      <tr><td class="fit small">{{ run.finished|dt }}</td><td class="fit small">{{ run.trigger }}</td>
+        <td class="small"><strong class="{{ 'err-text' if run.error }}">{{ run.summary() }}</strong>
+          {% if run.results %}<ul class="details">{% for r in run.results if r.entry_id in visible_ids or is_admin %}
+            <li>{{ r.mailbox }} · {{ r.folder }} → {{ r.target }} ({{ r.similarity }} %, keep {{ r.keep }}): <span class="{{ 'err-text' if r.error or r.failed }}">{{ r.summary(run.dry_run) }}</span>
+              {% if r.errors %}<br><span class="err-text">{{ r.errors|join(' · ') }}</span>{% endif %}</li>
+          {% endfor %}</ul>{% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted">No deduplication has run yet.</p>{% endif %}
+  <p class="muted small">At most {{ max_mails }} mails (the newest) are compared per folder and run.</p>
+</section>
+{% endblock %}

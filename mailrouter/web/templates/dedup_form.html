@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% block title %}{{ 'New deduplication' if is_new else 'Deduplicate ' ~ e.folder }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>{{ 'Add folder to deduplicate' if is_new else 'Edit deduplication' }}</h1>
+  <a class="btn ghost" href="{{ url_for('dedup_page') }}">← Back</a>
+</div>
+
+{% if problems %}
+<div class="flash err">
+  <strong>Please check:</strong>
+  <ul>{% for p in problems %}<li>{{ p }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+
+<form method="post" class="rule-form" id="dedupform">
+  <input type="hidden" name="_csrf" value="{{ csrf }}">
+
+  <section class="card">
+    <div class="section-head">
+      <h2>Folder</h2>
+      <button type="button" class="btn small ghost" id="reload-folders" title="Read the folders of this mailbox again">↻ Reload folders</button>
+    </div>
+    {% set known = all_mailboxes|map('lower')|list %}
+    <div class="grid cols2">
+      <label>Mailbox
+        <select name="mailbox" id="mailbox-select" required>
+          <option value="">– choose a mailbox –</option>
+          {% for m in all_mailboxes %}<option value="{{ m|lower }}" {{ 'selected' if m|lower == e.mailbox }}>{{ m }}</option>{% endfor %}
+          {% if e.mailbox and e.mailbox not in known %}<option value="{{ e.mailbox }}" selected>{{ e.mailbox }} (not configured)</option>{% endif %}
+        </select>
+      </label>
+      <div class="folder-picker" data-name="folder" data-value="{{ e.folder }}" data-required="1" data-existing-only="1">
+        <span class="field-label">Folder to check</span>
+        <select class="fp-select"><option value="">– choose a mailbox first –</option></select>
+        <input class="fp-input hidden" placeholder="folder path, e.g. Inbox">
+        <input type="hidden" name="folder" value="{{ e.folder }}">
+        <small class="fp-status muted"></small>
+      </div>
+      <span></span>
+      <div class="folder-picker" data-name="target" data-value="{{ e.target }}" data-required="1">
+        <span class="field-label">Move duplicates to</span>
+        <select class="fp-select"><option value="">– choose a mailbox first –</option></select>
+        <input class="fp-input hidden" placeholder="folder path, e.g. Inbox/Duplicates">
+        <input type="hidden" name="target" value="{{ e.target }}">
+        <small class="fp-status muted"></small>
+        <small>Created if it does not exist yet.</small>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>When are mails duplicates?</h2>
+    <div class="grid cols2">
+      <label>Similarity at least
+        <span class="inline-field"><input type="number" name="similarity" min="{{ dd.SIMILARITY_MIN }}" max="{{ dd.SIMILARITY_MAX }}" value="{{ e.similarity }}" required class="inline-num"> %</span>
+        <small>Only mails of the <strong>same sender</strong> are compared. Numbers, dates, times, ids and links do not count,
+          so “Job 4711 failed at 03:12” and “Job 4712 failed at 03:41” are 100 % similar. 90 % is a good start; lower
+          values group more mails. Try values in the <strong>Preview</strong>.</small>
+      </label>
+      <label>Keep the newest
+        <span class="inline-field"><input type="number" name="keep" min="{{ dd.KEEP_MIN }}" max="{{ dd.KEEP_MAX }}" value="{{ e.keep }}" required class="inline-num"> mail(s) of each group</span>
+        <small>They stay in the folder; the older ones of the group are moved.</small>
+      </label>
+      <label>Look at the last
+        <span class="inline-field"><input type="number" name="days" min="{{ dd.DAYS_MIN }}" max="{{ dd.DAYS_MAX }}" value="{{ e.days }}" required class="inline-num"> day(s)</span>
+        <small>Only mails received in this time window are compared (at most the newest {{ dd.MAX_MAILS }}).</small>
+      </label>
+      <label>Run every
+        <span class="inline-field"><input type="number" name="interval" min="{{ dd.INTERVAL_MIN }}" max="{{ dd.INTERVAL_MAX }}" value="{{ e.interval }}" required class="inline-num"> minutes</span>
+        <small>Always right after a mailbox run. A new entry first waits one interval – time for a preview.</small>
+      </label>
+    </div>
+    <label class="check mt"><input type="checkbox" name="active" {{ 'checked' if e.active }}> active (runs automatically)</label>
+  </section>
+
+  <div class="form-actions sticky-bar">
+    <span class="dirty-note"></span>
+    <a class="btn ghost" href="{{ url_for('dedup_page') }}">Cancel</a>
+    <button class="btn primary">Save</button>
+  </div>
+</form>
+{% endblock %}
+{% block scripts %}<script>MR.folderPickers();</script>{% endblock %}

@@ -39,6 +39,7 @@ from .. import __version__
 from .. import access as acc
 from .. import cleanup as fc
 from .. import customers as cu_store
+from .. import dedup as dd
 from .. import messagerouter as mr
 from .. import monitoring as mon
 from .. import recipients as rc
@@ -188,7 +189,8 @@ def backup_files(config_path: Path, rules_file: Path) -> dict[str, Path]:
     data_dir = Path(config_path).parent
     base = Path(rules_file).parent
     files = {"settings.json": Config.settings_path(config_path), Path(rules_file).name: Path(rules_file)}
-    for name in (rh.FILE_NAME, rm.FILE_NAME, rt.FILE_NAME, cu_store.FILE_NAME, rc.FILE_NAME, fc.FILE_NAME, srx.FILE_NAME):
+    for name in (rh.FILE_NAME, rm.FILE_NAME, rt.FILE_NAME, cu_store.FILE_NAME, rc.FILE_NAME, fc.FILE_NAME, srx.FILE_NAME,
+                 dd.FILE_NAME):
         files[name] = base / name
     files[USERS_FILE] = data_dir / USERS_FILE
     files[acc.FILE_NAME] = data_dir / acc.FILE_NAME

@@ -2,6 +2,19 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 4.4.0 – 2026-12-20
+- New: **Mail-Rules → Deduplicate** – keeps only the newest mails of similar mails in a folder and moves the others
+  to a target folder (e.g. *Inbox/Duplicates*, created if missing); nothing is deleted, the read state is not touched.
+  Entries per mailbox and folder, grouped and numbered like the clean-up: similarity in % (only mails of the same
+  sender; dates, times, numbers, ids and links do not count; subject 40 %, text 60 %), how many of the newest mails
+  of a group stay, time window in days and an own interval in minutes. Runs right after a mailbox run; mails the
+  rules have not finished are left alone. **Preview** shows the groups and can try another similarity without saving
+  it (*Use … % for this entry* takes it over), **▶ Run now** runs one entry at once, *Recent runs* shows the last
+  results. Administrators everything, power users for their mailboxes, read-only users see entries and preview.
+- Graph: moving many mails uses JSON batching (20 per request, retries on throttling) like deleting.
+- Stored in `data/dedup.json`, part of the backup. Demo: sample entries and repeated status mails.
+- User guide: new chapter *Doppelte Mails wegräumen* with three screenshots; README and ARCHITECTURE updated.
+
 ## 4.3.1 – 2026-12-20
 - Rule form: the explanation of the placeholders (`{regex-…}`, `{body:512}`, `[[ … ]]`) is no longer a paragraph at
   the end of the step but folds out with the **i** at the end of every *Insert* bar.

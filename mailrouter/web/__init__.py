@@ -3443,4 +3443,10 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         recipient_index=recipient_index, default_template_id=default_template_id, templates_file=templates_file,
         my_templates=my_templates, reminder_schedule=reminder_schedule, config_path=config_path,
         data_dir=data_dir, access=access, config_error=config_error, customer_allowed=customer_allowed))
+    from . import dedup_views                               # Deduplicate pages (4.4)
+    dedup_views.register(app, SimpleNamespace(
+        login_required=login_required, writer_required=writer_required, can_see=can_see, can_edit=can_edit,
+        is_admin=is_admin, current_user=current_user, visible_mailboxes=visible_mailboxes,
+        editable_mailboxes=editable_mailboxes, mailbox_addresses=mailbox_addresses, start_step=start_step,
+        worker=worker, cfg=cfg, store=store, data_dir=data_dir))
     return app

@@ -53,6 +53,7 @@ new mail ──► first matching rule of its mailbox (sender + keywords, by rul
 - [Pop-ups via Message Router](#pop-ups-via-message-router)
 - [Reminders](#reminders)
 - [Folder clean-up](#folder-clean-up)
+- [Deduplicate](#deduplicate)
 - [E-mail notifications (logins, errors, daily status)](#e-mail-notifications-logins-errors-daily-status)
 - [Monitoring with PRTG](#monitoring-with-prtg)
 - [Backup and restore](#backup-and-restore)
@@ -210,7 +211,7 @@ The old "Incoming Webhook" connectors (Office 365 connectors) were switched off 
 
 ## Web UI
 
-Side menu on the left (on a phone it opens with ☰): **Dashboard** · **Mail-Rules** (Rules, Processed mails, Inbox check, Regex library, Clean-up) · **Mail-Reminders** (Reminders, Templates, Customers, Mail recipients) · **App-Settings** (Settings, Logs, Users, Access, Executors). Power users see Mail-Rules (without Regex library and Clean-up), Mail-Reminders (without Customers and Mail recipients) and App-Settings → Logs; read-only users the same without Templates.
+Side menu on the left (on a phone it opens with ☰): **Dashboard** · **Mail-Rules** (Rules, Processed mails, Inbox check, Regex library, Clean-up, Deduplicate) · **Mail-Reminders** (Reminders, Templates, Customers, Mail recipients) · **App-Settings** (Settings, Logs, Users, Access, Executors). Power users see Mail-Rules (without Regex library and Clean-up), Mail-Reminders (without Customers and Mail recipients) and App-Settings → Logs; read-only users the same without Templates.
 
 | Page | What you do there |
 |---|---|
@@ -219,6 +220,7 @@ Side menu on the left (on a phone it opens with ☰): **Dashboard** · **Mail-Ru
 | **Mail-Rules → Processed mails** | All processed mails with state, rule, folder and error text, with filters and search. **Process again** (⋯ menu of the row) moves a mail from the error folder back to the inbox. |
 | **Mail-Rules → Inbox check** | The newest mails currently in the source folder – Focused *and* Other – and how MailRouter sees each of them (processed, not yet processed, ignored because received before the start date, …). |
 | **Mail-Rules → Clean-up** | Per mailbox (administrators only): folders whose mails are deleted after a chosen age (e.g. *Inbox/Monitoring* after 30 days). Runs daily at a chosen hour; *Preview* only counts, *Run clean-up now* deletes right away – for all folders or one. Grouped by mailbox with mailbox selection, search and a filter (disabled, with errors, permanently, with subfolders, …). |
+| **Mail-Rules → Deduplicate** | Per mailbox and folder: similar mails (same sender, similar subject and text – e.g. repeated status mails) are grouped; the newest *N* of each group stay, the others are moved to a target folder. Own interval per entry, *Preview* with a trial similarity, *Run now*, recent runs. See [Deduplicate](#deduplicate). |
 | **Mail-Reminders → Templates** | The templates every reminder mail is based on (name, subject, text, plain text or Markdown) – a changed template changes the next mail of all its reminders; each template lists the reminders using it. Each owner decides who may use a template – only them, chosen users or all users. See [Reminders](#reminders). |
 | **Mail-Reminders → Mail recipients** | The addresses reminders can be sent to – address, display name (for `{username}`), active, and who may use it (administrators only). See [Reminders](#reminders). |
 | **Mail-Reminders → Customers** | The customer list offered in the reminder form (administrators only; per customer they decide who may pick it – all users or chosen users). See [Reminders](#reminders). |
@@ -586,6 +588,32 @@ Under **Clean-up** you pick, per mailbox, folders and an age: every mail receive
 - *Pause* on the dashboard also holds back the daily clean-up; the buttons still work.
 - Results are shown per folder and in "Recent clean-up runs", and logged. Permissions: `Mail.ReadWrite` (already needed).
 
+## Deduplicate
+
+Status and error mails often arrive many times in a short time ("Backup job 4711 failed at 03:12", "… 4712 failed at
+03:41"). Under **Mail-Rules → Deduplicate** you pick, per mailbox, a folder; MailRouter then keeps only the newest
+mails of each group of similar mails there and **moves** the others to a target folder (e.g. *Inbox/Duplicates*,
+created if missing). Nothing is deleted and the read state is not touched – read and unread mails are treated alike.
+
+- **Similar:** only mails of the **same sender** are compared. Subject and text are normalized first: dates, times,
+  numbers, counters, ids, GUIDs, links and mail addresses do not count, quoted replies are cut off. Then the words and
+  word pairs are compared (shared / all); the subject counts 40 %, the text 60 %. A mail joins the group of the most
+  similar newer mail if it reaches the **similarity** set for the entry (50–100 %, default 90 %).
+- **Per entry:** folder, target folder, similarity, how many of the newest mails of a group stay (*Keep the newest*,
+  default 1), time window (only mails received in the last *N* days, default 7) and an **interval** in minutes
+  (default 15). At most 2,000 mails (the newest) are compared per entry and run.
+- **When:** every entry on its own interval, always right after a mailbox run, so the rules see new mails first.
+  Mails whose rule actions are still pending (*actions done / failed, not moved yet*, *error*) are left alone. A new
+  entry first waits one interval. *Pause* also holds the deduplication back; *Run now* still works.
+- **Preview:** shows the groups (which mail stays, which would be moved, with its similarity) and changes nothing.
+  *Try similarity* shows the effect of another value without saving it; *Use … % for this entry* takes it over.
+- **Limits:** messages that differ only in a word ("Server **A** down" / "Server **B** down") score around 50–60 % –
+  with a low threshold they are grouped. Start at 90 % and check with the preview.
+- **Rights:** administrators everything; power users create, change and run entries of their mailboxes; read-only
+  users see the entries of their mailboxes and may open the preview.
+- Stored in `data/dedup.json` (part of the backup); the last 20 runs are shown under "Recent runs" and logged.
+  Moving uses Graph batching (20 mails per request). Permissions: `Mail.ReadWrite` (already needed).
+
 ## E-mail notifications (logins, errors, daily status)
 
 Under **Settings → Notifications by e-mail** three notifications can be switched on, each with its own recipients (several separated by commas):
@@ -633,7 +661,7 @@ PRTG takes the channel limits over when it creates a channel; change them in PRT
 
 ## Backup and restore
 
-*Settings → Backup & restore*: **⬇ Download backup** creates one ZIP file with `settings.json`, the rules and their history, the regex library, reminders, templates, customers, mail recipients, clean-up folders, users, the access list, the Message Router sender key and the uploaded logo / favicon. Not included: `config.yaml` / environment variables (Graph secret), the session key and the processing history database. **Restore** checks the file first (nothing is changed if it is not a valid MailRouter backup), keeps the current files under `data/backups/before-restore-<time>/` and then replaces exactly the files contained in the backup; settings apply right away. Archives larger than 200 MB unpacked are refused.
+*Settings → Backup & restore*: **⬇ Download backup** creates one ZIP file with `settings.json`, the rules and their history, the regex library, reminders, templates, customers, mail recipients, clean-up folders, deduplication entries, users, the access list, the Message Router sender key and the uploaded logo / favicon. Not included: `config.yaml` / environment variables (Graph secret), the session key and the processing history database. **Restore** checks the file first (nothing is changed if it is not a valid MailRouter backup), keeps the current files under `data/backups/before-restore-<time>/` and then replaces exactly the files contained in the backup; settings apply right away. Archives larger than 200 MB unpacked are refused.
 
 ## Configuration reference
 
@@ -695,6 +723,7 @@ Changes to `config.yaml` are picked up at the next run, without a restart.
 | `reminder_recipients.json` | mail recipients for reminders |
 | `customers.json` | customer list |
 | `folder_cleanup.json` | clean-up folders |
+| `dedup.json` | deduplication entries |
 | `users.json` | further users (hashed passwords), theme of every user |
 | `access.txt` | access list (plain text, editable while MailRouter is stopped) |
 | `messagerouter_sender.key` | MailRouter's key as Message Router sender |

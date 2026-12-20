@@ -28,6 +28,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import cleanup as fc
+from . import dedup as dd
 from . import messagerouter as mr
 from . import monitoring as mon
 from . import reminders as rm
@@ -38,7 +39,7 @@ from . import system_checks as sc
 from .config import Config, ConfigError
 from .graph import GraphClient, throttle_count
 from .processor import Processor, RunStats
-from .state import StateStore
+from .state import ACTION_FAILED, ACTION_OK, ERROR, StateStore
 
 log = logging.getLogger(__name__)
 
@@ -66,6 +67,7 @@ class WorkerStatus:
     paused: bool = False                      # automatic processing paused (stored as meta "paused", survives restarts)
     cleanup_busy: bool = False
     cleanup_started: datetime | None = None
+    dedup_busy: bool = False                  # a deduplication run is in progress (4.4)
     next_run: datetime | None = None
     last: RunRecord | None = None
     history: list[RunRecord] = field(default_factory=list)
@@ -89,6 +91,7 @@ class Worker:
         # requested run: (trigger label, dry_run, mailboxes for a dry-run full scan) – set by trigger()
         self._pending: tuple[str, bool] | None = None
         self._pending_cleanup: tuple[bool, str | None] | None = None   # (dry_run, entry id) – trigger_cleanup()
+        self._pending_dedup: list[str] = []                             # entry ids – trigger_dedup()
         self._thread: threading.Thread | None = None
         self._next_reminder_check = 0.0
         self.pusher = mon.Pusher()
@@ -234,6 +237,51 @@ class Worker:
                 self.run_cleanup(trigger="schedule")
         except Exception as exc:
             log.exception("Scheduled folder clean-up failed: %s", exc)
+
+    # ------------------------------------------------------ deduplicator
+    def _pending_mail(self, message_id: str) -> bool:
+        """True if MailRouter still has to finish this mail (actions done but not moved, failed, error) – the
+        deduplicator leaves such mails alone."""
+        row = self.store.get(message_id)
+        return bool(row) and row.get("status") in (ACTION_OK, ACTION_FAILED, ERROR)
+
+    @property
+    def deduper(self) -> dd.Deduplicator:
+        """A new Deduplicator with the current settings (built on every use, so changed settings apply)."""
+        return dd.Deduplicator(self.graph, self.store, dd.dedup_path(self.config),
+                               [m.address for m in self.config.mailboxes], pending=self._pending_mail)
+
+    def trigger_dedup(self, entry_id: str) -> None:
+        """'Run now' button: deduplicate one entry in the worker thread."""
+        if entry_id not in self._pending_dedup:
+            self._pending_dedup.append(entry_id)
+        self._wake.set()
+
+    def dedup_preview(self, entry: dict, similarity: int | None = None) -> dd.DedupRun:
+        """'Preview' on the dedup page: find the groups of one entry (optionally with another similarity) without
+        moving anything. Runs in the calling (web) thread under the lock, like the rule simulation."""
+        with self._lock:
+            return self.deduper.run([entry], dry_run=True, trigger="preview", similarity_override=similarity)
+
+    def run_dedup(self, entry_ids: list[str] | None = None, trigger: str = "manual") -> dd.DedupRun | None:
+        """Deduplicate the given entries (None = the due active ones) under the lock; None if nothing to do."""
+        with self._lock:
+            self.status.dedup_busy = True
+            try:
+                d = self.deduper
+                if entry_ids is None:
+                    entries = d.due_entries()
+                else:
+                    entries = [e for e in dd.load(d.path)["entries"] if e["id"] in entry_ids]
+                return d.run(entries, trigger=trigger) if entries else None
+            finally:
+                self.status.dedup_busy = False
+
+    def _dedup_if_due(self) -> None:
+        try:
+            self.run_dedup(trigger="schedule")
+        except Exception as exc:
+            log.exception("Scheduled deduplication failed: %s", exc)
 
     @property
     def reminders(self) -> rm.ReminderService:
@@ -405,6 +453,7 @@ class Worker:
             # take the requests and clear them – a button pressed meanwhile is seen in the next pass
             pending, self._pending = self._pending, None
             pending_cleanup, self._pending_cleanup = self._pending_cleanup, None
+            pending_dedup, self._pending_dedup = self._pending_dedup, []
             if pending_cleanup:
                 dry, entry = pending_cleanup
                 self.run_cleanup(dry_run=dry, trigger=("preview" if dry else "manual") + (" – one folder" if entry else ""),
@@ -417,6 +466,9 @@ class Worker:
             elif not self.status.paused and time.monotonic() >= next_at:
                 self.run_now(trigger="schedule")
                 next_at = time.monotonic() + self.config.poll_interval_seconds
+                self._dedup_if_due()           # right after a run: the rules have seen the new mails first
+            if pending_dedup:
+                self.run_dedup(pending_dedup, trigger="manual")
             self._push_if_due()                  # also while paused – PRTG should see that
             self._system_checks_if_due()
             if self.status.paused:

@@ -27,12 +27,13 @@
   {% set on_rcpt = ep.startswith('rcpt') %}
   <nav>
     {% if is_admin %}<a href="{{ url_for('dashboard') }}" class="nav-item {{ 'active' if ep == 'dashboard' }}">{{ icons.icon('dashboard') }}Dashboard</a>{% endif %}
-    <div class="nav-section {{ 'active' if on_rules or on_msgs or on_inbox or ep.startswith('regex') }}">Mail-Rules</div>
+    <div class="nav-section {{ 'active' if on_rules or on_msgs or on_inbox or ep.startswith('regex') or ep.startswith('dedup') or ep.startswith('cleanup') }}">Mail-Rules</div>
     <a href="{{ url_for('rules_list') }}" class="nav-item {{ 'active' if on_rules }}">{{ icons.icon('rules') }}Rules</a>
     <a href="{{ url_for('messages') }}" class="nav-item {{ 'active' if on_msgs }}">{{ icons.icon('mails') }}Processed mails</a>
     <a href="{{ url_for('inbox') }}" class="nav-item {{ 'active' if on_inbox }}">{{ icons.icon('inbox') }}Inbox check</a>
     {% if is_admin %}<a href="{{ url_for('regex_list') }}" class="nav-item {{ 'active' if ep.startswith('regex') }}">{{ icons.icon('regex') }}Regex library</a>
     <a href="{{ url_for('cleanup_page') }}" class="nav-item {{ 'active' if ep.startswith('cleanup') }}">{{ icons.icon('cleanup') }}Clean-up</a>{% endif %}
+    <a href="{{ url_for('dedup_page') }}" class="nav-item {{ 'active' if ep.startswith('dedup') }}">{{ icons.icon('dedup') }}Deduplicate</a>
     <div class="nav-section {{ 'active' if on_rem or on_tpl or on_cust or on_rcpt }}">Mail-Reminders</div>
     <a href="{{ url_for('reminders_page') }}" class="nav-item {{ 'active' if on_rem }}">{{ icons.icon('reminders') }}Reminders</a>
     {% if can_write %}<a href="{{ url_for('tpl_list') }}" class="nav-item {{ 'active' if on_tpl }}">{{ icons.icon('templates') }}Templates</a>{% endif %}

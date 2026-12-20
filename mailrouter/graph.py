@@ -531,26 +531,50 @@ class GraphClient:
                   "$orderby": "receivedDateTime asc", "$top": "500"}
         yield from self._paged(f"{self._user}/mailFolders/{folder_id}/messages", params=params)
 
+    def list_messages_since(self, folder_id: str, since_iso: str) -> Iterator[dict]:
+        """Mails of one folder received since the given time, newest first, with sender, subject and the text as
+        plain text (for the deduplicator, dedup.py; request() always asks for text bodies and immutable ids)."""
+        params = {"$select": "id,from,subject,body,receivedDateTime", "$filter": f"receivedDateTime ge {since_iso}",
+                  "$orderby": "receivedDateTime desc", "$top": "100"}
+        yield from self._paged(f"{self._user}/mailFolders/{folder_id}/messages", params=params)
+
+    def move_messages(self, ids: list[str], destination_folder_id: str) -> tuple[int, list[str]]:
+        """Move many mails with JSON batching (20 per request). Returns (moved, error messages); a mail that is
+        already gone (404) counts as failed – it was not moved."""
+        return self._batch(ids, lambda mid: {"method": "POST", "url": f"{self._user}/messages/{mid}/move",
+                                             "body": {"destinationId": destination_folder_id},
+                                             "headers": {"Content-Type": "application/json"}},
+                           gone_ok=False)
+
     def delete_messages(self, ids: list[str], permanent: bool = False) -> tuple[int, list[str]]:
         """Delete many mails with JSON batching (20 per request). Returns (deleted, error messages).
 
         trash: DELETE -> Deleted Items (from Deleted Items itself: Recoverable Items, restorable in Outlook)
         permanent: permanentDelete -> Purges, not restorable by the user. A mail that is already gone counts as deleted."""
+        return self._batch(ids, lambda mid: {"method": "POST" if permanent else "DELETE",
+                                             "url": f"{self._user}/messages/{mid}" + ("/permanentDelete" if permanent else "")},
+                           gone_ok=True)
+
+    def _batch(self, ids: list[str], make, gone_ok: bool) -> tuple[int, list[str]]:
+        """Send one request per mail id via JSON batching, 20 per batch, retrying throttled / failed ones (up to 5
+        times, Retry-After honoured). make(id) -> {"method", "url", optional "body" / "headers"}.
+        Returns (succeeded, error messages); gone_ok: a 404 (mail already gone) counts as success."""
         deleted, errors = 0, []
         for start in range(0, len(ids), 20):
             chunk = ids[start:start + 20]
             todo = {str(i): mid for i, mid in enumerate(chunk)}
             for attempt in range(5):
-                reqs = [{"id": k, "method": "POST" if permanent else "DELETE",
-                         "url": f"{self._user}/messages/{mid}" + ("/permanentDelete" if permanent else ""),
-                         "headers": {"Prefer": 'IdType="ImmutableId"'}} for k, mid in todo.items()]
+                reqs = []
+                for k, mid in todo.items():
+                    r = make(mid)
+                    reqs.append({"id": k, **r, "headers": {"Prefer": 'IdType="ImmutableId"', **r.get("headers", {})}})
                 data = self.request("POST", "/$batch", json={"requests": reqs}) or {}
                 retry, wait = {}, 0
                 for r in data.get("responses", []):
                     status, rid = int(r.get("status", 0)), str(r.get("id"))
                     if rid not in todo:
                         continue
-                    if status < 300 or status == 404:
+                    if status < 300 or (gone_ok and status == 404):
                         deleted += 1
                     elif status in (429, 500, 502, 503, 504) and attempt < 4:
                         if status == 429:
