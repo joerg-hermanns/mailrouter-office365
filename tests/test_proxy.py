@@ -62,6 +62,32 @@ def test_x_real_ip_star_and_none():
                 x_forwarded_for="203.0.113.11")["REMOTE_ADDR"] == "203.0.113.11"
 
 
+def test_log_names_the_proxy_once(caplog, monkeypatch):
+    caplog.set_level(logging.INFO, logger="mailrouter.web.proxy")
+    monkeypatch.delenv("MAILROUTER_TRUSTED_PROXIES", raising=False)
+    mw = TrustedProxyMiddleware(None)                                    # not set: default + recommendation
+    for _ in range(3):
+        seen(mw, "172.20.0.5", x_forwarded_for="6.6.6.6, 203.0.113.9")
+    text = caplog.text
+    assert text.count("Requests arrive via the proxy 172.20.0.5 (client address from its X-Forwarded-For "
+                      "header: 203.0.113.9)") == 1
+    assert text.count("recommended entry in .env: MAILROUTER_TRUSTED_PROXIES=172.20.0.5") == 1
+    seen(mw, "172.20.0.5")                                               # without the header: nothing new
+    assert caplog.text.count("Requests arrive via the proxy") == 1
+
+    caplog.clear()
+    mw = TrustedProxyMiddleware(None, trusted="10.0.0.5")                # set explicitly: no recommendation
+    seen(mw, "10.0.0.5", x_real_ip="198.51.100.4")
+    seen(mw, "192.168.1.9", x_forwarded_for="1.2.3.4")                  # untrusted sender of the header
+    seen(mw, "192.168.1.9", x_forwarded_for="1.2.3.4")
+    seen(mw, "192.168.1.10")                                             # no header: no warning
+    text = caplog.text
+    assert "via the proxy 10.0.0.5 (client address from its X-Forwarded-For header: 198.51.100.4)" in text
+    assert "recommended entry" not in text
+    assert text.count("Proxy header (X-Forwarded-For) from 192.168.1.9 ignored") == 1
+    assert "MAILROUTER_TRUSTED_PROXIES=192.168.1.9" in text and "192.168.1.10" not in text
+
+
 @pytest.fixture
 def app(tmp_path, monkeypatch):
     monkeypatch.setenv("MAILROUTER_WEB_PASSWORD", "secret")

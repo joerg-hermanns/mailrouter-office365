@@ -2,6 +2,14 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 4.9.0 – 2026-12-20
+- Log: names the reverse proxy the requests come through – once per proxy address, with its first request:
+  *Requests arrive via the proxy 172.20.0.5 (client address from its X-Forwarded-For header: 203.0.113.9).*
+  While `MAILROUTER_TRUSTED_PROXIES` is not set, a warning gives the entry to copy into `.env`. A proxy header from
+  an untrusted address is reported as well (*Proxy header … ignored*), with the entry that would trust it. At most
+  1,000 addresses are remembered, so faked headers cannot flood the log.
+- README and `.env.example` updated.
+
 ## 4.8.1 – 2026-12-20
 - Fix: lists (e.g. Deduplicate) showed a horizontal scrollbar under every mailbox, because the row icons were allowed
   to wrap and their column then got only its minimum width. The icons now stay in one row; only in narrow windows

@@ -11,12 +11,17 @@ MAILROUTER_PROXY_HOPS: number of proxies in a row that append to X-Forwarded-For
 How it fits in: create_app wraps the Flask WSGI app in TrustedProxyMiddleware. Everything that reads
 request.remote_addr afterwards – the access list (IP ranges), the login lock-out, the log lines – sees the real
 client address only if the request came through a trusted proxy, and the peer address otherwise.
+
+The log names every proxy once (4.9): "Requests arrive via the proxy …" for a trusted one – with the recommended
+MAILROUTER_TRUSTED_PROXIES entry while the variable is not set – and a warning when an untrusted address sends
+X-Forwarded-For, so the variable is easy to fill in.
 """
 from __future__ import annotations
 
 import ipaddress
 import logging
 import os
+import threading
 
 from werkzeug.middleware.proxy_fix import ProxyFix
 
@@ -63,6 +68,11 @@ class TrustedProxyMiddleware:
                         "reach the published port directly come from such an address too and could fake their IP "
                         "(access list). Set the exact address of your reverse proxy, or 'none' without one.",
                         DEFAULT_TRUSTED)
+            log.warning("The address of the proxy is logged with the first request that comes through it.")
+        # explicit = set by the operator; otherwise the default applies and the log recommends an entry
+        self.explicit = trusted is not None or bool(os.environ.get("MAILROUTER_TRUSTED_PROXIES", "").strip())
+        self._seen: set[tuple[str, bool]] = set()      # proxies already logged (address, trusted) – once each
+        self._seen_lock = threading.Lock()
         trusted = os.environ.get("MAILROUTER_TRUSTED_PROXIES", DEFAULT_TRUSTED) if trusted is None else trusted
         self.networks = parse_networks(trusted)
         if hops is None:
@@ -89,13 +99,45 @@ class TrustedProxyMiddleware:
             ip = ip.ipv4_mapped
         return any(ip in n for n in self.networks)
 
+    def client_of(self, xff: str) -> str:
+        """Client address ProxyFix takes from X-Forwarded-For: the hops-th entry from the right."""
+        parts = [p.strip() for p in (xff or "").split(",") if p.strip()]
+        if not parts:
+            return ""
+        return parts[-self.hops] if len(parts) >= self.hops else parts[0]
+
+    def report(self, peer: str, trusted: bool, client: str = "") -> None:
+        """Write once per proxy address to the log which proxy the requests come through – so that
+        MAILROUTER_TRUSTED_PROXIES is easy to fill in. Capped: changing foreign senders with a faked header must
+        neither fill the memory nor flood the log."""
+        with self._seen_lock:
+            if (peer, trusted) in self._seen or len(self._seen) > 1000:
+                return
+            self._seen.add((peer, trusted))
+        if trusted:
+            log.info("Requests arrive via the proxy %s (client address from its X-Forwarded-For header: %s).",
+                     peer, client or "–")
+            if not self.explicit:
+                log.warning("MAILROUTER_TRUSTED_PROXIES is not set – recommended entry in .env: "
+                            "MAILROUTER_TRUSTED_PROXIES=%s", peer)
+        else:
+            log.warning("Proxy header (X-Forwarded-For) from %s ignored – this address is not in "
+                        "MAILROUTER_TRUSTED_PROXIES, so the log, the login lock-out and the access list see %s "
+                        "instead of the real client. If this is your reverse proxy, enter it in .env: "
+                        "MAILROUTER_TRUSTED_PROXIES=%s", peer, peer, peer)
+
     def __call__(self, environ, start_response):
         """WSGI entry: strip the proxy headers of untrusted peers, apply ProxyFix for trusted ones."""
-        if not self.trusted(environ.get("REMOTE_ADDR")):
+        peer = environ.get("REMOTE_ADDR")
+        if not self.trusted(peer):
+            if peer and (environ.get("HTTP_X_FORWARDED_FOR") or environ.get("HTTP_X_REAL_IP")):
+                self.report(peer, False)
             for h in _PROXY_HEADERS:
                 environ.pop(h, None)
             return self.app(environ, start_response)
         # nginx setups often only send X-Real-IP
         if "HTTP_X_FORWARDED_FOR" not in environ and environ.get("HTTP_X_REAL_IP"):
             environ["HTTP_X_FORWARDED_FOR"] = environ["HTTP_X_REAL_IP"].strip()
+        if peer and environ.get("HTTP_X_FORWARDED_FOR"):
+            self.report(peer, True, self.client_of(environ["HTTP_X_FORWARDED_FOR"]))
         return self.fixed(environ, start_response)
