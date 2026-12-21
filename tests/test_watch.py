@@ -212,3 +212,16 @@ def test_sub_rule_labels_must_be_unique():
 def read_rules(proc):
     from mailrouter.rules import read_entries
     return read_entries(proc.config.rules_file)
+
+
+def test_monitoring_with_a_running_service(tmp_path):
+    """4.12.1: the new channel must not overwrite the last run (PRTG answered HTTP 500 while the service ran)."""
+    from mailrouter.worker import RunRecord, WorkerStatus
+    proc, graph, http, store = setup(tmp_path, backup_rule(), [mail(subject="[Success]")])
+    stats = proc.run_once()
+    now = datetime.now(timezone.utc)
+    status = WorkerStatus(running=True, last=RunRecord(started=now, finished=now, stats=stats))
+    m = mon.collect(proc.config, store, status, use_cache=False)
+    assert m.service_running == 1 and m.last_run_age >= 0 and m.last_mail_age >= 0
+    assert not any("last run failed" in p for p in m.problems)
+    assert mon.prtg_json(m)["prtg"]["text"] == str(m.health)

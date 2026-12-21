@@ -2,6 +2,11 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 4.12.1 – 2026-12-21
+- Fix: `/api/prtg`, `/api/health` and the PRTG push failed with HTTP 500 (*'str' object has no attribute 'error'*)
+  while the background service was running and mails had been processed – the new channel *Time since last mail*
+  (4.11.0) overwrote the last run that the health check reads afterwards. Test added.
+
 ## 4.12.0 – 2026-12-21
 - **Watch per sub-rule:** many customer systems in one rule. In a *detailed* rule every sub-rule gets the fields
   **Watch label** (e.g. “ACME – file server”) and **Own hours** (empty = the rule's *Alert after*), shown while the

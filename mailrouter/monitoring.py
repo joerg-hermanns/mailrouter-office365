@@ -256,9 +256,9 @@ def _collect(config, store, status, config_error, now: datetime) -> Metrics:
     # missing backup mail is a problem of the backup, not of MailRouter
     if store is not None:
         try:
-            last = store.last_processed_at()
-            if last:
-                when = datetime.fromisoformat(last.replace("Z", "+00:00"))
+            last_mail = store.last_processed_at()          # not "last": that is the last run (verdict below)
+            if last_mail:
+                when = datetime.fromisoformat(last_mail.replace("Z", "+00:00"))
                 m.last_mail_age = max(0, int((now - when.astimezone()).total_seconds()))
             if rs is not None:
                 from . import watch as wt
