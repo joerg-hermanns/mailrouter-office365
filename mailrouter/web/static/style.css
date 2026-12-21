@@ -40,9 +40,21 @@ ol.cond-list { margin: 2px 0 0; padding-left: 20px; }
 .cg-op { font-size: 11px; font-weight: 700; letter-spacing: .05em; margin: 4px 0 4px 6px; color: var(--muted); }
 .cg-op.op-and { color: var(--ok); } .cg-op.op-or { color: var(--warn); }
 .cl { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--card); }
-/* 4.12: watch label of a sub-rule – only while the watch of the rule is switched on */
+/* 4.12: own hours of the watch – only while the watch of the rule is switched on */
 #ruleform:not(:has(#watch-enabled:checked)) .cl-watch { display: none; }
-.cl-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
+.cl-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+/* 4.13: the label is the heading; a click folds the sub-rule (collapsed: one line with a short summary) */
+.cl-toggle { all: unset; cursor: pointer; display: flex; align-items: baseline; gap: 8px; flex: 1; min-width: 0; padding: 2px 0; }
+.cl-toggle:focus-visible { outline: 2px solid var(--accent, #2563eb); outline-offset: 2px; border-radius: 4px; }
+.cl-caret { display: inline-block; transition: transform .15s; color: var(--muted); transform: rotate(90deg); }
+.cl.collapsed .cl-caret { transform: none; }
+.cl-num { font-size: 12px; font-weight: 700; color: var(--muted); border: 1px solid var(--line); border-radius: 99px; padding: 0 7px; }
+.cl-title { font-size: 15px; flex: 0 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cl-num, .cl-caret { flex: none; }
+.cl-brief { display: none; flex: 1 1 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.cl.collapsed .cl-brief { display: inline; }
+.cl.collapsed .cl-body { display: none; }
+.cl.collapsed .cl-head { margin-bottom: 0; }
 .cl .grid { gap: 8px; }
 .ph-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-top: 2px; }   /* rule form: placeholders under an action */
 .ph-bar .ph-help { flex-basis: 100%; line-height: 1.5; }

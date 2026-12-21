@@ -106,8 +106,8 @@ def mail_link(mail: MailView, mailbox: str = "") -> str:
 _ALIASES = {"betreff": "subject", "absender": "sender", "absender_name": "sender_name", "empfangen": "received",
             "vorschau": "preview", "text": "body", "regel": "rule", "postfach": "mailbox"}
 
-PLACEHOLDERS = ["subject", "sender", "sender_name", "received", "preview", "body", "rule", "mailbox", "inbox_tab", "link",
-                "appinstance"]
+PLACEHOLDERS = ["subject", "sender", "sender_name", "received", "preview", "body", "rule", "match_label", "mailbox",
+                "inbox_tab", "link", "appinstance"]
 
 # values found by the rule's "search regex" in the mail text: its named groups {regex-NAME}
 # (3.27: the numbered {searchregex1} … {searchregex9} were removed)
@@ -157,6 +157,7 @@ def context_for(mail: MailView, rule: Rule, mailbox: str = "") -> dict[str, str]
         "preview": mail.raw.get("bodyPreview") or mail.body[:250],
         "body": mail.body,
         "rule": rule.name,
+        "match_label": ", ".join(rule.match_labels(mail)),   # 4.13: labels of the sub-rules that matched
         "inbox_tab": mail.inbox_tab,
         "link": mail_link(mail, mailbox),
         "appinstance": app_name(),

@@ -269,11 +269,13 @@ def seed_watch(data: Path) -> None:
     entries = [e for e in entries if not e["id"].startswith("watch")]
     customers = rule("watch1", "Backups customer systems", 1, "[Success]")
     customers.update(mode="detailed", keywords=[], senders=[], condition=new_group("or", [
-        new_cond(senders=["backup@acme.example"], keywords=["[Success]"], watch_label="ACME – file server"),
-        new_cond(senders=["veeam@muster-gmbh.example"], keywords=["[Success]"], watch_label="Muster GmbH – Exchange"),
-        new_cond(senders=["nas@beispiel-ag.example"], keywords=["[Success]"], watch_label="Beispiel AG – NAS",
-                 watch_hours=170)]))
-    customers["watch"]["params"]["send_mail"]["subject"] = "Backup fehlt: {watch_label}"
+        new_cond(senders=["backup@acme.example"], keywords=["[Success]"], label="ACME – file server"),
+        new_cond(senders=["veeam@muster-gmbh.example"], keywords=["[Success]"], label="Muster GmbH – Exchange"),
+        new_cond(senders=["nas@beispiel-ag.example"], keywords=["[Success]"], label="Beispiel AG – NAS",
+                 watch_hours=170),
+        new_cond(senders=["backup@sample-kg.example", "veeam@sample-kg.example"], keywords=["[Success]"],
+                 label="Sample KG – Hyper-V")]))
+    customers["watch"]["params"]["send_mail"]["subject"] = "Backup fehlt: {match_label}"
     entries[:0] = [normalize_entry(customers),
                    rule("watch2", "Backup Exchange [Success]", 2, "[Success] Exchange",
                         days=["mon", "tue", "wed", "thu", "fri"], time_from="07:00", time_to="19:00"),
@@ -403,6 +405,8 @@ def run(base: str, user: str, password: str, data: Path, only: set[str]) -> None
                 b.go(f"{base}/rules/watch1")
                 step(b, "Condition")
                 b.js("document.querySelectorAll('.sticky-bar').forEach(e => e.style.visibility = 'hidden')")
+                # 4.13: more than 3 sub-rules start collapsed – open the first one to show its fields
+                b.js("document.querySelector('#cond-tree .cl-toggle').click()")
                 b.shot("32-waechter-teilregeln", "#cond-detailed", pad=12)
             if want("30-waechter-liste"):
                 b.go(f"{base}/rules")

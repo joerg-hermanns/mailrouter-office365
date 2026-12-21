@@ -427,11 +427,13 @@ class Processor:
         target = (st.DELETE_HARD if rule.delete_mode == "permanent" else st.DELETE_SOFT) if rule.deletes \
             else rule.target_folder
         nl = f" (newsletter: {'; '.join(mail.newsletter_reasons)})" if rule.newsletter_only else ""
+        labels = ", ".join(rule.match_labels(mail))      # 4.13: labels of the sub-rules that matched
+        shown = rule.name + (f" [{labels}]" if labels else "")
         log.info("%s Rule '%s' matches '%s' from %s%s%s -> %s",
-                 tag, rule.name, mail.subject, mail.sender, tab, nl, actions_text(rule.actions))
+                 tag, shown, mail.subject, mail.sender, tab, nl, actions_text(rule.actions))
         if self.dry_run:
             stats.success += 1
-            stats.details.append(f"[DRY RUN] {tag} {mail.sender} | {mail.subject}{tab} -> rule '{rule.name}' "
+            stats.details.append(f"[DRY RUN] {tag} {mail.sender} | {mail.subject}{tab} -> rule '{shown}' "
                                  f"-> {actions_text(rule.actions)} -> {_label(target)}")
             return
 
@@ -457,17 +459,18 @@ class Processor:
                     log.info("[%s]   OK %s", box.address, describe_changes(changes))
                 except Exception as exc:  # noqa: BLE001 – never fail the rule because of this
                     log.warning("[%s]   changing the mail (%s) failed: %s", box.address, describe_changes(changes), exc)
-            self.store.set(mail.id, st.ACTION_OK, rule=rule.name, target=target, **meta)
+            self.store.set(mail.id, st.ACTION_OK, rule=rule.name, target=target, match_label=labels, **meta)
             self._finish(box, mail, target, st.DONE, stats)
             stats.success += 1
             limited = f" (limit reached, skipped: {', '.join(self._limited)})" if self._limited else ""
-            stats.details.append(f"✓ {rule.name}: {tag} {mail.sender} | {mail.subject} -> {_label(target)}{limited}")
+            stats.details.append(f"✓ {shown}: {tag} {mail.sender} | {mail.subject} -> {_label(target)}{limited}")
         else:
             err_folder = rule.error_folder or box.error
-            self.store.set(mail.id, st.ACTION_FAILED, rule=rule.name, target=err_folder, error=error, **meta)
+            self.store.set(mail.id, st.ACTION_FAILED, rule=rule.name, target=err_folder, error=error,
+                           match_label=labels, **meta)
             self._finish(box, mail, err_folder, st.FAILED_MOVED, stats, error=error)
             stats.failed += 1
-            stats.details.append(f"✗ {rule.name}: {tag} {mail.sender} | {mail.subject} -> {err_folder}: {error}")
+            stats.details.append(f"✗ {shown}: {tag} {mail.sender} | {mail.subject} -> {err_folder}: {error}")
             self._notify_error(mail, rule, error, box)
 
     def _run_actions(self, mail: MailView, rule: Rule, box: Box) -> str | None:

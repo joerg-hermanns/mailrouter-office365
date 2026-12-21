@@ -2,6 +2,21 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 4.13.0 – 2026-12-21
+- **Label per sub-rule** for all actions: the field *Watch label* of 4.12 is now **Label** and always available. New
+  placeholder **`{match_label}`** in every action (send mail, forward, reply, Teams, webhook, executor,
+  MessageRouter): the labels of the sub-rules that matched the mail, comma-separated; empty for a simple rule – so
+  `OK[[: {match_label}]]` leaves the part out. Teams shows it as *Label*, webhook and executor send `match_label`.
+- `{watch_label}` was removed – use `{match_label}`. Stored labels of 4.12 are taken over automatically; the default
+  watch texts now read “No mail for 31 h: Backups – ACME file server”.
+- Watch: sub-rules with the same label count together (one customer, several sender addresses) – they only need the
+  same own hours.
+- Condition editor: the label is the **heading** of the sub-rule; a click on it folds the sub-rule to one line (label
+  and a short summary), *Collapse all* / *Expand all*; with more than 3 sub-rules they start folded. (Up to 50
+  sub-rules since 4.12.0.)
+- **Processed mails** shows the label next to the rule and finds it in the search; log and run details name it.
+- User guide, README and tests updated (picture 32 new).
+
 ## 4.12.2 – 2026-12-21
 - Docker image now based on **Python 3.14** (`python:3.14-slim`, was 3.12): longer support (security fixes until
   2030) and a slightly faster runtime. No change to data or configuration; the start line of the log shows the new

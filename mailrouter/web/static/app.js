@@ -1089,22 +1089,30 @@ const MR = (() => {
     const formula = document.getElementById('cond-formula');
     const labels = JSON.parse(document.getElementById('cond-labels').textContent);
     const maxDepth = Number(tree.dataset.maxDepth) || 4;
-    const maxLeaves = Number(tree.dataset.maxLeaves) || 20;
+    const maxLeaves = Number(tree.dataset.maxLeaves) || 50;
     const simple = document.getElementById('cond-simple');
     const detailed = document.getElementById('cond-detailed');
     const form = tree.closest('form');
     const field = (name) => form.querySelector(`[name="${name}"]`);
     const lines = (s) => String(s || '').split('\n').map((x) => x.trim()).filter(Boolean);
     const leaf = (o = {}) => ({ type: 'cond', senders: [], keywords: [], search_in: 'subject+body', keyword_logic: 'ANY',
-      attachment: 'any', attachment_names: [], watch_label: '', watch_hours: 0, ...o });
+      attachment: 'any', attachment_names: [], label: '', watch_hours: 0, ...o });
     const flagSel = document.getElementById('flag-select');
     const flagDays = document.getElementById('flag-days-wrap');
     if (flagSel && flagDays) flagSel.addEventListener('change', () => flagDays.classList.toggle('hidden', flagSel.value !== 'due'));
     const group = (op = 'or', items = []) => ({ type: 'group', op, items });
-    const icons_eye = '<span aria-hidden="true">👁</span>';
     let root = null;
     try { root = JSON.parse(hidden.value || 'null'); } catch (e) { root = null; }
     if (root && root.type !== 'group') root = group('or', [root]);
+    // 4.13: sub-rules can be collapsed (kept per sub-rule object, not saved); with more than 3 they start collapsed
+    const closed = new WeakSet();
+    const allLeaves = (n) => (!n ? [] : n.type === 'group' ? n.items.flatMap(allLeaves) : [n]);
+    if (allLeaves(root).length > 3) allLeaves(root).forEach((x) => closed.add(x));
+    const brief = (n) => {
+      const who = (n.senders || []).join(', ') || 'anyone';
+      const kw = (n.keywords || []).length ? ` · ${(n.keywords || []).join(', ')}` : '';
+      return `From: ${who}${kw}`;
+    };
 
     const countLeaves = (n) => (n.type === 'group' ? n.items.reduce((s, i) => s + countLeaves(i), 0) : 1);
     const describe = (n) => {
@@ -1139,15 +1147,42 @@ const MR = (() => {
     const renderLeaf = (n, parent) => {
       counter += 1;
       const box = el('div', 'cl');
+      box.classList.toggle('collapsed', closed.has(n));
       const head = el('div', 'cl-head');
-      head.appendChild(el('strong', null, `Sub-rule ${counter}`));
+      // the label is the heading of the sub-rule (else "Sub-rule N"); a click on the heading folds it
+      const tog = el('button', 'cl-toggle');
+      tog.type = 'button';
+      tog.title = 'Show / hide the details of this sub-rule';
+      const num = el('span', 'cl-num', String(counter));
+      const title = el('strong', 'cl-title');
+      const sum = el('span', 'cl-brief muted small');
+      const fillHead = () => {
+        title.textContent = n.label || `Sub-rule ${num.textContent}`;
+        title.classList.toggle('muted', !n.label);
+        sum.textContent = brief(n);
+      };
+      tog.append(el('span', 'cl-caret', '▸'), num, title, sum);
+      tog.setAttribute('aria-expanded', String(!closed.has(n)));
+      tog.addEventListener('click', () => {
+        if (closed.has(n)) closed.delete(n); else closed.add(n);
+        box.classList.toggle('collapsed', closed.has(n));
+        tog.setAttribute('aria-expanded', String(!closed.has(n)));
+      });
+      head.appendChild(tog);
       head.appendChild(button('✕', 'Remove this sub-rule', () => { parent.items.splice(parent.items.indexOf(n), 1); render(); }, 'btn small danger'));
       box.appendChild(head);
-      const grid = el('div', 'grid cols2');
+      const grid = el('div', 'grid cols2 cl-body');
+      // 4.13: label – heading of the sub-rule, {match_label} in the actions, watched on its own by the watch
+      const l0 = el('label', 'span2', 'Label <span class="muted">(optional) – heading of this sub-rule, <code>{match_label}</code> in the actions</span>');
+      l0.title = 'E.g. the customer system. Shown as heading, available as {match_label} in the texts of the actions, and the watch watches every label on its own.';
+      const lb = el('input'); lb.placeholder = 'e.g. ACME – file server'; lb.maxLength = 100; lb.value = n.label || '';
+      lb.addEventListener('input', () => { n.label = lb.value; fillHead(); sync(); });
+      l0.appendChild(lb);
+      grid.appendChild(l0);
       const ta = (label, key, ph) => {
         const l = el('label', null, esc(label));
         const t = el('textarea'); t.rows = 3; t.placeholder = ph; t.dataset.field = key; t.value = (n[key] || []).join('\n');
-        t.addEventListener('input', () => { n[key] = lines(t.value); sync(); });
+        t.addEventListener('input', () => { n[key] = lines(t.value); fillHead(); sync(); });
         l.appendChild(t);
         return l;
       };
@@ -1169,21 +1204,16 @@ const MR = (() => {
       l4.appendChild(names);
       grid.appendChild(l3);
       grid.appendChild(l4);
-      // 4.12: watch label and own hours – only shown while the watch of the rule is switched on (CSS .cl-watch)
-      const l5 = el('label', 'cl-watch', `<span>${icons_eye} Watch label <span class="muted">(optional)</span></span>`);
-      l5.title = 'Watch this sub-rule on its own – e.g. the name of the customer system. Used as {watch_label} in the alerts.';
-      const wl = el('input'); wl.placeholder = 'e.g. ACME – file server'; wl.maxLength = 100; wl.value = n.watch_label || '';
-      wl.addEventListener('input', () => { n.watch_label = wl.value; sync(); });
-      l5.appendChild(wl);
-      const l6 = el('label', 'cl-watch', '<span>Own hours <span class="muted">(empty = rule)</span></span>');
+      // own hours of the watch – only shown while the watch of the rule is switched on (CSS .cl-watch)
+      const l6 = el('label', 'cl-watch', '<span>Watch: own hours <span class="muted">(empty = “Alert after” of the rule)</span></span>');
       l6.title = 'Alert after this many hours for this sub-rule – empty: “Alert after” of the rule';
       const wh = el('input'); wh.type = 'number'; wh.min = '0'; wh.max = '8760'; wh.className = 'inline-num';
       wh.value = n.watch_hours ? String(n.watch_hours) : '';
       wh.addEventListener('input', () => { n.watch_hours = Number(wh.value) || 0; sync(); });
       l6.appendChild(wh);
-      grid.appendChild(l5);
       grid.appendChild(l6);
       box.appendChild(grid);
+      fillHead();
       return box;
     };
 
@@ -1195,12 +1225,20 @@ const MR = (() => {
         (v) => { g.op = v; render(); }));
       const full = countLeaves(root) >= maxLeaves;
       const add = button('+ Sub-rule', 'Add a sub-rule here', () => { g.items.push(leaf()); render(); }, 'btn small');
+      add.title = `Add a sub-rule here (at most ${maxLeaves})`;
       add.disabled = full;
       head.appendChild(add);
       if (depth < maxDepth) {
         const br = button('+ Bracket', 'Add a bracket (group) here', () => { g.items.push(group(g.op === 'or' ? 'and' : 'or', [leaf()])); render(); }, 'btn small');
         br.disabled = full;
         head.appendChild(br);
+      }
+      if (!parent && allLeaves(root).length > 1) {
+        // 4.13: fold / unfold every sub-rule at once
+        head.appendChild(button('Collapse all', 'Show only the headings of all sub-rules',
+          () => { allLeaves(root).forEach((x) => closed.add(x)); render(); }));
+        head.appendChild(button('Expand all', 'Show the details of all sub-rules',
+          () => { allLeaves(root).forEach((x) => closed.delete(x)); render(); }));
       }
       if (parent) {
         head.appendChild(button('✕ Remove bracket', 'Remove this bracket with everything in it',
@@ -1683,11 +1721,11 @@ const MR = (() => {
         let labelled = 0;
         if ((checked('mode')[0] || 'simple') === 'detailed') {
           try {
-            const walk = (x) => (x.type === 'group' ? x.items.reduce((s, i) => s + walk(i), 0) : (String(x.watch_label || '').trim() ? 1 : 0));
+            const walk = (x) => (x.type === 'group' ? x.items.reduce((s, i) => s + walk(i), 0) : (String(x.label || '').trim() ? 1 : 0));
             labelled = walk(JSON.parse(val('condition') || 'null') || { type: 'group', items: [] });
           } catch (e) { labelled = 0; }
         }
-        const per = labelled ? ` <span class="muted">(each of ${labelled} labelled sub-rule(s) on its own)</span>` : '';
+        const per = labelled ? ` <span class="muted">(each label of the sub-rules on its own)</span>` : '';
         out.push(`<div class="sum-line"><span class="sum-key">Watch</span> no mail for ${b((val('watch_hours') || '?') + ' h')}${per}: `
           + (wa.length ? wa.map(b).join(', ') : '<span class="err-text">choose an alert action</span>')
           + rep + (win ? ` <span class="muted">(only${win})</span>` : '')

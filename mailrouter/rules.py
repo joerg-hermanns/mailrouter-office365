@@ -456,6 +456,20 @@ class Rule:
     def _keywords_match(self, mail: "MailView") -> bool:
         return keywords_match(self.keywords, self.search_in, self.keyword_logic, mail, self.regex_values)
 
+    def match_labels(self, mail: "MailView") -> list[str]:
+        """The labels of the sub-rules that match this mail (4.13, {match_label}) – in sub-rule order, each once;
+        [] for a simple rule or when no labelled sub-rule matches."""
+        out: list[str] = []
+        for leaf in condition_leaves(self.condition):
+            name = str(leaf.get("label") or "")
+            if name and name.lower() not in (x.lower() for x in out):
+                try:
+                    if evaluate_condition(leaf, mail, self.regex_values):
+                        out.append(name)
+                except Exception:  # noqa: BLE001 – a label must never break the processing
+                    continue
+        return out
+
     def regex_values(self, mail: "MailView") -> dict[str, str]:
         """The values of the rule's search regex for this mail ({regex-x}) – for value keywords."""
         pattern = str(self.params.get("search_regex") or "")
@@ -619,9 +633,10 @@ OPS = {"and": "AND", "or": "OR"}
 
 def new_cond(**kw) -> dict:
     """A sub-rule (leaf of the condition tree) with defaults; kw overrides them."""
-    # watch_label / watch_hours (4.12): the watch looks at every sub-rule with a label on its own (watch.py)
+    # label (4.13, was watch_label in 4.12): names the sub-rule – {match_label} in the actions, and the watch looks
+    # at every label on its own (watch.py); watch_hours: own hours of the watch for it (0 = the rule's)
     return {"type": "cond", "senders": [], "keywords": [], "search_in": "subject+body", "keyword_logic": "ANY",
-            "attachment": "any", "attachment_names": [], "watch_label": "", "watch_hours": 0, **kw}
+            "attachment": "any", "attachment_names": [], "label": "", "watch_hours": 0, **kw}
 
 
 def new_group(op: str = "or", items: list | None = None) -> dict:
@@ -656,7 +671,8 @@ def normalize_condition(raw: Any) -> dict | None:
                             keyword_logic=KEYWORD_LOGIC_ALIASES.get(logic, logic),
                             attachment=str(n.get("attachment") or "any").strip().lower(),
                             attachment_names=split_list(n.get("attachment_names")),
-                            watch_label=re.sub(r"\s+", " ", str(n.get("watch_label") or "")).strip()[:100],
+                            # 4.12 stored it as watch_label – taken over once
+                            label=re.sub(r"\s+", " ", str(n.get("label") or n.get("watch_label") or "")).strip()[:100],
                             watch_hours=_int_or_raw(n.get("watch_hours"), 0))
         return {"type": "invalid", "error": f"unknown element type {n.get('type')!r}"}
     node = norm(raw)

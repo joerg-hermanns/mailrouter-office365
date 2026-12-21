@@ -173,7 +173,11 @@ Unter **Weekdays, time, inbox tab and newsletter filter** (aufklappen) gibt es E
 - **Inbox tab (Focused Inbox):** *Focused only* oder *Other only* – nur Mails aus „Relevant“ oder „Sonstige“.
 - **Only process if newsletter detected:** die Regel greift nur bei Newslettern und Massenmails.
 
-Für komplexe Bedingungen schaltest du oben von **Simple** auf **Detailed**. Dann verknüpfst du mehrere Teilregeln mit **AND** / **OR** und Klammern, z. B. `(1 OR 2) AND 3`.
+Für komplexe Bedingungen schaltest du oben von **Simple** auf **Detailed**. Dann verknüpfst du mehrere Teilregeln mit **AND** / **OR** und Klammern, z. B. `(1 OR 2) AND 3`. Eine Regel kann bis zu 50 Teilregeln haben.
+
+Jede Teilregel kann ein **Label** bekommen, z. B. den Namen des Kundensystems. Das Label steht als Überschrift über der Teilregel. In den Aktionen setzt du es mit `{match_label}` ein, z. B. Betreff `Backup OK: {match_label}`. So siehst du sofort, welche Teilregel gegriffen hat. **Processed mails** zeigt das Label ebenfalls, und die Suche dort findet es.
+
+Ein Klick auf die Überschrift klappt eine Teilregel auf oder zu. Zugeklappt siehst du nur das Label und eine Kurzfassung (Absender, Stichwörter). **Collapse all** und **Expand all** klappen alle auf einmal. Hat eine Regel mehr als drei Teilregeln, sind sie beim Öffnen zugeklappt.
 
 ### Schritt 3: Search regex (optional)
 
@@ -207,6 +211,7 @@ In Betreff und Text setzt du Platzhalter ein. Unter jeder eingeschalteten Aktion
 | `{received}` | Empfangszeit |
 | `{preview}` / `{body}` | Textanfang / ganzer Text |
 | `{rule}` / `{mailbox}` | Name der Regel / Postfach |
+| `{match_label}` | Label der Teilregel(n), die gegriffen haben – mehrere mit Komma getrennt; leer bei einfachen Regeln |
 | `{inbox_tab}` | Posteingangs-Register (Focused / Other) |
 | `{link}` | Link, der die Mail in Outlook im Web öffnet |
 | `{appinstance}` | Name dieser MailRouter-Installation |
@@ -259,7 +264,7 @@ Schalte **Alert when no mail arrives** ein. Erst dann erscheinen die Einstellung
 | **Alert actions** | wie alarmiert wird: **send_mail**, **teams**, **webhook**, **executor** oder **messagerouter** – jede Aktion mit eigenen Empfängern, eigenem Betreff und Text |
 | **Send “back again”** | meldet über dieselben Kanäle, wenn nach einem Alarm wieder eine Mail kommt – mit eigenem Betreff und Text |
 
-In Betreff und Text kannst du diese Platzhalter verwenden: `{watch_label}` (Kenner der Teilregel, siehe unten – sonst der Name der Regel), `{rule}` (Name der Regel), `{mailbox}`, `{last_seen}` (Eingang der letzten Mail), `{silent_hours}` (Stunden ohne Mail) und `{threshold}` (der Wert aus **Alert after**). Lässt du Betreff oder Text leer, schickt MailRouter einen fertigen Standardtext.
+In Betreff und Text kannst du diese Platzhalter verwenden: `{rule}` (Name der Regel), `{match_label}` (Label der Teilregel, siehe unten – leer, wenn die Regel als Ganzes überwacht wird), `{mailbox}`, `{last_seen}` (Eingang der letzten Mail), `{silent_hours}` (Stunden ohne Mail) und `{threshold}` (der Wert aus **Alert after**). Lässt du Betreff oder Text leer, schickt MailRouter einen fertigen Standardtext.
 
 > **Wichtig – die Reihenfolge der Regeln zählt:** Der Wächter sieht nur Mails, die **seine** Regel bekommt. Es gilt immer die **erste passende Regel**. Nimmt eine Regel mit niedrigerer Nummer die *[Success]*-Mails vorher weg (z. B. eine allgemeine Regel für alle Mails des Backup-Absenders), bekommt die Wächter-Regel nie eine Mail und meldet nach Ablauf der Zeit Alarm. Gib der Wächter-Regel deshalb eine niedrigere Nummer als allgemeinere Regeln und prüfe sie mit **▶ Simulate**.
 
@@ -275,18 +280,17 @@ In Betreff und Text kannst du diese Platzhalter verwenden: `{watch_label}` (Kenn
 
 Bekommst du Backup-Mails von vielen Kundensystemen, brauchst du nicht für jedes System eine eigene Regel. Lege **eine** Regel im Modus **Detailed** an (Schritt *Condition*) und darin **eine Teilregel pro System** – meist unterscheidet sie der Absender. Verknüpfe die Teilregeln mit **OR**.
 
-Ist der Wächter eingeschaltet, hat jede Teilregel zwei zusätzliche Felder:
+Gib jeder Teilregel ein **Label** (Schritt 2), z. B. *ACME – file server*. Ist der Wächter eingeschaltet, wird jedes Label **einzeln** überwacht: eigener Alarm, eigene Wiederholung, eigenes „back again“. In den Texten steht das Label für `{match_label}`, z. B. Betreff `Backup fehlt: {match_label}`. Ohne eigenen Text schreibt MailRouter Regelname und Label in den Betreff.
 
-- **Watch label:** der Kenner des Systems, z. B. *ACME – file server*. Jede Teilregel mit Kenner wird **einzeln** überwacht: eigener Alarm, eigene Wiederholung, eigenes „back again“. In den Texten steht der Kenner für `{watch_label}`, z. B. Betreff `Backup fehlt: {watch_label}`.
-- **Own hours:** eigene Stunden für dieses System, z. B. 170 für ein System, das nur einmal pro Woche sichert. Leer = **Alert after** der Regel.
+Zusätzlich hat jede Teilregel bei eingeschaltetem Wächter das Feld **Watch: own hours**: eigene Stunden für dieses System, z. B. 170 für ein System, das nur einmal pro Woche sichert. Leer = **Alert after** der Regel.
 
-![Teilregeln mit Kenner und eigenen Stunden](img/32-waechter-teilregeln.jpg)
+![Teilregeln mit Label als Überschrift – die erste aufgeklappt](img/32-waechter-teilregeln.jpg)
 
-Teilregeln ohne Kenner werden nicht einzeln überwacht. Hat keine Teilregel einen Kenner, überwacht der Wächter die Regel als Ganzes. Jeder Kenner darf in einer Regel nur einmal vorkommen. Änderst du einen Kenner, beginnt der Wächter für dieses System neu und wartet auf die erste Mail. Eine Regel kann bis zu 50 Teilregeln haben.
+Teilregeln ohne Label werden nicht einzeln überwacht. Hat keine Teilregel ein Label, überwacht der Wächter die Regel als Ganzes. Schickt ein Kunde von zwei Adressen, gib beiden Teilregeln **dasselbe** Label: Sie zählen dann zusammen (gleiche eigene Stunden vorausgesetzt). Änderst du ein Label, beginnt der Wächter für dieses System neu und wartet auf die erste Mail.
 
-> **Tipp:** Die Suche der Regelliste findet auch die Kenner. Tippst du *ACME*, siehst du sofort die Regel mit dem ACME-System.
+> **Tipp:** Die Suche der Regelliste findet auch die Labels. Tippst du *ACME*, siehst du sofort die Regel mit dem ACME-System.
 
-Regeln im Alarm siehst du rot in der Regelliste und auf dem Dashboard. Bei einer Regel mit Kennern nennt die Liste die Systeme ohne Mail, das Dashboard zeigt jedes System in einer eigenen Zeile:
+Regeln im Alarm siehst du rot in der Regelliste und auf dem Dashboard. Bei einer Regel mit Labels nennt die Liste die Systeme ohne Mail, das Dashboard zeigt jedes System in einer eigenen Zeile:
 
 ![Regelliste mit Wächter: ein Kundensystem ohne Mail, letzte Mail vor 7 Stunden, wartet auf die erste Mail](img/30-waechter-liste.jpg)
 
@@ -680,7 +684,7 @@ Das **Dashboard** ist die Startseite für Administratoren. Es zeigt auf einen Bl
 
 ![Dashboard-Kachel Watch mit einem Kundensystem im Alarm](img/31-waechter-dashboard.jpg)
 
-**Überwachung mit PRTG:** Der Sensor hat zwei zusätzliche Kanäle. **Time since last mail** zeigt, wie viele Sekunden seit der letzten verarbeiteten Mail vergangen sind – egal in welchem Postfach und ob eine Regel passte. So merkst du, wenn gar keine Mails mehr ankommen. **Watch alarms** zählt die Regeln und Kundensysteme (Teilregeln mit Kenner) im Alarm. Beide Kanäle haben keine Grenzwerte und verändern **Health** nicht: Eine fehlende Backup-Mail ist ein Problem der Sicherung, nicht von MailRouter. Grenzwerte setzt du bei Bedarf selbst in PRTG.
+**Überwachung mit PRTG:** Der Sensor hat zwei zusätzliche Kanäle. **Time since last mail** zeigt, wie viele Sekunden seit der letzten verarbeiteten Mail vergangen sind – egal in welchem Postfach und ob eine Regel passte. So merkst du, wenn gar keine Mails mehr ankommen. **Watch alarms** zählt die Regeln und Kundensysteme (Labels der Teilregeln) im Alarm. Beide Kanäle haben keine Grenzwerte und verändern **Health** nicht: Eine fehlende Backup-Mail ist ein Problem der Sicherung, nicht von MailRouter. Grenzwerte setzt du bei Bedarf selbst in PRTG.
 
 **Knöpfe oben rechts:**
 
@@ -765,7 +769,7 @@ Nach 30 Fehlversuchen in 10 Minuten ist der Benutzername kurz gesperrt. Warte et
 | Target folder / Error folder | Zielordner / Fehlerordner |
 | Hits | Treffer einer Regel |
 | Watch / Alert | Wächter, meldet ausbleibende Mails / Alarm |
-| Watch label | Kenner einer Teilregel, die einzeln überwacht wird |
+| Label (Teilregel) | Name einer Teilregel – Überschrift, `{match_label}`, einzeln überwacht vom Wächter |
 | Back again | Entwarnung: es kam wieder eine Mail |
 | Processed mails | verarbeitete Mails |
 | Process again | erneut verarbeiten |

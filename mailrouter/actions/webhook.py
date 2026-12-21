@@ -36,6 +36,7 @@ class Webhook:
             raise ActionError(f"webhook '{p['webhook_url']}' is neither a URL nor configured in settings")
         payload = {
             "rule": ctx.rule.name,
+            "match_label": ctx.template_vars.get("match_label", ""),
             "mailbox": ctx.template_vars.get("mailbox"),
             "sender": ctx.mail.sender,
             "sender_name": ctx.mail.sender_name,
@@ -48,7 +49,7 @@ class Webhook:
             "message": render(p.get("message", ""), ctx.template_vars),
         }
         if ctx.watch:                                    # watch alert: no mail – what the watch knows instead
-            payload = {"event": ctx.watch.get("event"), "rule": ctx.rule.name, "label": ctx.watch.get("watch_label"),
+            payload = {"event": ctx.watch.get("event"), "rule": ctx.rule.name, "match_label": ctx.watch.get("match_label", ""),
                        "mailbox": ctx.watch.get("mailbox"),
                        "last_seen": ctx.watch.get("last_seen"), "silent_hours": ctx.watch.get("silent_hours"),
                        "threshold_hours": ctx.watch.get("threshold"), "subject": ctx.mail.subject,

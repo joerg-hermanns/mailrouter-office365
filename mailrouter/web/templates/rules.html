@@ -132,7 +132,7 @@
       {% set search = [e.name, e.senders|join(' '), e.keywords|join(' '), acts|join(' '), e.target_folder,
                        e.error_folder, e.send_mail_recipients|join(' '), e.forward_recipients|join(' '), e.send_mail_subject, e.teams_subject, e.teams_webhook, e.webhook_url, e.messagerouter_recipients|join(' '), e.priority|string,
                        'newsletter' if e.newsletter_only else '', 'mark as read' if e.mark_read else '',
-                       (condition_leaves(e.condition)|map(attribute='watch_label')|select|join(' ')) if e.mode == 'detailed' else '',
+                       (condition_leaves(e.condition)|map(attribute='label')|select|join(' ')) if e.mode == 'detailed' else '',
                        ('detailed ' ~ (condition_leaves(e.condition)|map(attribute='senders')|map('join', ' ')|join(' ')) ~ ' '
                         ~ (condition_leaves(e.condition)|map(attribute='keywords')|map('join', ' ')|join(' '))) if e.mode == 'detailed' else '']|select|join(' ')|lower %}
       <tr class="rule-row {{ 'inactive' if not e.active }} {{ 'has-error' if probs }}" data-search="{{ search }}"
@@ -155,7 +155,7 @@
           {% if e.mode == 'detailed' %}
           <div><span class="tag">Detailed</span> <code>{{ describe_condition(e.condition) or '–' }}</code></div>
           <ol class="cond-list">{% for c in condition_leaves(e.condition) %}
-            <li>{% if c.watch_label and e.watch.enabled %}<span class="tag" title="watched on its own">👁 {{ c.watch_label }}</span> {% endif %}<span class="muted">From:</span> {{ c.senders|join(', ') or 'anyone' }}{% if c.keywords %} ·
+            <li>{% if c.label %}<span class="tag" title="Label{{ ' – watched on its own' if e.watch.enabled }}">{{ '👁 ' if e.watch.enabled }}{{ c.label }}</span> {% endif %}<span class="muted">From:</span> {{ c.senders|join(', ') or 'anyone' }}{% if c.keywords %} ·
               <span class="muted">{{ 'all' if c.keyword_logic == 'ALL' else 'any' }} of:</span> {{ c.keywords|join(', ') }}{% endif %}
               {% if c.attachment == 'no' %} · 📎 none{% elif c.attachment_names %} · 📎 {{ c.attachment_names|join(', ') }}{% elif c.attachment == 'yes' %} · 📎 yes{% endif %}</li>
           {% endfor %}</ol>

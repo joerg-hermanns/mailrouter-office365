@@ -48,7 +48,8 @@
         <span class="muted small mail-from">{{ sender_label(r.sender, r.sender_name) }}{% if all_mailboxes|length > 1 and r.mailbox %} → {{ r.mailbox }}{% endif %}</span>
         {% if r.error %}<div class="err-text small pre">{{ r.error }}</div>{% endif %}</div></div></td>
       <td class="fit"><span class="pill {{ lab[1] }}">{{ lab[0] }}</span></td>
-      <td class="small route">{% if r.rule %}<span class="route-rule">{{ r.rule }}</span>{% else %}<span class="muted">no rule</span>{% endif %}
+      <td class="small route">{% if r.rule %}<span class="route-rule">{{ r.rule }}</span>{% if r.match_label %}
+        <span class="tag" title="Label of the matching sub-rule(s)">{{ r.match_label }}</span>{% endif %}{% else %}<span class="muted">no rule</span>{% endif %}
         {% if r.target %}<span class="muted route-target">→ {{ target_label(r.target) }}</span>{% endif %}</td>
       <td class="right fit">
         {% if r.mailbox and r.target != hard_delete %}

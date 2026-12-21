@@ -379,9 +379,10 @@
       <div class="flash warn small">Only the <strong>first matching rule</strong> counts: the watch sees a mail only if
         no rule with a lower number takes it first.</div>
       <p class="small muted">Many systems in one rule: switch the condition to <strong>Detailed</strong>, add one
-        sub-rule per system (e.g. per customer, linked with OR) and give each a <strong>Watch label</strong> – every
-        sub-rule with a label is then watched on its own (own alarm, own “back again”, optionally own hours) and
-        <code>{watch_label}</code> names it in the texts. Without labels the rule is watched as a whole.</p>
+        sub-rule per system (e.g. per customer, linked with OR) and give each a <strong>Label</strong> – every label is
+        then watched on its own (own alarm, own “back again”, optionally own hours) and <code>{match_label}</code>
+        names it in the texts. Sub-rules with the same label count together. Without labels the rule is watched as a
+        whole.</p>
       <div class="grid cols2">
         <label>Alert after
           <span class="inline-field"><input type="number" name="watch_hours" min="1" max="{{ watch_hours_max }}" value="{{ w.hours }}" class="inline-num"> hours without a mail</span>
@@ -445,8 +446,8 @@
           {% endfor %}
         </div>
         <small class="muted">Placeholders: {% for ph in watch_placeholders %}<code>{{ '{' ~ ph ~ '}' }}</code> {% endfor %}–
-          <code>{watch_label}</code> is the watch label of the sub-rule (else the rule name),
-          <code>{last_seen}</code> the received time of the last mail, <code>{silent_hours}</code> the hours without
+          <code>{match_label}</code> is the label of the sub-rule (empty for a rule watched as a whole –
+          <code>[[ – {match_label}]]</code> leaves the part out then), <code>{last_seen}</code> the received time of the last mail, <code>{silent_hours}</code> the hours without
           a mail, <code>{threshold}</code> the hours of “Alert after”. A webhook gets them as JSON fields
           (<code>event</code>: <code>watch_alert</code> / <code>watch_back</code>), an executor as <code>watch</code>.</small>
       </div>

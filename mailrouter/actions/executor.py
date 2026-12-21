@@ -323,6 +323,7 @@ class Executor:
                        **{str(k): render(str(val), v) for k, val in (p.get("params") or {}).items()}},
             "mail": {
                 "rule": ctx.rule.name,
+                "match_label": v.get("match_label", ""),
                 "mailbox": v.get("mailbox"),
                 "id": ctx.mail.id,
                 "internet_message_id": ctx.mail.raw.get("internetMessageId"),

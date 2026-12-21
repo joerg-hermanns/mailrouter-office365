@@ -48,7 +48,7 @@ def normalize_target(target: str | None) -> str | None:
     return _LEGACY_TARGETS.get(target, target) if target else target
 
 KEYS = ["message_id", "mailbox", "internet_id", "subject", "sender", "rule", "status", "target", "error", "updated_at",
-        "attempts", "sender_name"]
+        "attempts", "sender_name", "match_label"]
 
 
 def _now() -> str:
@@ -80,6 +80,8 @@ class StateStore:
             self.conn.execute("ALTER TABLE messages ADD COLUMN mailbox TEXT")
         if "sender_name" not in cols:  # migration from version 2.4
             self.conn.execute("ALTER TABLE messages ADD COLUMN sender_name TEXT")
+        if "match_label" not in cols:  # migration from version 4.13 – labels of the sub-rules that matched
+            self.conn.execute("ALTER TABLE messages ADD COLUMN match_label TEXT")
         if "attempts" not in cols:  # migration from version 2.0
             self.conn.execute("ALTER TABLE messages ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0")
         self.conn.execute("CREATE INDEX IF NOT EXISTS ix_messages_updated ON messages(updated_at)")
@@ -256,14 +258,16 @@ class StateStore:
 
     def set(self, message_id: str, status: str, *, mailbox: str | None = None, internet_id: str | None = None,
             subject: str | None = None, sender: str | None = None, rule: str | None = None,
-            target: str | None = None, error: str | None = None, sender_name: str | None = None) -> None:
+            target: str | None = None, error: str | None = None, sender_name: str | None = None,
+            match_label: str | None = None) -> None:
         """Insert or update a mail's row. Values passed as None keep the stored ones (COALESCE) – except
         `error`, which is always replaced, so a success clears an earlier error."""
         self.conn.execute("""
             INSERT INTO messages (message_id, mailbox, internet_id, subject, sender, rule, status, target, error,
-                                  updated_at, sender_name)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                  updated_at, sender_name, match_label)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(message_id) DO UPDATE SET
+                match_label = COALESCE(excluded.match_label, messages.match_label),
                 sender_name = COALESCE(excluded.sender_name, messages.sender_name),
                 mailbox     = COALESCE(excluded.mailbox, messages.mailbox),
                 internet_id = COALESCE(excluded.internet_id, messages.internet_id),
@@ -274,7 +278,8 @@ class StateStore:
                 target      = COALESCE(excluded.target, messages.target),
                 error       = excluded.error,
                 updated_at  = excluded.updated_at
-        """, (message_id, mailbox, internet_id, subject, sender, rule, status, target, error, _now(), sender_name))
+        """, (message_id, mailbox, internet_id, subject, sender, rule, status, target, error, _now(), sender_name,
+              match_label))
         self.conn.commit()
 
     def record_error(self, message_id: str, mailbox: str, error: str) -> int:
@@ -376,8 +381,9 @@ class StateStore:
                 where.append(f"lower(mailbox) IN ({', '.join('?' * len(mailboxes))})")
                 args.extend(m.lower() for m in mailboxes)
         if text:
-            where.append("(subject LIKE ? OR sender LIKE ? OR sender_name LIKE ? OR rule LIKE ? OR error LIKE ?)")
-            args.extend([f"%{text}%"] * 5)
+            where.append("(subject LIKE ? OR sender LIKE ? OR sender_name LIKE ? OR rule LIKE ? OR error LIKE ? "
+                         "OR match_label LIKE ?)")
+            args.extend([f"%{text}%"] * 6)
         clause = (" WHERE " + " AND ".join(where)) if where else ""
         total = self.conn.execute(f"SELECT COUNT(*) FROM messages{clause}", args).fetchone()[0]
         rows = self.conn.execute(

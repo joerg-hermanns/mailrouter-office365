@@ -156,13 +156,13 @@ def customer_rule(**watch):
     """4.12: one detailed rule, one sub-rule per customer system – each watched on its own."""
     from mailrouter.rules import new_cond, new_group
     tree = new_group("or", [
-        new_cond(senders=["backup@acme.example"], keywords=["[Success]"], watch_label="ACME Fileserver"),
-        new_cond(senders=["backup@muster.example"], keywords=["[Success]"], watch_label="Muster NAS", watch_hours=170),
+        new_cond(senders=["backup@acme.example"], keywords=["[Success]"], label="ACME Fileserver"),
+        new_cond(senders=["backup@muster.example"], keywords=["[Success]"], label="Muster NAS", watch_hours=170),
         new_cond(senders=["backup@other.example"], keywords=["[Success]"])])           # no label: not watched
     e = backup_rule(**watch)
     e.update(mode="detailed", condition=tree, keywords=[],
              watch={**e["watch"], "params": {**e["watch"]["params"],
-                                             "send_mail": {"recipients": ["it@x.de"], "subject": "Missing: {watch_label}"}}})
+                                             "send_mail": {"recipients": ["it@x.de"], "subject": "Missing: {match_label}"}}})
     return e
 
 
@@ -183,7 +183,7 @@ def test_sub_rules_are_watched_one_by_one(tmp_path):
     out = check(proc, T0 + timedelta(hours=30))
     assert len(out) == 1 and "Backup OK / ACME Fileserver" in out[0]             # Muster has 170 h of its own
     assert graph.sent[0][1] == "Missing: ACME Fileserver"
-    assert "No mail for 30 h: ACME Fileserver" in json.dumps(http.calls[0][1])     # default title with the label
+    assert "No mail for 30 h: Backup OK – ACME Fileserver" in json.dumps(http.calls[0][1], ensure_ascii=False)
     assert check(proc, T0 + timedelta(hours=171))[0].startswith("⚠ Watch 'Backup OK / Muster NAS'")
 
     ov = wt.overview(read_rules(proc), store, now=T0 + timedelta(hours=171))["bk"]
@@ -195,18 +195,50 @@ def test_sub_rules_are_watched_one_by_one(tmp_path):
     graph.messages["a2"] = m("a2", "backup@acme.example", "2026-12-05T10:00:00Z")
     graph.folder["a2"] = "inbox"
     proc.run_once()
-    assert graph.sent[-1][1] == "Mail arrived again: ACME Fileserver"
+    assert graph.sent[-1][1] == "Mail arrived again: Backup OK – ACME Fileserver"
     assert "alert_first" in wt.load_state(store, "bk#muster nas")
 
 
-def test_sub_rule_labels_must_be_unique():
+def test_same_label_counts_together():
+    """4.13: one customer with two sender addresses – two sub-rules, one label, one watch."""
     from mailrouter.rules import new_cond, new_group
     e = customer_rule()
-    e["condition"] = new_group("or", [new_cond(senders=["a@x"], watch_label="Same"),
-                                      new_cond(senders=["b@x"], watch_label="same", watch_hours="x")])
-    rs = build_ruleset([normalize_entry(e)], get_actions())
-    errs = " ".join(rs.errors)
-    assert "sub-rules 1 and 2 have the same watch label" in errs and "sub-rule 2: own hours" in errs
+    e["condition"] = new_group("or", [new_cond(senders=["a@x"], label="ACME"),
+                                      new_cond(senders=["b@x"], label="acme"),
+                                      new_cond(senders=["c@x"], label="Other", watch_hours="x")])
+    assert [t["key"] for t in wt.entry_targets(normalize_entry(e))] == ["bk#acme", "bk#other"]
+    errs = " ".join(build_ruleset([normalize_entry(e)], get_actions()).errors)
+    assert "sub-rule 3: own hours" in errs and "same label" not in errs
+    e["condition"]["items"][1]["watch_hours"] = 48
+    errs = " ".join(build_ruleset([normalize_entry(e)], get_actions()).errors)
+    assert "sub-rules 1 and 2 have the same label 'acme' but different own hours" in errs
+
+
+def test_match_label_in_actions_and_history(tmp_path):
+    """4.13: {match_label} names the labelled sub-rules that matched – in every action, and in the history."""
+    from mailrouter.rules import new_cond, new_group
+    e = new_entry(id="r", name="Backups", priority=1, mailbox="box@x.de", mode="detailed", target_folder="Done",
+                  actions=["send_mail", "webhook"], send_mail_recipients=["it@x.de"],
+                  send_mail_subject="OK[[: {match_label}]]", send_mail_message="{subject}",
+                  webhook_url="https://example.invalid/h",
+                  condition=new_group("and", [new_cond(senders=["*@acme.example"], label="ACME"),
+                                              new_cond(keywords=["[Success]"], label="Success"),
+                                              new_cond(keywords=["nothing-like-this"]), ]))
+    e["condition"]["items"][2] = new_group("or", [new_cond(keywords=["Backup"]), new_cond(keywords=["xyz"], label="XYZ")])
+    proc, graph, http, store = setup(tmp_path, e, [mail(sender="nas@acme.example", subject="Backup [Success]", id_="m1"),
+                                                   mail(sender="nas@acme.example", subject="Backup", id_="m2")])
+    proc.run_once()
+    assert graph.sent[0][1] == "OK: ACME, Success"                                 # XYZ did not match
+    assert http.calls[0][1]["match_label"] == "ACME, Success"
+    assert store.get("m1")["match_label"] == "ACME, Success"
+    assert store.search(text="acme, succ")[1] == 1                                  # the history search finds labels
+
+
+def test_old_watch_label_is_taken_over():
+    from mailrouter.rules import normalize_condition
+    c = normalize_condition({"type": "group", "op": "or", "items": [{"type": "cond", "senders": ["a@x"],
+                                                                      "watch_label": "Old"}]})
+    assert c["items"][0]["label"] == "Old" and "watch_label" not in c["items"][0]
 
 
 def read_rules(proc):
