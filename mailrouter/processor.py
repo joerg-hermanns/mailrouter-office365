@@ -437,7 +437,7 @@ class Processor:
 
         if rule.watch:                                   # 4.11: the watch counts every mail the rule matched
             try:
-                watch.record_hit(self.store, rule, mail.received)
+                watch.record_hit(self.store, rule, mail)
             except Exception as exc:  # noqa: BLE001
                 log.warning("Watch of rule '%s' could not be updated: %s", rule.name, exc)
 

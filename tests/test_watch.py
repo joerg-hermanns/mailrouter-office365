@@ -150,3 +150,65 @@ def test_monitoring_channels_do_not_touch_health(tmp_path):
     assert names["Watch alarms"] == {"channel": "Watch alarms", "value": 1, "unit": "Count"}
     assert "limitmode" not in names["Time since last mail"]
     assert not any("watch" in t.lower() for t in m.problems + m.warnings)
+
+
+def customer_rule(**watch):
+    """4.12: one detailed rule, one sub-rule per customer system – each watched on its own."""
+    from mailrouter.rules import new_cond, new_group
+    tree = new_group("or", [
+        new_cond(senders=["backup@acme.example"], keywords=["[Success]"], watch_label="ACME Fileserver"),
+        new_cond(senders=["backup@muster.example"], keywords=["[Success]"], watch_label="Muster NAS", watch_hours=170),
+        new_cond(senders=["backup@other.example"], keywords=["[Success]"])])           # no label: not watched
+    e = backup_rule(**watch)
+    e.update(mode="detailed", condition=tree, keywords=[],
+             watch={**e["watch"], "params": {**e["watch"]["params"],
+                                             "send_mail": {"recipients": ["it@x.de"], "subject": "Missing: {watch_label}"}}})
+    return e
+
+
+def test_sub_rules_are_watched_one_by_one(tmp_path):
+    def m(id_, sender, when):
+        x = mail(sender=sender, subject="Backup [Success]", id_=id_)
+        x["receivedDateTime"] = when
+        return x
+    proc, graph, http, store = setup(tmp_path, customer_rule(), [
+        m("a1", "backup@acme.example", "2026-11-28T10:00:00Z"),
+        m("m1", "backup@muster.example", "2026-11-28T10:00:00Z"),
+        m("o1", "backup@other.example", "2026-11-28T10:00:00Z")])
+    proc.run_once()
+    states = wt.load_states(store)
+    assert set(states) == {"bk#acme fileserver", "bk#muster nas"}                  # the unlabelled one is not watched
+    for k, s in states.items():
+        store.set_meta("watch:" + k, json.dumps({**s, "armed_at": "2026-11-28T10:00:00Z"}))
+    out = check(proc, T0 + timedelta(hours=30))
+    assert len(out) == 1 and "Backup OK / ACME Fileserver" in out[0]             # Muster has 170 h of its own
+    assert graph.sent[0][1] == "Missing: ACME Fileserver"
+    assert "No mail for 30 h: ACME Fileserver" in json.dumps(http.calls[0][1])     # default title with the label
+    assert check(proc, T0 + timedelta(hours=171))[0].startswith("⚠ Watch 'Backup OK / Muster NAS'")
+
+    ov = wt.overview(read_rules(proc), store, now=T0 + timedelta(hours=171))["bk"]
+    assert ov["status"] == "alarm" and ov["text"].startswith("no mail: ACME Fileserver (7 d 3 h), Muster NAS")
+    m_ = mon.collect(proc.config, store, None, use_cache=False)
+    assert m_.watch_alarms == 2
+
+    # ACME sends again: "back again" only for ACME
+    graph.messages["a2"] = m("a2", "backup@acme.example", "2026-12-05T10:00:00Z")
+    graph.folder["a2"] = "inbox"
+    proc.run_once()
+    assert graph.sent[-1][1] == "Mail arrived again: ACME Fileserver"
+    assert "alert_first" in wt.load_state(store, "bk#muster nas")
+
+
+def test_sub_rule_labels_must_be_unique():
+    from mailrouter.rules import new_cond, new_group
+    e = customer_rule()
+    e["condition"] = new_group("or", [new_cond(senders=["a@x"], watch_label="Same"),
+                                      new_cond(senders=["b@x"], watch_label="same", watch_hours="x")])
+    rs = build_ruleset([normalize_entry(e)], get_actions())
+    errs = " ".join(rs.errors)
+    assert "sub-rules 1 and 2 have the same watch label" in errs and "sub-rule 2: own hours" in errs
+
+
+def read_rules(proc):
+    from mailrouter.rules import read_entries
+    return read_entries(proc.config.rules_file)

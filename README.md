@@ -307,7 +307,7 @@ The rule form only shows the fields the selected actions need, and folder names 
 - **Attachments:** *with or without* (default), *only with attachments*, *only without attachments*, optionally **file name patterns** like `*.pdf; Rechnung*.xlsx; re:^INV-\d+` – at least one attachment has to match one pattern. Inline images do not count. The names are only read (one Graph request) when a rule with patterns gets that far. In detailed rules per sub-rule.
 - **Time:** only for mails received on chosen **weekdays** and/or within a **time window** (local time, `TZ`); a window ending before it starts runs over midnight, e.g. Mon–Fri 18:00–07:00 for out-of-hours mails. Applies to the whole rule in both modes.
 - **Only process if newsletter detected:** the rule then only applies to newsletters and bulk mails, recognised by the mail headers: `List-Unsubscribe` / `List-Unsubscribe-Post` (unsubscribe link – mandatory for bulk senders at Gmail, Yahoo and Microsoft), `List-Id`, `Precedence: bulk` or `list`, and the headers of mailing tools (Mailchimp, SendGrid, Salesforce Marketing Cloud, CleverReach, `X-Campaign…`). Sender and keywords still have to match (sender `*` = every newsletter); all other rules work as before. The headers are read only when such a rule gets that far for a mail (one extra Graph request). The log names the header that was found; *Sender details* on the Inbox check page shows for any mail whether it counts as newsletter. Note: discussion mailing lists also carry `List-Id` and therefore count as newsletters too.
-- **Simple or Detailed:** each rule is *Simple* (one set of senders and keywords, as described above) or *Detailed*. A detailed rule consists of several **sub-rules** – each with its own senders, keywords, "search in" and keyword logic – linked with **AND** / **OR**. **Brackets** group sub-rules and can contain further brackets (up to 4 levels, at most 20 sub-rules), so conditions like `((1 OR 2) AND (3 OR 4)) OR 5` are possible. In the form: *+ Sub-rule* and *+ Bracket* add elements, each bracket has its own AND/OR choice, *Remove bracket* deletes it with its content, *Unwrap* keeps the content; the formula is shown live and also in the rule list. Switching a rule to *Detailed* takes over its simple condition as sub-rule 1; switching back keeps the detailed condition for later. Inbox tab and the newsletter check apply to the whole rule in both modes.
+- **Simple or Detailed:** each rule is *Simple* (one set of senders and keywords, as described above) or *Detailed*. A detailed rule consists of several **sub-rules** – each with its own senders, keywords, "search in" and keyword logic – linked with **AND** / **OR**. **Brackets** group sub-rules and can contain further brackets (up to 4 levels, at most 50 sub-rules), so conditions like `((1 OR 2) AND (3 OR 4)) OR 5` are possible. In the form: *+ Sub-rule* and *+ Bracket* add elements, each bracket has its own AND/OR choice, *Remove bracket* deletes it with its content, *Unwrap* keeps the content; the formula is shown live and also in the rule list. Switching a rule to *Detailed* takes over its simple condition as sub-rule 1; switching back keeps the detailed condition for later. Inbox tab and the newsletter check apply to the whole rule in both modes.
 
 ### Target folder, error folder and marking
 
@@ -392,13 +392,17 @@ hours (0 = once), optionally *Only alert on* weekdays and a time window (outside
 start; the hours count all the time), the **alert actions** `send_mail`, `teams`, `webhook`, `executor`,
 `messagerouter` (each with its own fields; everything that needs a mail is not available) and *Send “back again”*
 (own subject and text, sent over the same channels when the next mail arrives after an alert). Placeholders:
-`{rule}`, `{mailbox}`, `{last_seen}`, `{silent_hours}`, `{threshold}`, `{appinstance}`. A webhook gets
+`{watch_label}`, `{rule}`, `{mailbox}`, `{last_seen}`, `{silent_hours}`, `{threshold}`, `{appinstance}`. A webhook gets
 `{"event": "watch_alert" | "watch_back", "rule", "mailbox", "last_seen", "silent_hours", "threshold_hours", "subject",
 "message"}`, an executor the key `watch` (the mail fields carry the alert texts, no `.eml`).
 
 - The hours count from the **received time** of the newest mail the rule matched – mails processed late (backlog
   after a downtime) do not cause a false alarm. Only the **first matching rule** counts, so the watched rule must not
   be preceded by a rule that takes the same mails.
+- **Many systems in one rule** (4.12): in a *detailed* rule every sub-rule with a **watch label** (e.g. the
+  customer system) is watched on its own – own alarm, repeat and “back again”, optionally its own hours (*Own hours*,
+  empty = the rule's). `{watch_label}` is that label (else the rule name); the webhook gets it as `label`. Without
+  labels the rule is watched as a whole; labels must be unique per rule. A detailed rule has up to 50 sub-rules.
 - The watch starts with the first mail after it was switched on (rule list: *waiting for the first mail*); switching
   the watch or the rule off forgets it.
 - MailRouter's own problems win: no check for a mailbox that could not be read or still has unprocessed mails, none

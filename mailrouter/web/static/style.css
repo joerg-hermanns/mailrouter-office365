@@ -40,6 +40,8 @@ ol.cond-list { margin: 2px 0 0; padding-left: 20px; }
 .cg-op { font-size: 11px; font-weight: 700; letter-spacing: .05em; margin: 4px 0 4px 6px; color: var(--muted); }
 .cg-op.op-and { color: var(--ok); } .cg-op.op-or { color: var(--warn); }
 .cl { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--card); }
+/* 4.12: watch label of a sub-rule – only while the watch of the rule is switched on */
+#ruleform:not(:has(#watch-enabled:checked)) .cl-watch { display: none; }
 .cl-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
 .cl .grid { gap: 8px; }
 .ph-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-top: 2px; }   /* rule form: placeholders under an action */

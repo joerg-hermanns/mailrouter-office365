@@ -2,6 +2,18 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 4.12.0 – 2026-12-21
+- **Watch per sub-rule:** many customer systems in one rule. In a *detailed* rule every sub-rule gets the fields
+  **Watch label** (e.g. “ACME – file server”) and **Own hours** (empty = the rule's *Alert after*), shown while the
+  watch is on. Every sub-rule with a label is watched on its own: own alarm, repeat and “back again”. Without labels
+  the rule is watched as a whole, as before; labels must be unique per rule.
+- New placeholder `{watch_label}` – the label of the sub-rule, else the rule name; the default texts use it. Teams
+  shows it as *Watched*, the webhook sends it as `label`.
+- Rule list: names the systems without mail (“no mail: ACME – file server (31 h)”), shows the labels at the
+  sub-rules and finds them in the search; dashboard: one row per system in alarm; PRTG *Watch alarms* counts systems.
+- A detailed rule may now have up to **50** sub-rules (was 20).
+- User guide (*Viele Systeme in einer Regel*, new picture 32), README and tests updated.
+
 ## 4.11.0 – 2026-12-21
 - **Watch** – a rule can now also report that its mails **stop coming** (e.g. the nightly “[Success]” mail of the
   backup). New step *Watch* in the rule form, off by default: *Alert after* N hours without a matching mail, *Repeat

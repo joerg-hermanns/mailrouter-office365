@@ -249,11 +249,12 @@ def post_form(b: Browser, path: str, fields: dict) -> int:
 
 # ------------------------------------------------------------------ the shots
 def seed_watch(data: Path) -> None:
-    """Three backup rules with the watch (4.11) and their states: one in alarm, one fine, one waiting – written
-    directly into the demo data (a second run replaces them)."""
+    """Backup rules with the watch (4.11) and their states – one detailed rule with a watched sub-rule per customer
+    system (4.12: one in alarm, one fine, one waiting), one rule fine, one waiting – written directly into the demo
+    data (a second run replaces them)."""
     import json
     from datetime import datetime, timedelta, timezone
-    from mailrouter.rules import new_entry, normalize_entry, read_entries, save_entries
+    from mailrouter.rules import new_cond, new_entry, new_group, normalize_entry, read_entries, save_entries
     from mailrouter.state import StateStore
     entries = read_entries(data / "rules.json")
     box = entries[0]["mailbox"] if entries else "inbox@your-company.com"
@@ -266,7 +267,14 @@ def seed_watch(data: Path) -> None:
                                          senders=["backup@your-company.com"], keywords=[kw], actions=["delete"],
                                          watch=watch))
     entries = [e for e in entries if not e["id"].startswith("watch")]
-    entries[:0] = [rule("watch1", "Backup Fileserver [Success]", 1, "[Success] Fileserver"),
+    customers = rule("watch1", "Backups customer systems", 1, "[Success]")
+    customers.update(mode="detailed", keywords=[], senders=[], condition=new_group("or", [
+        new_cond(senders=["backup@acme.example"], keywords=["[Success]"], watch_label="ACME – file server"),
+        new_cond(senders=["veeam@muster-gmbh.example"], keywords=["[Success]"], watch_label="Muster GmbH – Exchange"),
+        new_cond(senders=["nas@beispiel-ag.example"], keywords=["[Success]"], watch_label="Beispiel AG – NAS",
+                 watch_hours=170)]))
+    customers["watch"]["params"]["send_mail"]["subject"] = "Backup fehlt: {watch_label}"
+    entries[:0] = [normalize_entry(customers),
                    rule("watch2", "Backup Exchange [Success]", 2, "[Success] Exchange",
                         days=["mon", "tue", "wed", "thu", "fri"], time_from="07:00", time_to="19:00"),
                    rule("watch3", "Backup NAS [Success]", 3, "[Success] NAS", repeat_hours=0)]
@@ -274,14 +282,17 @@ def seed_watch(data: Path) -> None:
     s = StateStore(data / "mailrouter_state.sqlite")
     now = datetime.now(timezone.utc)
     iso = lambda d: d.strftime("%Y-%m-%dT%H:%M:%SZ")  # noqa: E731
-    s.set_meta("watch:watch1", json.dumps({"armed_at": iso(now - timedelta(days=9)),
+    for k in list(s.meta_with_prefix("watch:watch")):
+        s.delete_meta(k)
+    s.set_meta("watch:watch1#acme – file server", json.dumps({"armed_at": iso(now - timedelta(days=9)),
                                            "last_seen": iso(now - timedelta(hours=31)),
                                            "alert_first": iso(now - timedelta(hours=5)),
                                            "alert_last": iso(now - timedelta(hours=5)), "alerts": 1,
                                            "alert_seen": iso(now - timedelta(hours=31))}))
+    s.set_meta("watch:watch1#muster gmbh – exchange", json.dumps({"armed_at": iso(now - timedelta(days=9)),
+                                                                 "last_seen": iso(now - timedelta(hours=9))}))
     s.set_meta("watch:watch2", json.dumps({"armed_at": iso(now - timedelta(days=9)),
                                            "last_seen": iso(now - timedelta(hours=7))}))
-    s.delete_meta("watch:watch3")
 
 
 def run(base: str, user: str, password: str, data: Path, only: set[str]) -> None:
@@ -382,12 +393,17 @@ def run(base: str, user: str, password: str, data: Path, only: set[str]) -> None
             b.go(f"{base}/settings#dedup-defaults")
             b.settle(0.5)
             b.shot("28-dedup-vorgaben", "#dedup-defaults", pad=12)
-        if any(want(n) for n in ("29-waechter", "30-waechter-liste", "31-waechter-dashboard")):
+        if any(want(n) for n in ("29-waechter", "30-waechter-liste", "31-waechter-dashboard", "32-waechter-teilregeln")):
             seed_watch(data)                            # 4.11: the watch – form step, rule list, dashboard tile
             if want("29-waechter"):
                 b.go(f"{base}/rules/watch2")
                 step(b, "Watch")
                 b.shot("29-waechter", "main", pad=-2)
+            if want("32-waechter-teilregeln"):            # 4.12: watch labels of the sub-rules
+                b.go(f"{base}/rules/watch1")
+                step(b, "Condition")
+                b.js("document.querySelectorAll('.sticky-bar').forEach(e => e.style.visibility = 'hidden')")
+                b.shot("32-waechter-teilregeln", "#cond-detailed", pad=12)
             if want("30-waechter-liste"):
                 b.go(f"{base}/rules")
                 b.js("document.getElementById('rule-state').value = 'tag:watch';"
@@ -396,7 +412,7 @@ def run(base: str, user: str, password: str, data: Path, only: set[str]) -> None
                 b.shot("30-waechter-liste", "main .rule-group", pad=6)
             if want("31-waechter-dashboard"):
                 b.go(f"{base}/")
-                b.shot("31-waechter-dashboard", "#dash-watch", pad=12)
+                b.shot("31-waechter-dashboard", "#dash-watch", pad=4)
         if want("19-einstellungen"):
             b.go(f"{base}/settings")
             b.shot("19-einstellungen", "main", pad=-2)

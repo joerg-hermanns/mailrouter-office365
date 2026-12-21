@@ -48,7 +48,8 @@ class Webhook:
             "message": render(p.get("message", ""), ctx.template_vars),
         }
         if ctx.watch:                                    # watch alert: no mail – what the watch knows instead
-            payload = {"event": ctx.watch.get("event"), "rule": ctx.rule.name, "mailbox": ctx.watch.get("mailbox"),
+            payload = {"event": ctx.watch.get("event"), "rule": ctx.rule.name, "label": ctx.watch.get("watch_label"),
+                       "mailbox": ctx.watch.get("mailbox"),
                        "last_seen": ctx.watch.get("last_seen"), "silent_hours": ctx.watch.get("silent_hours"),
                        "threshold_hours": ctx.watch.get("threshold"), "subject": ctx.mail.subject,
                        "message": payload["message"]}

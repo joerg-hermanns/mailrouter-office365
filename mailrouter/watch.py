@@ -19,7 +19,10 @@ State – one meta key "watch:<rule id>" per rule in the state database (JSON):
   alert_seen   last_seen when the alarm started – a newer mail ends the alarm ("back again")
   retry_at     all alert actions failed: try again from then on
   last_error   the error of the last alert (shown in the rule list)
-A rule without state is "waiting for the first mail". The state is removed when the watch or the rule is switched off
+A detailed rule whose sub-rules have a *watch label* (4.12) is watched per labelled sub-rule instead: one state per
+sub-rule ("watch:<rule id>#<label>"), its own alarm, repeat and "back again"; the label is {watch_label} in the texts
+and a sub-rule may have its own hours (watch_hours, 0 = the rule's). Without labels the rule is watched as a whole.
+A rule (sub-rule) without state is "waiting for the first mail". The state is removed when the watch or the rule is switched off
 (or the rule becomes invalid), so switching it on again waits for the first mail again.
 
 MailRouter's own problems win: the check runs after a processing run and leaves out the mailboxes that could not be
@@ -50,12 +53,12 @@ WATCH_FIELDS = {
     "executor": ("executor", "executor_command", "message"),
     "messagerouter": ("recipients", "subject", "message", "messagerouter_severity", "messagerouter_timeout"),
 }
-PLACEHOLDERS = ["rule", "mailbox", "last_seen", "silent_hours", "threshold", "appinstance"]
-ALERT_SUBJECT = "No mail for {silent_hours} h: {rule}"
-ALERT_MESSAGE = ("Rule \"{rule}\" ({mailbox}) has not seen a mail since {last_seen} – {silent_hours} hours "
+PLACEHOLDERS = ["watch_label", "rule", "mailbox", "last_seen", "silent_hours", "threshold", "appinstance"]
+ALERT_SUBJECT = "No mail for {silent_hours} h: {watch_label}"
+ALERT_MESSAGE = ("\"{watch_label}\" ({mailbox}) has not received a mail since {last_seen} – {silent_hours} hours "
                  "(alert after {threshold} hours).")
-BACK_SUBJECT = "Mail arrived again: {rule}"
-BACK_MESSAGE = "Rule \"{rule}\" ({mailbox}) received a mail again ({last_seen}) after {silent_hours} hours without mail."
+BACK_SUBJECT = "Mail arrived again: {watch_label}"
+BACK_MESSAGE = "\"{watch_label}\" ({mailbox}) received a mail again ({last_seen}) after {silent_hours} hours without mail."
 HOURS_DEFAULT = 24
 HOURS_MAX = 8760                      # one year
 RETRY_MINUTES = 15                    # all alert actions failed: next try
@@ -137,8 +140,9 @@ def action_params(w: dict, action: str) -> dict:
     return p
 
 
-def watch_problems(w: dict, known_actions: dict[str, Any]) -> list[str]:
-    """What is wrong with switched-on watch settings ([] if switched off)."""
+def watch_problems(w: dict, known_actions: dict[str, Any], condition: dict | None = None) -> list[str]:
+    """What is wrong with switched-on watch settings ([] if switched off). condition: the tree of a detailed rule –
+    its watch labels must be unique, their own hours valid."""
     from .rules import WEEKDAYS, _HHMM
     if "_invalid" in w:
         return [f"watch: invalid JSON '{w['_invalid']}'"]
@@ -166,7 +170,42 @@ def watch_problems(w: dict, known_actions: dict[str, Any]) -> list[str]:
         validator = getattr(known_actions.get(a), "validate", None)
         if validator:
             problems.extend(f"watch {a}: {p}" for p in validator(action_params(w, a)))
+    from .rules import condition_leaves
+    seen: dict[str, int] = {}
+    for k, leaf in enumerate(condition_leaves(condition), 1):
+        name = str(leaf.get("watch_label") or "")
+        if not name:
+            continue
+        if name.lower() in seen:
+            problems.append(f"watch: sub-rules {seen[name.lower()]} and {k} have the same watch label '{name}'")
+        seen.setdefault(name.lower(), k)
+        h = leaf.get("watch_hours", 0)
+        if not isinstance(h, int) or not 0 <= h <= HOURS_MAX:
+            problems.append(f"watch: sub-rule {k}: own hours must be 0 (= the rule's) – {HOURS_MAX}")
     return problems
+
+
+def targets(rule_id: str, w: dict, condition: dict | None) -> list[dict]:
+    """What is watched: every sub-rule with a watch label, or – without labels – the rule as a whole.
+    [{"key": state key, "label": "" for the whole rule, "hours": threshold, "leaf": sub-rule or None}]"""
+    from .rules import condition_leaves
+    hours = w.get("hours") if isinstance(w.get("hours"), int) else HOURS_DEFAULT
+    out = []
+    for leaf in condition_leaves(condition):
+        name = str(leaf.get("watch_label") or "")
+        if name:
+            own = leaf.get("watch_hours")
+            out.append({"key": f"{rule_id}#{name.lower()}", "label": name, "leaf": leaf,
+                        "hours": own if isinstance(own, int) and own > 0 else hours})
+    return out or [{"key": rule_id, "label": "", "hours": hours, "leaf": None}]
+
+
+def rule_targets(rule: "Rule") -> list[dict]:
+    return targets(rule.id, rule.watch or {}, rule.condition)
+
+
+def entry_targets(e: dict) -> list[dict]:
+    return targets(e["id"], e.get("watch") or {}, e.get("condition") if e.get("mode") == "detailed" else None)
 
 
 def describe(w: dict) -> str:
@@ -229,22 +268,33 @@ def save_state(store, rule_id: str, state: dict | None) -> None:
         store.set_meta(META_PREFIX + rule_id, json.dumps(state, ensure_ascii=False))
 
 
-def record_hit(store, rule: "Rule", received: str, now: datetime | None = None) -> None:
-    """A mail matched the watched rule: remember its received time (the first one arms the watch)."""
+def record_hit(store, rule: "Rule", mail, now: datetime | None = None) -> None:
+    """A mail matched the watched rule: remember its received time for the rule – or for every labelled sub-rule
+    that matches the mail (the first mail arms the watch)."""
+    from .rules import evaluate_condition
     now = now or datetime.now(timezone.utc)
-    seen = _parse(received) or now
-    st = load_state(store, rule.id)
-    if st is None:
-        st = {"armed_at": _iso(now), "last_seen": _iso(seen)}
-        log.info("Watch of rule '%s' armed – first mail received %s", rule.name, _iso(seen))
-    elif seen > (_parse(st.get("last_seen")) or seen - timedelta(seconds=1)):
-        st["last_seen"] = _iso(seen)
-    else:
-        return
-    save_state(store, rule.id, st)
+    seen = _parse(getattr(mail, "received", "")) or now
+    for t in rule_targets(rule):
+        if t["leaf"] is not None:
+            try:
+                if not evaluate_condition(t["leaf"], mail, rule.regex_values):
+                    continue
+            except Exception as exc:  # noqa: BLE001 – e.g. attachment names not readable
+                log.warning("Watch of rule '%s': sub-rule '%s' could not be checked: %s", rule.name, t["label"], exc)
+                continue
+        st = load_state(store, t["key"])
+        name = rule.name + (f" / {t['label']}" if t["label"] else "")
+        if st is None:
+            st = {"armed_at": _iso(now), "last_seen": _iso(seen)}
+            log.info("Watch of rule '%s' armed – first mail received %s", name, _iso(seen))
+        elif seen > (_parse(st.get("last_seen")) or seen - timedelta(seconds=1)):
+            st["last_seen"] = _iso(seen)
+        else:
+            continue
+        save_state(store, t["key"], st)
 
 
-def evaluate(w: dict, state: dict | None, now: datetime, floor: str | None = None) -> dict:
+def evaluate(w: dict, state: dict | None, now: datetime, floor: str | None = None, hours: int | None = None) -> dict:
     """How the watch of one rule stands: status off / waiting / ok / alarm, the silence in seconds, overdue …
 
     The silence counts from the newest of: last mail, arming, restart floor (mails before it were never processed)."""
@@ -255,7 +305,8 @@ def evaluate(w: dict, state: dict | None, now: datetime, floor: str | None = Non
     base = max(d for d in (_parse(state.get("last_seen")), _parse(state.get("armed_at")), _parse(floor),
                            datetime(2000, 1, 1, tzinfo=timezone.utc)) if d)
     silent = max(0, int((now - base).total_seconds()))
-    hours = w["hours"] if isinstance(w.get("hours"), int) else HOURS_DEFAULT
+    if hours is None:
+        hours = w["hours"] if isinstance(w.get("hours"), int) else HOURS_DEFAULT
     overdue = silent >= hours * 3600
     return {"status": "alarm" if overdue else "ok", "silent": silent, "overdue": overdue,
             "last_seen": state.get("last_seen") or "", "alerted": bool(state.get("alert_first")),
@@ -285,17 +336,39 @@ def label(ev: dict) -> tuple[str, str]:
 
 
 def overview(entries: list[dict], store, now: datetime | None = None) -> dict[str, dict]:
-    """{rule id: evaluate(...) + css / text} for the active entries with the watch switched on (web UI)."""
+    """{rule id: summary} for the active entries with the watch switched on (web UI). The summary has status
+    (alarm if one target is in alarm), css, text, detail (one line per target) and targets (evaluate(...) plus
+    label, css, text, hours per watched sub-rule – one entry with label "" for a rule watched as a whole)."""
     now = now or datetime.now(timezone.utc)
     states = load_states(store) if store is not None else {}
     floor = store.get_meta("restart_floor") if store is not None else None
     out = {}
     for e in entries:
         w = e.get("watch") or {}
-        if e.get("active") and w.get("enabled"):
-            ev = evaluate(w, states.get(e["id"]), now, floor)
+        if not (e.get("active") and w.get("enabled")):
+            continue
+        evs = []
+        for t in entry_targets(e):
+            ev = evaluate(w, states.get(t["key"]), now, floor, t["hours"])
             ev["css"], ev["text"] = label(ev)
-            out[e["id"]] = ev
+            ev.update(label=t["label"], hours=t["hours"])
+            evs.append(ev)
+        alarms = [x for x in evs if x["status"] == "alarm"]
+        if len(evs) == 1 and not evs[0]["label"]:
+            summary = dict(evs[0])
+        else:
+            waiting = sum(1 for x in evs if x["status"] == "waiting")
+            if alarms:
+                text = "no mail: " + ", ".join(f"{x['label']} ({duration(x['silent'])})" for x in alarms)
+            else:
+                text = f"{len(evs)} sub-rules watched – all received their mails"
+            if waiting:
+                text += f" · {waiting} waiting for the first mail"
+            summary = {"status": "alarm" if alarms else "ok", "css": "err" if alarms else "muted", "text": text,
+                       "last_error": "; ".join(f"{x['label']}: {x['last_error']}" for x in evs if x.get("last_error"))}
+        summary["targets"] = evs
+        summary["detail"] = "\n".join(f"{x['label'] or e.get('name', '')}: {x['text']}" for x in evs)
+        out[e["id"]] = summary
     return out
 
 
@@ -319,28 +392,31 @@ def check(proc: "Processor", rules: "RuleSet", skip_mailboxes: set[str] | None =
     store = proc.store
     skip = {m.lower() for m in (skip_mailboxes or set())}
     active = {m.address.lower() for m in proc.config.active_mailboxes}
-    watched = {r.id: r for r in rules.rules if r.watch and r.id}
+    watched = [(r, t) for r in rules.rules if r.watch and r.id for t in rule_targets(r)]
     states = load_states(store)
-    for rid in set(states) - set(watched):               # watch or rule switched off: start again with the next mail
-        save_state(store, rid, None)
+    # watch, rule or sub-rule label switched off / changed: start again with the next mail
+    for key in set(states) - {t["key"] for _, t in watched}:
+        save_state(store, key, None)
     floor = store.get_meta("restart_floor") or None
     out: list[str] = []
-    for rid, rule in watched.items():
+    for rule, t in watched:
+        rid = t["key"]
         st = states.get(rid)
         if st is None or rule.mailbox.lower() in skip or rule.mailbox.lower() not in active:
             continue
         w = rule.watch
+        name = rule.name + (f" / {t['label']}" if t["label"] else "")
         seen = _parse(st.get("last_seen"))
         if st.get("alert_first") and seen and seen > (_parse(st.get("alert_seen")) or seen):
             before = _parse(st.get("alert_seen")) or seen
             if w.get("back"):
-                _send(proc, rule, st, "back", max(0, int((seen - before).total_seconds())), now, out)
-            log.info("Watch of rule '%s': mail received again (%s) – alarm ended", rule.name, _local(st["last_seen"]))
+                _send(proc, rule, t, st, "back", max(0, int((seen - before).total_seconds())), now, out)
+            log.info("Watch of rule '%s': mail received again (%s) – alarm ended", name, _local(st["last_seen"]))
             for k in ("alert_first", "alert_last", "alerts", "alert_seen", "retry_at", "last_error"):
                 st.pop(k, None)
             save_state(store, rid, st)
             continue
-        ev = evaluate(w, st, now, floor)
+        ev = evaluate(w, st, now, floor, t["hours"])
         if not ev.get("overdue") or not in_window(w, now):
             continue
         last = _parse(st.get("alert_last"))
@@ -350,7 +426,7 @@ def check(proc: "Processor", rules: "RuleSet", skip_mailboxes: set[str] | None =
                or (w.get("repeat_hours") and last and now - last >= timedelta(hours=w["repeat_hours"])))
         if not due:
             continue
-        ok = _send(proc, rule, st, "alert", ev["silent"], now, out)
+        ok = _send(proc, rule, t, st, "alert", ev["silent"], now, out)
         if not st.get("alert_first"):
             st["alert_first"] = _iso(now)
             st["alert_seen"] = st.get("last_seen") or ""
@@ -364,20 +440,23 @@ def check(proc: "Processor", rules: "RuleSet", skip_mailboxes: set[str] | None =
     return out
 
 
-def _vars(rule: "Rule", st: dict, silent: int) -> dict[str, str]:
+def _vars(rule: "Rule", t: dict, st: dict, silent: int) -> dict[str, str]:
     from .branding import app_name
-    return {"rule": rule.name, "mailbox": rule.mailbox, "last_seen": _local(st.get("last_seen") or ""),
-            "silent_hours": str(silent // 3600), "threshold": str(rule.watch.get("hours")), "appinstance": app_name()}
+    return {"watch_label": t["label"] or rule.name, "rule": rule.name, "mailbox": rule.mailbox,
+            "last_seen": _local(st.get("last_seen") or ""), "silent_hours": str(silent // 3600),
+            "threshold": str(t["hours"]), "appinstance": app_name()}
 
 
-def _send(proc: "Processor", rule: "Rule", st: dict, kind: str, silent: int, now: datetime, out: list[str]) -> bool:
+def _send(proc: "Processor", rule: "Rule", t: dict, st: dict, kind: str, silent: int, now: datetime,
+          out: list[str]) -> bool:
     """Run the alert actions ("alert" or "back"). Each action runs on its own – one failing does not stop the
     others. Returns True if at least one succeeded; errors are logged and stored in the state (last_error)."""
     from .actions import ActionContext
     from .rules import MailView
     from .templating import render
     w = rule.watch
-    v = _vars(rule, st, silent)
+    v = _vars(rule, t, st, silent)
+    name_ = rule.name + (f" / {t['label']}" if t["label"] else "")
     box = proc.box(proc.config.mailbox_config(rule.mailbox))
     errors, done = [], []
     for name in w.get("actions") or []:
@@ -400,17 +479,17 @@ def _send(proc: "Processor", rule: "Rule", st: dict, kind: str, silent: int, now
         try:
             result = action.run(ctx)
             done.append(name)
-            log.warning("[%s] Watch of rule '%s': %s sent via %s (%s)", rule.mailbox, rule.name,
+            log.warning("[%s] Watch of rule '%s': %s sent via %s (%s)", rule.mailbox, name_,
                         "alert" if kind == "alert" else "'back again'", name, result)
         except Exception as exc:  # noqa: BLE001 – every channel gets its chance
             errors.append(f"{name}: {exc}")
-            log.error("[%s] Watch of rule '%s': %s via %s failed: %s", rule.mailbox, rule.name,
+            log.error("[%s] Watch of rule '%s': %s via %s failed: %s", rule.mailbox, name_,
                       "alert" if kind == "alert" else "'back again'", name, exc)
     if errors:
         st["last_error"] = "; ".join(errors)[:500]
     else:
         st.pop("last_error", None)
-    label = (f"⚠ Watch '{rule.name}': no mail for {v['silent_hours']} h – alert" if kind == "alert"
-             else f"✓ Watch '{rule.name}': mail again after {v['silent_hours']} h")
-    out.append(f"{label} via {', '.join(done) or '–'}" + (f" (failed: {'; '.join(errors)})" if errors else ""))
+    line = (f"⚠ Watch '{name_}': no mail for {v['silent_hours']} h – alert" if kind == "alert"
+            else f"✓ Watch '{name_}': mail again after {v['silent_hours']} h")
+    out.append(f"{line} via {', '.join(done) or '–'}" + (f" (failed: {'; '.join(errors)})" if errors else ""))
     return bool(done) or not (w.get("actions") or [])

@@ -613,14 +613,15 @@ def describe_time(days: list[str], time_from: str, time_to: str) -> str:
 # describe_condition() and in the problem texts are the same. The mailbox, time, tab, newsletter and search regex
 # settings stay on the rule and apply to the whole tree.
 COND_MAX_DEPTH = 4         # groups inside groups
-COND_MAX_LEAVES = 20
+COND_MAX_LEAVES = 50       # 4.12: was 20 – one sub-rule per customer system with the watch
 OPS = {"and": "AND", "or": "OR"}
 
 
 def new_cond(**kw) -> dict:
     """A sub-rule (leaf of the condition tree) with defaults; kw overrides them."""
+    # watch_label / watch_hours (4.12): the watch looks at every sub-rule with a label on its own (watch.py)
     return {"type": "cond", "senders": [], "keywords": [], "search_in": "subject+body", "keyword_logic": "ANY",
-            "attachment": "any", "attachment_names": [], **kw}
+            "attachment": "any", "attachment_names": [], "watch_label": "", "watch_hours": 0, **kw}
 
 
 def new_group(op: str = "or", items: list | None = None) -> dict:
@@ -654,7 +655,9 @@ def normalize_condition(raw: Any) -> dict | None:
                             search_in=SEARCH_IN_ALIASES.get(search, search),
                             keyword_logic=KEYWORD_LOGIC_ALIASES.get(logic, logic),
                             attachment=str(n.get("attachment") or "any").strip().lower(),
-                            attachment_names=split_list(n.get("attachment_names")))
+                            attachment_names=split_list(n.get("attachment_names")),
+                            watch_label=re.sub(r"\s+", " ", str(n.get("watch_label") or "")).strip()[:100],
+                            watch_hours=_int_or_raw(n.get("watch_hours"), 0))
         return {"type": "invalid", "error": f"unknown element type {n.get('type')!r}"}
     node = norm(raw)
     return node if node["type"] != "cond" else new_group("or", [node])      # the root is always a group
@@ -1173,7 +1176,7 @@ def entry_to_rule(e: dict, index: int, known_actions: dict[str, Any],
     problems.extend(limit_problems(e.get("limits") or {}))
     from .watch import watch_problems
     watch = e.get("watch") or {}
-    problems.extend(watch_problems(watch, known_actions))
+    problems.extend(watch_problems(watch, known_actions, e.get("condition") if detailed else None))
     if e.get("search_regex_in", "body") not in SEARCH_REGEX_IN_LABELS:
         problems.append(f"search regex in '{e['search_regex_in']}' unknown (body / subject / subject+body)")
     if any(e.get(f) for f in SHARED_TEXT_FIELDS):             # an entry in the format before 3.20

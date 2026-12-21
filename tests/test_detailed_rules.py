@@ -57,7 +57,7 @@ def test_validation():
     assert any("sub-rule 2: invalid regular expression" in p for p in problems)
     deep = new_group("or", [new_group("or", [new_group("or", [new_group("or", [new_group("or", [kw(1)])])])])])
     assert any("nested more than 4" in p for p in validate_condition(deep))
-    assert any("at most 20" in p for p in validate_condition(new_group("or", [kw(i) for i in range(21)])))
+    assert any("at most 50" in p for p in validate_condition(new_group("or", [kw(i) for i in range(51)])))
     assert normalize_condition("{broken")["type"] == "invalid"
     assert normalize_condition(kw(1))["type"] == "group"                      # a single sub-rule gets a root
 

@@ -263,8 +263,8 @@ def _collect(config, store, status, config_error, now: datetime) -> Metrics:
             if rs is not None:
                 from . import watch as wt
                 states, floor = wt.load_states(store), store.get_meta("restart_floor") or None
-                m.watch_alarms = sum(1 for r in rs.rules if r.watch and
-                                     wt.evaluate(r.watch, states.get(r.id), now, floor).get("overdue"))
+                m.watch_alarms = sum(1 for r in rs.rules if r.watch for t in wt.rule_targets(r)
+                                     if wt.evaluate(r.watch, states.get(t["key"]), now, floor, t["hours"]).get("overdue"))
         except Exception as exc:
             log.debug("monitoring: watch figures not available: %s", exc)
 

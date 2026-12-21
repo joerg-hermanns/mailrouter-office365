@@ -259,7 +259,7 @@ Schalte **Alert when no mail arrives** ein. Erst dann erscheinen die Einstellung
 | **Alert actions** | wie alarmiert wird: **send_mail**, **teams**, **webhook**, **executor** oder **messagerouter** – jede Aktion mit eigenen Empfängern, eigenem Betreff und Text |
 | **Send “back again”** | meldet über dieselben Kanäle, wenn nach einem Alarm wieder eine Mail kommt – mit eigenem Betreff und Text |
 
-In Betreff und Text kannst du diese Platzhalter verwenden: `{rule}` (Name der Regel), `{mailbox}`, `{last_seen}` (Eingang der letzten Mail), `{silent_hours}` (Stunden ohne Mail) und `{threshold}` (der Wert aus **Alert after**). Lässt du Betreff oder Text leer, schickt MailRouter einen fertigen Standardtext.
+In Betreff und Text kannst du diese Platzhalter verwenden: `{watch_label}` (Kenner der Teilregel, siehe unten – sonst der Name der Regel), `{rule}` (Name der Regel), `{mailbox}`, `{last_seen}` (Eingang der letzten Mail), `{silent_hours}` (Stunden ohne Mail) und `{threshold}` (der Wert aus **Alert after**). Lässt du Betreff oder Text leer, schickt MailRouter einen fertigen Standardtext.
 
 > **Wichtig – die Reihenfolge der Regeln zählt:** Der Wächter sieht nur Mails, die **seine** Regel bekommt. Es gilt immer die **erste passende Regel**. Nimmt eine Regel mit niedrigerer Nummer die *[Success]*-Mails vorher weg (z. B. eine allgemeine Regel für alle Mails des Backup-Absenders), bekommt die Wächter-Regel nie eine Mail und meldet nach Ablauf der Zeit Alarm. Gib der Wächter-Regel deshalb eine niedrigere Nummer als allgemeinere Regeln und prüfe sie mit **▶ Simulate**.
 
@@ -271,9 +271,24 @@ In Betreff und Text kannst du diese Platzhalter verwenden: `{rule}` (Name der Re
 - **Probleme von MailRouter selbst gehen vor:** Kann ein Postfach nicht gelesen werden oder liegen dort noch unverarbeitete Mails, prüft der Wächter dieses Postfach nicht. Während die Verarbeitung pausiert ist (**Pause**), gibt es keine Prüfung. Die Zeit, in der MailRouter nicht lief, zählt nicht gegen die Regel. Solche Störungen meldet die Überwachung von MailRouter selbst.
 - Scheitert ein Alarm-Kanal (z. B. Teams nicht erreichbar), versucht MailRouter es nach 15 Minuten erneut. Die anderen Kanäle laufen trotzdem.
 
-Regeln im Alarm siehst du rot in der Regelliste und auf dem Dashboard:
+#### Viele Systeme in einer Regel
 
-![Regelliste mit Wächter: Alarm, letzte Mail vor 7 Stunden, wartet auf die erste Mail](img/30-waechter-liste.jpg)
+Bekommst du Backup-Mails von vielen Kundensystemen, brauchst du nicht für jedes System eine eigene Regel. Lege **eine** Regel im Modus **Detailed** an (Schritt *Condition*) und darin **eine Teilregel pro System** – meist unterscheidet sie der Absender. Verknüpfe die Teilregeln mit **OR**.
+
+Ist der Wächter eingeschaltet, hat jede Teilregel zwei zusätzliche Felder:
+
+- **Watch label:** der Kenner des Systems, z. B. *ACME – file server*. Jede Teilregel mit Kenner wird **einzeln** überwacht: eigener Alarm, eigene Wiederholung, eigenes „back again“. In den Texten steht der Kenner für `{watch_label}`, z. B. Betreff `Backup fehlt: {watch_label}`.
+- **Own hours:** eigene Stunden für dieses System, z. B. 170 für ein System, das nur einmal pro Woche sichert. Leer = **Alert after** der Regel.
+
+![Teilregeln mit Kenner und eigenen Stunden](img/32-waechter-teilregeln.jpg)
+
+Teilregeln ohne Kenner werden nicht einzeln überwacht. Hat keine Teilregel einen Kenner, überwacht der Wächter die Regel als Ganzes. Jeder Kenner darf in einer Regel nur einmal vorkommen. Änderst du einen Kenner, beginnt der Wächter für dieses System neu und wartet auf die erste Mail. Eine Regel kann bis zu 50 Teilregeln haben.
+
+> **Tipp:** Die Suche der Regelliste findet auch die Kenner. Tippst du *ACME*, siehst du sofort die Regel mit dem ACME-System.
+
+Regeln im Alarm siehst du rot in der Regelliste und auf dem Dashboard. Bei einer Regel mit Kennern nennt die Liste die Systeme ohne Mail, das Dashboard zeigt jedes System in einer eigenen Zeile:
+
+![Regelliste mit Wächter: ein Kundensystem ohne Mail, letzte Mail vor 7 Stunden, wartet auf die erste Mail](img/30-waechter-liste.jpg)
 
 ### Schritt 6: Advanced
 
@@ -663,9 +678,9 @@ Das **Dashboard** ist die Startseite für Administratoren. Es zeigt auf einen Bl
 - Treffer pro Regel, Problemregeln, Regeln ohne Treffer und Mails ohne Regel nach Absender. Mit **+ Rule** legst du direkt eine Regel für diesen Absender an,
 - Zustand von System, Microsoft Graph, Executors und Message Router.
 
-![Dashboard-Kachel Watch mit einer Regel im Alarm](img/31-waechter-dashboard.jpg)
+![Dashboard-Kachel Watch mit einem Kundensystem im Alarm](img/31-waechter-dashboard.jpg)
 
-**Überwachung mit PRTG:** Der Sensor hat zwei zusätzliche Kanäle. **Time since last mail** zeigt, wie viele Sekunden seit der letzten verarbeiteten Mail vergangen sind – egal in welchem Postfach und ob eine Regel passte. So merkst du, wenn gar keine Mails mehr ankommen. **Watch alarms** zählt die Regeln im Alarm. Beide Kanäle haben keine Grenzwerte und verändern **Health** nicht: Eine fehlende Backup-Mail ist ein Problem der Sicherung, nicht von MailRouter. Grenzwerte setzt du bei Bedarf selbst in PRTG.
+**Überwachung mit PRTG:** Der Sensor hat zwei zusätzliche Kanäle. **Time since last mail** zeigt, wie viele Sekunden seit der letzten verarbeiteten Mail vergangen sind – egal in welchem Postfach und ob eine Regel passte. So merkst du, wenn gar keine Mails mehr ankommen. **Watch alarms** zählt die Regeln und Kundensysteme (Teilregeln mit Kenner) im Alarm. Beide Kanäle haben keine Grenzwerte und verändern **Health** nicht: Eine fehlende Backup-Mail ist ein Problem der Sicherung, nicht von MailRouter. Grenzwerte setzt du bei Bedarf selbst in PRTG.
 
 **Knöpfe oben rechts:**
 
@@ -750,6 +765,7 @@ Nach 30 Fehlversuchen in 10 Minuten ist der Benutzername kurz gesperrt. Warte et
 | Target folder / Error folder | Zielordner / Fehlerordner |
 | Hits | Treffer einer Regel |
 | Watch / Alert | Wächter, meldet ausbleibende Mails / Alarm |
+| Watch label | Kenner einer Teilregel, die einzeln überwacht wird |
 | Back again | Entwarnung: es kam wieder eine Mail |
 | Processed mails | verarbeitete Mails |
 | Process again | erneut verarbeiten |

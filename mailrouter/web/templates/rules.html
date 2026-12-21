@@ -132,6 +132,7 @@
       {% set search = [e.name, e.senders|join(' '), e.keywords|join(' '), acts|join(' '), e.target_folder,
                        e.error_folder, e.send_mail_recipients|join(' '), e.forward_recipients|join(' '), e.send_mail_subject, e.teams_subject, e.teams_webhook, e.webhook_url, e.messagerouter_recipients|join(' '), e.priority|string,
                        'newsletter' if e.newsletter_only else '', 'mark as read' if e.mark_read else '',
+                       (condition_leaves(e.condition)|map(attribute='watch_label')|select|join(' ')) if e.mode == 'detailed' else '',
                        ('detailed ' ~ (condition_leaves(e.condition)|map(attribute='senders')|map('join', ' ')|join(' ')) ~ ' '
                         ~ (condition_leaves(e.condition)|map(attribute='keywords')|map('join', ' ')|join(' '))) if e.mode == 'detailed' else '']|select|join(' ')|lower %}
       <tr class="rule-row {{ 'inactive' if not e.active }} {{ 'has-error' if probs }}" data-search="{{ search }}"
@@ -143,7 +144,7 @@
           {% if not e.active %}<span class="pill muted">disabled</span>{% endif %}
           {% if probs %}<div class="err-text small">⚠ {{ probs|join('; ') }}</div>{% endif %}
           {% if wv %}<div class="small watch-line {{ 'err-text' if wv.css == 'err' else 'muted' }}"
-            title="Watch: {{ watch_describe(e.watch) }}{{ ' · last error: ' ~ wv.last_error if wv.get('last_error') }}">{{ icons.icon('eye', 14) }} {{ wv.text }}</div>{% endif %}
+            title="Watch: {{ watch_describe(e.watch) }}&#10;{{ wv.detail }}{{ '&#10;last error: ' ~ wv.last_error if wv.get('last_error') }}">{{ icons.icon('eye', 14) }} {{ wv.text }}</div>{% endif %}
         </td>
         <td class="small cond">
           {% if e.newsletter_only %}<div><span class="tag" title="only if the mail headers show a newsletter">📰 newsletters only</span></div>{% endif %}
@@ -154,7 +155,7 @@
           {% if e.mode == 'detailed' %}
           <div><span class="tag">Detailed</span> <code>{{ describe_condition(e.condition) or '–' }}</code></div>
           <ol class="cond-list">{% for c in condition_leaves(e.condition) %}
-            <li><span class="muted">From:</span> {{ c.senders|join(', ') or 'anyone' }}{% if c.keywords %} ·
+            <li>{% if c.watch_label and e.watch.enabled %}<span class="tag" title="watched on its own">👁 {{ c.watch_label }}</span> {% endif %}<span class="muted">From:</span> {{ c.senders|join(', ') or 'anyone' }}{% if c.keywords %} ·
               <span class="muted">{{ 'all' if c.keyword_logic == 'ALL' else 'any' }} of:</span> {{ c.keywords|join(', ') }}{% endif %}
               {% if c.attachment == 'no' %} · 📎 none{% elif c.attachment_names %} · 📎 {{ c.attachment_names|join(', ') }}{% elif c.attachment == 'yes' %} · 📎 yes{% endif %}</li>
           {% endfor %}</ol>

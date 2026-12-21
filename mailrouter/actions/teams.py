@@ -79,7 +79,9 @@ class TeamsMessage:
         title = render(p.get("subject") or "New mail: {subject}", ctx.template_vars)
         text = render(p.get("message") or "{preview}", ctx.template_vars)
         if ctx.watch:                                    # watch alert: there is no mail
-            facts = [("Rule", ctx.rule.name), ("Last mail", ctx.watch.get("last_seen", "")),
+            lbl = ctx.watch.get("watch_label", "")
+            facts = [*([("Watched", lbl)] if lbl and lbl != ctx.rule.name else []), ("Rule", ctx.rule.name),
+                     ("Last mail", ctx.watch.get("last_seen", "")),
                      ("Hours without mail", ctx.watch.get("silent_hours", ""))]
         else:
             facts = [("From", ctx.template_vars["sender_name"] + f" <{ctx.mail.sender}>"),

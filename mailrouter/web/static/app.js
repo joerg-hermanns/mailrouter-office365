@@ -1096,11 +1096,12 @@ const MR = (() => {
     const field = (name) => form.querySelector(`[name="${name}"]`);
     const lines = (s) => String(s || '').split('\n').map((x) => x.trim()).filter(Boolean);
     const leaf = (o = {}) => ({ type: 'cond', senders: [], keywords: [], search_in: 'subject+body', keyword_logic: 'ANY',
-      attachment: 'any', attachment_names: [], ...o });
+      attachment: 'any', attachment_names: [], watch_label: '', watch_hours: 0, ...o });
     const flagSel = document.getElementById('flag-select');
     const flagDays = document.getElementById('flag-days-wrap');
     if (flagSel && flagDays) flagSel.addEventListener('change', () => flagDays.classList.toggle('hidden', flagSel.value !== 'due'));
     const group = (op = 'or', items = []) => ({ type: 'group', op, items });
+    const icons_eye = '<span aria-hidden="true">👁</span>';
     let root = null;
     try { root = JSON.parse(hidden.value || 'null'); } catch (e) { root = null; }
     if (root && root.type !== 'group') root = group('or', [root]);
@@ -1168,6 +1169,20 @@ const MR = (() => {
       l4.appendChild(names);
       grid.appendChild(l3);
       grid.appendChild(l4);
+      // 4.12: watch label and own hours – only shown while the watch of the rule is switched on (CSS .cl-watch)
+      const l5 = el('label', 'cl-watch', `<span>${icons_eye} Watch label <span class="muted">(optional)</span></span>`);
+      l5.title = 'Watch this sub-rule on its own – e.g. the name of the customer system. Used as {watch_label} in the alerts.';
+      const wl = el('input'); wl.placeholder = 'e.g. ACME – file server'; wl.maxLength = 100; wl.value = n.watch_label || '';
+      wl.addEventListener('input', () => { n.watch_label = wl.value; sync(); });
+      l5.appendChild(wl);
+      const l6 = el('label', 'cl-watch', '<span>Own hours <span class="muted">(empty = rule)</span></span>');
+      l6.title = 'Alert after this many hours for this sub-rule – empty: “Alert after” of the rule';
+      const wh = el('input'); wh.type = 'number'; wh.min = '0'; wh.max = '8760'; wh.className = 'inline-num';
+      wh.value = n.watch_hours ? String(n.watch_hours) : '';
+      wh.addEventListener('input', () => { n.watch_hours = Number(wh.value) || 0; sync(); });
+      l6.appendChild(wh);
+      grid.appendChild(l5);
+      grid.appendChild(l6);
       box.appendChild(grid);
       return box;
     };
@@ -1665,7 +1680,15 @@ const MR = (() => {
         const wd = checked('watch_days');
         const win = (wd.length && wd.length < 7 ? ' on ' + wd.map((d) => b(d[0].toUpperCase() + d.slice(1))).join(', ') : '')
           + (val('watch_time_from') || val('watch_time_to') ? ` between ${b(val('watch_time_from') || '00:00')} and ${b(val('watch_time_to') || '24:00')}` : '');
-        out.push(`<div class="sum-line"><span class="sum-key">Watch</span> no mail for ${b((val('watch_hours') || '?') + ' h')}: `
+        let labelled = 0;
+        if ((checked('mode')[0] || 'simple') === 'detailed') {
+          try {
+            const walk = (x) => (x.type === 'group' ? x.items.reduce((s, i) => s + walk(i), 0) : (String(x.watch_label || '').trim() ? 1 : 0));
+            labelled = walk(JSON.parse(val('condition') || 'null') || { type: 'group', items: [] });
+          } catch (e) { labelled = 0; }
+        }
+        const per = labelled ? ` <span class="muted">(each of ${labelled} labelled sub-rule(s) on its own)</span>` : '';
+        out.push(`<div class="sum-line"><span class="sum-key">Watch</span> no mail for ${b((val('watch_hours') || '?') + ' h')}${per}: `
           + (wa.length ? wa.map(b).join(', ') : '<span class="err-text">choose an alert action</span>')
           + rep + (win ? ` <span class="muted">(only${win})</span>` : '')
           + (form.querySelector('input[name=watch_back]').checked ? ' · “back again” when mail arrives' : '') + '</div>');

@@ -872,7 +872,8 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         try:                                                     # 4.11: watched rules, those in alarm first
             visible = [e for e in load_entries() if can_see(e["mailbox"])]
             ov = wt.overview(visible, s)
-            rows = [{"e": e, **ov[e["id"]]} for e in visible if e["id"] in ov]
+            # one row per watched target (the rule, or each labelled sub-rule), those in alarm first
+            rows = [{"e": e, **t} for e in visible if e["id"] in ov for t in ov[e["id"]]["targets"]]
             rows.sort(key=lambda r: (r["status"] != "alarm", -(r.get("silent") or 0)))
             out["watch_rows"] = rows
         except Exception as exc:  # noqa: BLE001
