@@ -70,7 +70,7 @@ def cmd_test_rule(cfg: Config, sender: str, subject: str, body: str) -> int:
     rule = rs.first_match(mail)
     if rule:
         print(f"Match: rule '{rule.name}' (row {rule.row}) -> {actions_text(rule.actions)} -> "
-              f"{('DELETE (' + rule.delete_mode + ')') if rule.deletes else rule.target_folder}")
+              f"{('DELETE (' + rule.delete_mode + ')') if rule.deletes else rule.target_for(mail)}")
         return 0
     print("No rule matches.")
     return 1

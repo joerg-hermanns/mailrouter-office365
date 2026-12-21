@@ -425,7 +425,7 @@ class Processor:
             return
 
         target = (st.DELETE_HARD if rule.delete_mode == "permanent" else st.DELETE_SOFT) if rule.deletes \
-            else rule.target_folder
+            else rule.target_for(mail)
         nl = f" (newsletter: {'; '.join(mail.newsletter_reasons)})" if rule.newsletter_only else ""
         labels = ", ".join(rule.match_labels(mail))      # 4.13: labels of the sub-rules that matched
         shown = rule.name + (f" [{labels}]" if labels else "")
@@ -637,7 +637,7 @@ class Processor:
                     row.update(rule=first.name, rule_id=first.id, others=[r.name for r in matches[1:]],
                                actions=first.actions,
                                target=(st.DELETE_HARD if first.delete_mode == "permanent" else st.DELETE_SOFT)
-                               if first.deletes else first.target_folder,
+                               if first.deletes else first.target_for(mail),
                                changes=describe_changes(self.mark_changes(mail, first)))
             except Exception as exc:
                 row["error"] = f"{type(exc).__name__}: {exc}"

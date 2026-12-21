@@ -1215,7 +1215,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         first = matches[0] if matches else None
         return jsonify(
             first=({"name": first.name, "id": first.id, "actions": first.actions,
-                    "target": (f"🗑 delete ({first.delete_mode})" if first.deletes else first.target_folder)}
+                    "target": (f"🗑 delete ({first.delete_mode})" if first.deletes else first.target_for(mail))}
                    if first else None),
             others=[r.name for r in matches[1:]],
         )

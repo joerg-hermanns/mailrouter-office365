@@ -124,3 +124,29 @@ def test_form_saves_detailed_rule_and_list_shows_it(tmp_path, monkeypatch):
     exported = c.get("/rules/export.json").get_json()["rules"][0]
     assert exported["mark_read"] is True
     assert exported["mode"] == "detailed" and exported["condition"]["items"][0]["op"] == "and"
+
+
+def test_sub_rule_target_folder(tmp_path):
+    """4.15: a sub-rule may have its own target folder – the first matching one with a folder wins, else the rule's."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from mailrouter import state as st
+    from mailrouter.processor import Processor
+    from mailrouter.rules import new_entry, normalize_entry, save_entries
+    from test_mailrouter import FakeGraph, FakeHttp, mail, make_config
+    tree = new_group("or", [new_cond(senders=["*@acme.example"], target_folder="/Inbox/Backups/ACME/"),
+                            new_cond(senders=["*@muster.example"]),
+                            new_cond(keywords=["Backup"], target_folder="Inbox/Backups/Other")])
+    p = tmp_path / "rules.json"
+    save_entries(p, [normalize_entry(new_entry(name="B", mailbox="box@x.de", mode="detailed", condition=tree,
+                                               target_folder="Done", actions=[]))])
+    graph = FakeGraph([mail(sender="a@acme.example", subject="Backup", id_="a"),
+                       mail(sender="m@muster.example", subject="Hi", id_="m"),
+                       mail(sender="x@other.example", subject="Backup ok", id_="o")])
+    cfg = make_config(tmp_path, p)
+    Processor(cfg, graph, st.StateStore(cfg.state_db), http=FakeHttp()).run_once()
+    assert graph.folder == {"a": "Inbox/Backups/ACME", "m": "Done", "o": "Inbox/Backups/Other"}
+    # a deleting rule: the processor deletes (target_for is only asked when the rule moves)
+    rule = build_ruleset([normalize_entry(new_entry(name="D", mailbox="box@x.de", mode="detailed", condition=tree,
+                                                    actions=["delete"]))], get_actions()).rules[0]
+    assert rule.deletes and rule.target_for(MailView(id="1", sender="a@acme.example", sender_name="", subject="",
+                                                     body="", received="", raw={})) == "Inbox/Backups/ACME"

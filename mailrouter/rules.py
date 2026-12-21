@@ -453,6 +453,18 @@ class Rule:
     def _keywords_match(self, mail: "MailView") -> bool:
         return keywords_match(self.keywords, self.search_in, self.keyword_logic, mail, self.regex_values)
 
+    def target_for(self, mail: "MailView") -> str:
+        """Where the mail goes on success (4.15): the own target folder of the first matching sub-rule that has
+        one, else the rule's target folder. Not used when the rule deletes the mail."""
+        for leaf in condition_leaves(self.condition):
+            if leaf.get("target_folder"):
+                try:
+                    if evaluate_condition(leaf, mail, self.regex_values):
+                        return leaf["target_folder"]
+                except Exception:  # noqa: BLE001 – fall back to the rule's folder
+                    continue
+        return self.target_folder
+
     def match_labels(self, mail: "MailView") -> list[str]:
         """The labels of the sub-rules that match this mail (4.13, {match_label}) – in sub-rule order, each once;
         [] for a simple rule or when no labelled sub-rule matches."""
@@ -633,7 +645,7 @@ def new_cond(**kw) -> dict:
     # label (4.13, was watch_label in 4.12): names the sub-rule – {match_label} in the actions, and the watch looks
     # at every label on its own (watch.py); watch_hours: own hours of the watch for it (0 = the rule's)
     return {"type": "cond", "senders": [], "keywords": [], "search_in": "subject+body", "keyword_logic": "ANY",
-            "attachment": "any", "attachment_names": [], "label": "", "watch_hours": 0, **kw}
+            "attachment": "any", "attachment_names": [], "label": "", "watch_hours": 0, "target_folder": "", **kw}
 
 
 def new_group(op: str = "or", items: list | None = None) -> dict:
@@ -670,7 +682,9 @@ def normalize_condition(raw: Any) -> dict | None:
                             attachment_names=split_list(n.get("attachment_names")),
                             # 4.12 stored it as watch_label – taken over once
                             label=re.sub(r"\s+", " ", str(n.get("label") or n.get("watch_label") or "")).strip()[:100],
-                            watch_hours=_int_or_raw(n.get("watch_hours"), 0))
+                            watch_hours=_int_or_raw(n.get("watch_hours"), 0),
+                            # 4.15: own target folder on success (empty = the rule's)
+                            target_folder=str(n.get("target_folder") or "").strip().strip("/").strip()[:255])
         return {"type": "invalid", "error": f"unknown element type {n.get('type')!r}"}
     node = norm(raw)
     return node if node["type"] != "cond" else new_group("or", [node])      # the root is always a group

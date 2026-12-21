@@ -136,6 +136,7 @@
         <code>((1 OR 2) AND (3 OR 4)) OR 5</code>.</p>
       <div class="cond-formula">Formula: <code id="cond-formula">–</code></div>
       <div id="cond-tree" data-max-depth="{{ cond_max_depth }}" data-max-leaves="{{ cond_max_leaves }}"></div>
+      <datalist id="cond-folders"></datalist>{# 4.15: folders of the mailbox for the own target folder of a sub-rule #}
       <input type="hidden" name="condition" id="cond-json" value='{{ (e.condition or none)|tojson }}'>
       <script type="application/json" id="cond-labels">{{ {"search_in": search_in, "logic": keyword_logic, "attachment": attachment_modes}|tojson }}</script>
       <small class="muted">Sender patterns and keywords work exactly as in a simple rule; an empty field means “any”.

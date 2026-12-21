@@ -268,8 +268,10 @@ def seed_watch(data: Path) -> None:
                                          watch=watch))
     entries = [e for e in entries if not e["id"].startswith("watch")]
     customers = rule("watch1", "Backups customer systems", 1, "[Success]")
-    customers.update(mode="detailed", keywords=[], senders=[], condition=new_group("or", [
-        new_cond(senders=["backup@acme.example"], keywords=["[Success]"], label="ACME – file server"),
+    customers.update(mode="detailed", keywords=[], senders=[], actions=[], target_folder="Archive",
+                     condition=new_group("or", [
+        new_cond(senders=["backup@acme.example"], keywords=["[Success]"], label="ACME – file server",
+                 target_folder="Inbox/Done"),
         new_cond(senders=["veeam@muster-gmbh.example"], keywords=["[Success]"], label="Muster GmbH – Exchange"),
         new_cond(senders=["nas@beispiel-ag.example"], keywords=["[Success]"], label="Beispiel AG – NAS",
                  watch_hours=170),

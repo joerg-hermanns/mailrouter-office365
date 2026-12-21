@@ -601,6 +601,8 @@ const MR = (() => {
         if (r.error || !folders.length) error = r.error || 'no folders returned';
       } catch (e) { error = 'connection problem'; }
       pickers.forEach((p) => fill(p, folders, keepValue, error, aliases, inbox));
+      const dl = document.getElementById('cond-folders');      // 4.15: suggestions for the folder of a sub-rule
+      if (dl) dl.innerHTML = folders.map((f) => `<option value="${esc(f)}">`).join('');
     };
 
     pickers.forEach(setup);
@@ -1122,7 +1124,7 @@ const MR = (() => {
     const field = (name) => form.querySelector(`[name="${name}"]`);
     const lines = (s) => String(s || '').split('\n').map((x) => x.trim()).filter(Boolean);
     const leaf = (o = {}) => ({ type: 'cond', senders: [], keywords: [], search_in: 'subject+body', keyword_logic: 'ANY',
-      attachment: 'any', attachment_names: [], label: '', watch_hours: 0, ...o });
+      attachment: 'any', attachment_names: [], label: '', watch_hours: 0, target_folder: '', ...o });
     const flagSel = document.getElementById('flag-select');
     const flagDays = document.getElementById('flag-days-wrap');
     if (flagSel && flagDays) flagSel.addEventListener('change', () => flagDays.classList.toggle('hidden', flagSel.value !== 'due'));
@@ -1137,7 +1139,8 @@ const MR = (() => {
     const brief = (n) => {
       const who = (n.senders || []).join(', ') || 'anyone';
       const kw = (n.keywords || []).length ? ` · ${(n.keywords || []).join(', ')}` : '';
-      return `From: ${who}${kw}`;
+      const to = n.target_folder ? ` · → ${n.target_folder}` : '';
+      return `From: ${who}${kw}${to}`;
     };
 
     const countLeaves = (n) => (n.type === 'group' ? n.items.reduce((s, i) => s + countLeaves(i), 0) : 1);
@@ -1230,6 +1233,14 @@ const MR = (() => {
       l4.appendChild(names);
       grid.appendChild(l3);
       grid.appendChild(l4);
+      // 4.15: own target folder on success – empty = the rule's; hidden while the rule deletes (CSS .cl-target)
+      const l7 = el('label', 'cl-target', 'Target folder on success <span class="muted">(optional – empty = the folder of the rule)</span>');
+      l7.title = 'If this sub-rule matches, the mail goes to this folder instead of the target folder of the rule. With several matching sub-rules the first one with a folder counts. A folder that does not exist yet is created on first use.';
+      const tf = el('input'); tf.setAttribute('list', 'cond-folders'); tf.placeholder = 'e.g. Inbox/Backups/ACME'; tf.maxLength = 255;
+      tf.value = n.target_folder || '';
+      tf.addEventListener('input', () => { n.target_folder = tf.value.trim(); fillHead(); sync(); });
+      l7.appendChild(tf);
+      grid.appendChild(l7);
       // own hours of the watch – only shown while the watch of the rule is switched on (CSS .cl-watch)
       const l6 = el('label', 'cl-watch', '<span>Watch: own hours <span class="muted">(empty = “Alert after” of the rule)</span></span>');
       l6.title = 'Alert after this many hours for this sub-rule – empty: “Alert after” of the rule';

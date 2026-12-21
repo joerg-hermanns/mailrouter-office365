@@ -2,6 +2,16 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 4.15.0 – 2026-12-21
+- **Own target folder per sub-rule:** in a detailed rule every sub-rule has the optional field *Target folder on
+  success* (with the folders of the mailbox as suggestions; a new folder is created on first use). If the sub-rule
+  matches, the mail goes there instead of the target folder of the rule; empty = the rule's folder as before. With
+  several matching sub-rules the first one with a folder counts. Hidden and not used while the rule deletes.
+- Inbox check, *Test a sample mail*, the simulation (dry run) and `test-rule` show that folder; the rule list shows
+  it at the sub-rule (“→ folder”) and “+ own folders of sub-rules” in the target column; the folded sub-rule shows
+  it in its summary.
+- User guide, README and tests updated (pictures 30 and 32).
+
 ## 4.14.0 – 2026-12-21
 - **Default texts as real text:** switching an action on in a rule fills its empty *Subject* / *Message* fields
   with the default text – to be changed instead of typed anew (before, it was only a grey suggestion). The same for

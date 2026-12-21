@@ -157,7 +157,8 @@
           <ol class="cond-list">{% for c in condition_leaves(e.condition) %}
             <li>{% if c.label %}<span class="tag" title="Label{{ ' – watched on its own' if e.watch.enabled }}">{{ '👁 ' if e.watch.enabled }}{{ c.label }}</span> {% endif %}<span class="muted">From:</span> {{ c.senders|join(', ') or 'anyone' }}{% if c.keywords %} ·
               <span class="muted">{{ 'all' if c.keyword_logic == 'ALL' else 'any' }} of:</span> {{ c.keywords|join(', ') }}{% endif %}
-              {% if c.attachment == 'no' %} · 📎 none{% elif c.attachment_names %} · 📎 {{ c.attachment_names|join(', ') }}{% elif c.attachment == 'yes' %} · 📎 yes{% endif %}</li>
+              {% if c.attachment == 'no' %} · 📎 none{% elif c.attachment_names %} · 📎 {{ c.attachment_names|join(', ') }}{% elif c.attachment == 'yes' %} · 📎 yes{% endif %}
+              {% if c.target_folder and 'delete' not in e.actions %} <span class="tag" title="own target folder of this sub-rule">→ {{ c.target_folder }}</span>{% endif %}</li>
           {% endfor %}</ol>
           {% else %}
           <div><span class="muted">From:</span> {{ e.senders|join(', ') or 'anyone' }}</div>
@@ -166,7 +167,8 @@
           {% endif %}
         </td>
         <td class="acts">{% for a in acts %}<span class="act-ico {{ 'del' if a == 'delete' }}" title="{{ 'Only file – no action' if a == 'move' else (actions[a].label if a in actions and actions[a].label else a) ~ ' (' ~ a ~ ')' }}">{{ icons.action_icon(a, 16) }}<span class="sr-only">{{ a }}</span></span>{% endfor %}</td>
-        <td class="small target">{% if 'delete' in e.actions %}🗑 {{ 'delete permanently' if e.delete_mode == 'permanent' else 'Deleted Items' }}{% else %}{{ e.target_folder }}{% if e.mark_read %}<div class="muted" title="marked as read when moved">✓ mark as read</div>{% endif %}
+        <td class="small target">{% if 'delete' in e.actions %}🗑 {{ 'delete permanently' if e.delete_mode == 'permanent' else 'Deleted Items' }}{% else %}{{ e.target_folder }}{% if e.mode == 'detailed' and condition_leaves(e.condition)|selectattr('target_folder')|list %}
+          <div class="muted small" style="white-space: normal" title="some sub-rules have their own target folder">+ own folders of sub-rules</div>{% endif %}{% if e.mark_read %}<div class="muted" title="marked as read when moved">✓ mark as read</div>{% endif %}
           {% if e.categories %}<div class="muted" title="Outlook categories added when moved">🏷 {{ e.categories|join(', ') }}</div>{% endif %}
           {% if e.flag %}<div class="muted">🚩 {{ 'due in ' ~ e.flag_days ~ ' d' if e.flag == 'due' else 'flagged' }}</div>{% endif %}
           {% if e.importance %}<div class="muted">❗ importance {{ e.importance }}</div>{% endif %}{% endif %}</td>

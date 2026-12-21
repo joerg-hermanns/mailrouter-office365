@@ -177,6 +177,8 @@ Für komplexe Bedingungen schaltest du oben von **Simple** auf **Detailed**. Dan
 
 Jede Teilregel kann ein **Label** bekommen, z. B. den Namen des Kundensystems. Das Label steht als Überschrift über der Teilregel. In den Aktionen setzt du es mit `{match_label}` ein, z. B. Betreff `Backup OK: {match_label}`. So siehst du sofort, welche Teilregel gegriffen hat. **Processed mails** zeigt das Label ebenfalls, und die Suche dort findet es.
 
+Jede Teilregel kann außerdem einen eigenen **Target folder on success** haben. Greift sie, verschiebt MailRouter die Mail in diesen Ordner statt in den Zielordner der Regel. Lässt du das Feld leer, gilt wie bisher der Zielordner der Regel. Greifen mehrere Teilregeln, zählt die erste mit eigenem Ordner. Das Feld schlägt die Ordner des Postfachs vor. Ein Ordner, den es noch nicht gibt, wird beim ersten Verschieben angelegt. Löscht die Regel die Mail (Aktion **delete**), ist das Feld ausgeblendet. In der Regelliste steht der Ordner als *→ Ordner* bei der Teilregel.
+
 Ein Klick auf die Überschrift klappt eine Teilregel auf oder zu. Zugeklappt siehst du nur das Label und eine Kurzfassung (Absender, Stichwörter). **Collapse all** und **Expand all** klappen alle auf einmal. Hat eine Regel mehr als drei Teilregeln, sind sie beim Öffnen zugeklappt.
 
 ### Schritt 3: Search regex (optional)
