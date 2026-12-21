@@ -299,6 +299,21 @@ def seed_watch(data: Path) -> None:
                                            "last_seen": iso(now - timedelta(hours=7))}))
 
 
+def seed_notes(data: Path) -> None:
+    """4.16: notes of the demo rules – shown in the rule list (03) and the step General (05)."""
+    from mailrouter.rules import read_entries, save_entries
+    notes = {"Delete status mails": "Status mails of the backup software – no action needed",
+             "Supplier invoices": "Invoices go to accounting – agreed with Ms Muster",
+             "Outage alert to Teams": "Monitoring alerts, channel IT-Operations",
+             "Confirm order + Teams": "Automatic order confirmation for the shop",
+             "Applications to ticket system": "HR – applications as tickets"}
+    entries = read_entries(data / "rules.json")
+    for e in entries:
+        if not e.get("note") and e["name"] in notes:
+            e["note"] = notes[e["name"]]
+    save_entries(data / "rules.json", entries)
+
+
 def run(base: str, user: str, password: str, data: Path, only: set[str]) -> None:
     """Take all shots (or only those named in `only`) in the order of the user guide. The picture names are the
     file names referenced in docs/handbuch/Benutzerhandbuch.md."""
@@ -310,6 +325,7 @@ def run(base: str, user: str, password: str, data: Path, only: set[str]) -> None
         "position": "Leitung IT", "phone": "0202 123456", "mobile": "0170 1234567",
         "email": "erika.muster@acme.example"}))
     want = (lambda n: not only or n in only)
+    seed_notes(data)
     b = Browser()
     try:
         if want("01-anmeldung"):

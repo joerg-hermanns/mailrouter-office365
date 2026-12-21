@@ -28,7 +28,7 @@ LOCK = threading.RLock()
 IGNORED = {"_split"}
 # rule field -> label in the history view; the order here is also the order of the changed fields in an entry
 LABELS = {
-    "active": "active", "priority": "priority", "name": "name", "senders": "senders", "keywords": "keywords",
+    "active": "active", "priority": "priority", "name": "name", "note": "note", "senders": "senders", "keywords": "keywords",
     "search_in": "search in", "keyword_logic": "keyword logic", "inbox_tab": "inbox tab", "actions": "actions",
     "recipients": "recipients", "subject": "subject", "message": "message", "teams_webhook": "Teams channel",
     "send_mail_recipients": "send_mail recipients", "send_mail_subject": "send_mail subject",

@@ -2,6 +2,20 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 4.16.0 – 2026-12-21
+- **Note per rule:** new optional field *Note* in the step *General* (up to 2000 characters, line breaks kept), e.g.
+  what the rule is for or who asked for it. Part of the JSON export; an Excel/CSV import reads the column *Note*
+  (also *Bemerkung*, *Remark*, *Comment*); in the rule history and found by the search of the rule list.
+- **Rule list without the condition:** the column *Condition* is replaced by *Note* – the list stays readable even
+  with many sub-rules. Senders, keywords and labels are still found by the search; the condition is shown in the rule.
+- User guide, README and tests updated (pictures 03, 05 and 30).
+
+## 4.15.1 – 2026-12-21
+- The own target folder of a sub-rule is chosen with the **same folder picker** as *Then: file the mail*: the
+  folders of the mailbox in a list, *+ New folder …* with the folder it goes under, “– the folder of the rule –”
+  for none (was a text field with suggestions). Switching the mailbox resets it like the target folder of the rule.
+- User guide picture 32 updated.
+
 ## 4.15.0 – 2026-12-21
 - **Own target folder per sub-rule:** in a detailed rule every sub-rule has the optional field *Target folder on
   success* (with the folders of the mailbox as suggestions; a new folder is created on first use). If the sub-rule

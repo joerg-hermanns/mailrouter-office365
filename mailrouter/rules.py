@@ -74,6 +74,7 @@ COLUMNS = {
     "active": "active", "aktiv": "active",
     "priority": "priority", "priorität": "priority", "prioritaet": "priority",
     "rule name": "name", "name": "name", "regelname": "name",
+    "note": "note", "notes": "note", "remark": "note", "comment": "note", "bemerkung": "note", "notiz": "note",
     "senders": "senders", "sender": "senders", "absender": "senders",
     "keywords": "keywords", "stichworte": "keywords",
     "search in": "search_in", "suchen_in": "search_in",
@@ -117,9 +118,11 @@ for _a, _fs in ACTION_TEXT_FIELDS.items():
     for _f in _fs:
         COLUMNS[f"{_a} {_f}"] = COLUMNS[f"{_a}_{_f}"] = f"{_a}_{_f}"
 
+NOTE_MAX = 2000           # 4.16: characters of the note of a rule
+
 # Excel export: field -> column header
 HEADERS = {
-    "active": "Active", "priority": "Priority", "name": "Rule name", "senders": "Senders",
+    "active": "Active", "priority": "Priority", "name": "Rule name", "note": "Note", "senders": "Senders",
     "keywords": "Keywords", "search_in": "Search in", "keyword_logic": "Keyword logic",
     "inbox_tab": "Inbox tab", "actions": "Actions",
     **{f"{a}_{f}": f"{a} {f}" for a, fs in ACTION_TEXT_FIELDS.items() for f in fs},
@@ -945,7 +948,7 @@ class RuleSet:
 def new_entry(**overrides: Any) -> dict:
     """A new entry with every key of the canonical format and its default (a new id); overrides replace values."""
     entry = {
-        "id": uuid.uuid4().hex[:12], "active": True, "priority": 100, "name": "",
+        "id": uuid.uuid4().hex[:12], "active": True, "priority": 100, "name": "", "note": "",
         "senders": [], "keywords": [], "search_in": "subject+body", "keyword_logic": "ANY",
         "inbox_tab": "any", "actions": [],
         **{k: [] if k.endswith("_recipients") else "" for k in ACTION_TEXT_KEYS},
@@ -1011,6 +1014,8 @@ def normalize_entry(raw: dict) -> dict:
     for key in ("name", "teams_webhook", "webhook_url", "executor", "executor_command",
                 "target_folder", "error_folder", "search_regex", "search_regex_id"):
         e[key] = str(raw.get(key) or "").strip()
+    # 4.16: free note of the rule – shown in the rule list instead of the condition
+    e["note"] = str(raw.get("note") or "").replace("\r\n", "\n").replace("\r", "\n").strip()[:NOTE_MAX]
     # the field is multi-line only for readability: line breaks are not part of the pattern (use \n for one)
     e["search_regex"] = re.sub(r"[\r\n]+", "", e["search_regex"])
     e["messagerouter_severity"] = str(raw.get("messagerouter_severity") or "LOW").strip().upper()

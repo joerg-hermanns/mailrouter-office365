@@ -110,8 +110,8 @@ Unter **Mail-Rules → Rules** siehst du alle Regeln, gruppiert nach Postfach.
 
 ![Die Regelliste mit Filtern und den Regeln eines Postfachs](img/03-regeln.jpg)
 
-- Pro Regel siehst du Nummer, Name, Bedingung, Aktionen (als Symbole, der Name erscheint beim Zeigen), Zielordner und unter **Hits** die Treffer der letzten 30 Tage.
-- **Suche:** findet Name, Absender, Suchwort, Aktion, Ordner und Empfänger.
+- Pro Regel siehst du Nummer, Name, Bemerkung (**Note**), Aktionen (als Symbole, der Name erscheint beim Zeigen), Zielordner und unter **Hits** die Treffer der letzten 30 Tage. Die Bedingung selbst steht nicht in der Liste, damit sie übersichtlich bleibt. Du siehst sie in der Regel unter **Condition**.
+- **Suche:** findet Name, Bemerkung, Absender, Suchwort, Label, Aktion, Ordner und Empfänger – auch wenn diese nicht in der Liste stehen.
 - **Zustand:** z. B. *disabled only*, *with errors*, *no hit in 30 days*, *never hit*, *actions failed in 30 days*, *with watch* oder *watch: no mail for too long*.
 - Regeln mit Wächter zeigen unter dem Namen ein Auge 👁 mit *last mail 3 h ago*, *waiting for the first mail* oder – rot – *no mail for 31 h* (siehe *Schritt 5: Watch*).
 - **Mailboxes ▾** und **Actions ▾** zeigen nur Regeln bestimmter Postfächer oder mit bestimmten Aktionen.
@@ -144,6 +144,7 @@ Klicke auf **+ New rule**. Das Formular führt dich durch die Schritte. Die Kart
 - **Rule name:** ein sprechender Name, z. B. „Lieferantenrechnungen“.
 - **Mailbox:** das Postfach, für das die Regel gilt. Eine Regel gehört immer zu genau einem Postfach. Du kannst nur deine eigenen Postfächer wählen.
 - **No.:** die Regelnummer. Sie bestimmt die Reihenfolge.
+- **Note:** eine freie Bemerkung, z. B. wofür die Regel da ist oder wer sie haben wollte. Sie steht in der Regelliste in der Spalte **Note** und wird von der Suche gefunden. Zeilenumbrüche bleiben erhalten.
 - **Rule is active:** nur aktive Regeln werden angewendet.
 
 ### Schritt 2: Condition
@@ -177,7 +178,7 @@ Für komplexe Bedingungen schaltest du oben von **Simple** auf **Detailed**. Dan
 
 Jede Teilregel kann ein **Label** bekommen, z. B. den Namen des Kundensystems. Das Label steht als Überschrift über der Teilregel. In den Aktionen setzt du es mit `{match_label}` ein, z. B. Betreff `Backup OK: {match_label}`. So siehst du sofort, welche Teilregel gegriffen hat. **Processed mails** zeigt das Label ebenfalls, und die Suche dort findet es.
 
-Jede Teilregel kann außerdem einen eigenen **Target folder on success** haben. Greift sie, verschiebt MailRouter die Mail in diesen Ordner statt in den Zielordner der Regel. Lässt du das Feld leer, gilt wie bisher der Zielordner der Regel. Greifen mehrere Teilregeln, zählt die erste mit eigenem Ordner. Das Feld schlägt die Ordner des Postfachs vor. Ein Ordner, den es noch nicht gibt, wird beim ersten Verschieben angelegt. Löscht die Regel die Mail (Aktion **delete**), ist das Feld ausgeblendet. In der Regelliste steht der Ordner als *→ Ordner* bei der Teilregel.
+Jede Teilregel kann außerdem einen eigenen **Target folder on success** haben. Greift sie, verschiebt MailRouter die Mail in diesen Ordner statt in den Zielordner der Regel. Lässt du das Feld leer, gilt wie bisher der Zielordner der Regel. Greifen mehrere Teilregeln, zählt die erste mit eigenem Ordner. Die Auswahl funktioniert wie bei **Then: file the mail**: Du wählst einen Ordner des Postfachs oder legst mit **+ New folder …** einen neuen an. Er wird beim ersten Verschieben erstellt. Löscht die Regel die Mail (Aktion **delete**), ist das Feld ausgeblendet. In der Regelliste steht dann in der Spalte **Target** zusätzlich *+ own folders of sub-rules*.
 
 Ein Klick auf die Überschrift klappt eine Teilregel auf oder zu. Zugeklappt siehst du nur das Label und eine Kurzfassung (Absender, Stichwörter). **Collapse all** und **Expand all** klappen alle auf einmal. Hat eine Regel mehr als drei Teilregeln, sind sie beim Öffnen zugeklappt.
 

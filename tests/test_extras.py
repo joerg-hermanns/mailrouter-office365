@@ -157,7 +157,7 @@ def test_rule_form_new_fields_list_stats_and_history_restore(app, tmp_path):
         (["*.pdf"], ["mon", "fri"], "08:00", ["Invoice"], "due", 2)
     st.StateStore(tmp_path / "mailrouter_state.sqlite").record_hit(e["id"])
     page = c.get("/rules").get_data(as_text=True)
-    assert "🕒 Mon, Fri 08:00–17:00" in page and "📎\n            *.pdf" in page and "🏷 Invoice" in page
+    assert "🕒 Mon, Fri 08:00–17:00" not in page and "🏷 Invoice" in page     # 4.16: no condition in the list
     assert "🚩 due in 2 d" in page and 'data-tags=""' in page and "<strong>1</strong>" in page     # 1 hit
     # change, then delete -> history; restore the deleted rule
     c.post(f"/rules/{e['id']}", data=rule_form(c, name="Invoices 2"))

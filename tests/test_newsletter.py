@@ -96,7 +96,7 @@ def test_rule_form_list_and_test(tmp_path, monkeypatch):
             "mailbox": "box@x.de", "newsletter_only": "on"}
     assert c.post("/rules/new", data=form).status_code == 302
     assert read_entries(tmp_path / "rules.json")[0]["newsletter_only"] is True
-    assert "newsletters only" in c.get("/rules").get_data(as_text=True)
+    assert "newsletter" in c.get("/rules").get_data(as_text=True)          # 4.16: in the search text of the row
     t = {"_csrf": csrf, "sender": "x@shop.com", "subject": "Deals", "mailbox": "box@x.de", "inbox_tab": "other"}
     assert c.post("/rules/test", data=t).get_json()["first"] is None
     assert c.post("/rules/test", data={**t, "newsletter": "on"}).get_json()["first"]["name"] == "News"

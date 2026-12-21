@@ -44,6 +44,7 @@ ol.cond-list { margin: 2px 0 0; padding-left: 20px; }
 #ruleform:not(:has(#watch-enabled:checked)) .cl-watch { display: none; }
 /* 4.15: own target folder of a sub-rule – not while the rule deletes the mail */
 #ruleform:has(input[name=actions][value=delete]:checked) .cl-target { display: none; }
+.rule-note { white-space: pre-line; overflow-wrap: anywhere; max-width: 42ch; }   /* 4.16: note in the rule list */
 .td-group { border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px 10px; margin: 10px 0; }   /* 4.14 settings: default texts */
 .td-group legend { font-weight: 600; padding: 0 6px; }
 .cl-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
@@ -302,7 +303,7 @@ input.inline-num { width: 80px; display: inline-block; padding: 3px 6px; margin:
 /* full-width layout: tables let the main column take the free space, short columns don't wrap */
 .table td.fit, .table th.fit { white-space: nowrap; width: 1%; }
 .table td.main { min-width: 320px; }
-.table td.cond { min-width: 260px; }
+.table td.note { min-width: 220px; }   /* 4.16: the note replaces the condition in the rule list */
 .table td.target { white-space: nowrap; }
 /* forms (2.21): one column in reading order; since 3.20.1 they use the full width of the window */
 .actions.row-actions { flex-wrap: nowrap; justify-content: flex-end; }

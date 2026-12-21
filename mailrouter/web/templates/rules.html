@@ -114,7 +114,7 @@
   </div>
   <table class="table rules">
     <thead><tr>
-      <th class="fit" title="Rule number – counts per mailbox">No.</th><th>Rule</th><th>Condition</th><th>Actions</th><th>Target</th>
+      <th class="fit" title="Rule number – counts per mailbox">No.</th><th>Rule</th><th>Note</th><th>Actions</th><th>Target</th>
       <th class="fit" title="Mails this rule handled in the last {{ stats_days }} days">Hits</th><th class="right fit"></th>
     </tr></thead>
     <tbody>
@@ -129,7 +129,7 @@
       {% if wv %}{% set _ = stag.append('watch') %}{% if wv.status == 'alarm' %}{% set _ = stag.append('watchalarm') %}{% endif %}{% endif %}
       {% set when = describe_time(e.days, e.time_from, e.time_to) %}
       {% set acts = e.actions or ['move'] %}{# no action: the mail is only filed – shown and filtered as "move" #}
-      {% set search = [e.name, e.senders|join(' '), e.keywords|join(' '), acts|join(' '), e.target_folder,
+      {% set search = [e.name, e.note, e.senders|join(' '), e.keywords|join(' '), acts|join(' '), e.target_folder,
                        e.error_folder, e.send_mail_recipients|join(' '), e.forward_recipients|join(' '), e.send_mail_subject, e.teams_subject, e.teams_webhook, e.webhook_url, e.messagerouter_recipients|join(' '), e.priority|string,
                        'newsletter' if e.newsletter_only else '', 'mark as read' if e.mark_read else '',
                        (condition_leaves(e.condition)|map(attribute='label')|select|join(' ')) if e.mode == 'detailed' else '',
@@ -146,26 +146,7 @@
           {% if wv %}<div class="small watch-line {{ 'err-text' if wv.css == 'err' else 'muted' }}"
             title="Watch: {{ watch_describe(e.watch) }}&#10;{{ wv.detail }}{{ '&#10;last error: ' ~ wv.last_error if wv.get('last_error') }}">{{ icons.icon('eye', 14) }} {{ wv.text }}</div>{% endif %}
         </td>
-        <td class="small cond">
-          {% if e.newsletter_only %}<div><span class="tag" title="only if the mail headers show a newsletter">📰 newsletters only</span></div>{% endif %}
-          {% if e.inbox_tab != 'any' %}<div><span class="muted">Inbox tab:</span> {{ inbox_tabs.get(e.inbox_tab, e.inbox_tab) }}</div>{% endif %}
-          {% if when %}<div><span class="tag" title="only for mails received at these times">🕒 {{ when }}</span></div>{% endif %}
-          {% if e.mode != 'detailed' and (e.attachment != 'any' or e.attachment_names) %}<div><span class="tag">📎
-            {{ 'no attachments' if e.attachment == 'no' else (e.attachment_names|join(', ') if e.attachment_names else 'with attachments') }}</span></div>{% endif %}
-          {% if e.mode == 'detailed' %}
-          <div><span class="tag">Detailed</span> <code>{{ describe_condition(e.condition) or '–' }}</code></div>
-          <ol class="cond-list">{% for c in condition_leaves(e.condition) %}
-            <li>{% if c.label %}<span class="tag" title="Label{{ ' – watched on its own' if e.watch.enabled }}">{{ '👁 ' if e.watch.enabled }}{{ c.label }}</span> {% endif %}<span class="muted">From:</span> {{ c.senders|join(', ') or 'anyone' }}{% if c.keywords %} ·
-              <span class="muted">{{ 'all' if c.keyword_logic == 'ALL' else 'any' }} of:</span> {{ c.keywords|join(', ') }}{% endif %}
-              {% if c.attachment == 'no' %} · 📎 none{% elif c.attachment_names %} · 📎 {{ c.attachment_names|join(', ') }}{% elif c.attachment == 'yes' %} · 📎 yes{% endif %}
-              {% if c.target_folder and 'delete' not in e.actions %} <span class="tag" title="own target folder of this sub-rule">→ {{ c.target_folder }}</span>{% endif %}</li>
-          {% endfor %}</ol>
-          {% else %}
-          <div><span class="muted">From:</span> {{ e.senders|join(', ') or 'anyone' }}</div>
-          {% if e.keywords %}<div><span class="muted">{{ 'All' if e.keyword_logic == 'ALL' else 'Any' }} of:</span>
-            {{ e.keywords|join(', ') }} <span class="muted">({{ e.search_in }})</span></div>{% endif %}
-          {% endif %}
-        </td>
+        <td class="small note">{% if e.note %}<div class="rule-note">{{ e.note }}</div>{% else %}<span class="muted">–</span>{% endif %}</td>
         <td class="acts">{% for a in acts %}<span class="act-ico {{ 'del' if a == 'delete' }}" title="{{ 'Only file – no action' if a == 'move' else (actions[a].label if a in actions and actions[a].label else a) ~ ' (' ~ a ~ ')' }}">{{ icons.action_icon(a, 16) }}<span class="sr-only">{{ a }}</span></span>{% endfor %}</td>
         <td class="small target">{% if 'delete' in e.actions %}🗑 {{ 'delete permanently' if e.delete_mode == 'permanent' else 'Deleted Items' }}{% else %}{{ e.target_folder }}{% if e.mode == 'detailed' and condition_leaves(e.condition)|selectattr('target_folder')|list %}
           <div class="muted small" style="white-space: normal" title="some sub-rules have their own target folder">+ own folders of sub-rules</div>{% endif %}{% if e.mark_read %}<div class="muted" title="marked as read when moved">✓ mark as read</div>{% endif %}

@@ -489,9 +489,15 @@ const MR = (() => {
      4.5: the server also sends `aliases` – the real names of Inbox, Archive, Sent Items … in the language of the
      mailbox; a saved "Inbox/Invoices" is shown (and saved again) as "Posteingang/Invoices" in a German mailbox.
      Markup: .folder-picker[data-required][data-existing-only][data-empty] with .fp-select, .fp-input, .fp-status. */
+  // 4.15.1: folder pickers made by scripts (own target folder of a sub-rule) – set by folderPickers()
+  let fpApi = null;
+
   function folderPickers() {
     const mailboxSel = document.getElementById('mailbox-select');
-    const pickers = [...document.querySelectorAll('.folder-picker')];
+    const fixed = [...document.querySelectorAll('.folder-picker')];
+    const dyn = [];                                  // made later by fpApi.make – only those still on the page count
+    const all = () => [...fixed, ...dyn.filter((p) => p.isConnected)];
+    let last = null;                                 // the last folder list: [folders, error, aliases, inbox]
     const NEW = '__new__';
     const localize = (path, aliases) => {           // "Inbox/X" -> "Posteingang/X" (see graph.localize_path)
       const parts = (path || '').replace(/^\/+|\/+$/g, '').split('/');
@@ -521,6 +527,7 @@ const MR = (() => {
         if (!isNew) hidden.value = sel.value;
         else if (free) hidden.value = inp.value.trim();
         else hidden.value = name ? (parent.value ? `${parent.value}/${name}` : name) : '';
+        if (p._onChange) p._onChange(hidden.value);
       };
       sel.addEventListener('change', () => { if (sel.value === NEW) { inp.value = ''; inp.focus(); } sync(); });
       inp.addEventListener('input', sync);
@@ -582,7 +589,8 @@ const MR = (() => {
     const load = async (keepValue, refresh = false) => {
       const mbx = mailboxSel.value;
       if (!mbx) {
-        pickers.forEach((p) => {
+        last = null;
+        all().forEach((p) => {
           const sel = p.querySelector('.fp-select');
           sel.classList.remove('hidden');
           sel.innerHTML = '<option value="">– choose a mailbox first –</option>';
@@ -591,7 +599,7 @@ const MR = (() => {
         });
         return;
       }
-      pickers.forEach((p) => { p.querySelector('.fp-select').innerHTML = '<option value="">loading folders …</option>'; });
+      all().forEach((p) => { p.querySelector('.fp-select').innerHTML = '<option value="">loading folders …</option>'; });
       let folders = [], error = null, aliases = {}, inbox = '';
       try {
         const r = await (await fetch(`/api/folders?mailbox=${encodeURIComponent(mbx)}${refresh ? '&refresh=1' : ''}`)).json();
@@ -600,18 +608,36 @@ const MR = (() => {
         inbox = r.inbox || '';
         if (r.error || !folders.length) error = r.error || 'no folders returned';
       } catch (e) { error = 'connection problem'; }
-      pickers.forEach((p) => fill(p, folders, keepValue, error, aliases, inbox));
-      const dl = document.getElementById('cond-folders');      // 4.15: suggestions for the folder of a sub-rule
-      if (dl) dl.innerHTML = folders.map((f) => `<option value="${esc(f)}">`).join('');
+      last = [folders, error, aliases, inbox];
+      all().forEach((p) => fill(p, folders, keepValue, error, aliases, inbox));
     };
 
-    pickers.forEach(setup);
+    fixed.forEach(setup);
+    // a picker like "Target folder on success", made by a script: value = the saved folder, onChange(folder) on every
+    // change; empty choice = emptyText (e.g. "the folder of the rule"). Never required, posts nothing itself.
+    fpApi = {
+      make(value, onChange, emptyText) {
+        const p = document.createElement('div');
+        p.className = 'folder-picker';
+        p.dataset.required = '0';
+        if (emptyText) p.dataset.empty = emptyText;
+        p.innerHTML = '<select class="fp-select"><option value="">– choose a mailbox first –</option></select>'
+          + '<input class="fp-input hidden" placeholder="name of the new folder, e.g. Invoices"><input type="hidden">'
+          + '<small class="fp-status muted hidden"></small>';
+        p.querySelector('input[type=hidden]').value = value || '';
+        setup(p);
+        if (last) fill(p, ...last.slice(0, 1), true, ...last.slice(1));
+        p._onChange = onChange;                      // after the first fill: loading the list is no change
+        dyn.push(p);
+        return p;
+      },
+    };
     // first load keeps the saved folder; switching the mailbox resets the choice (folders differ per mailbox)
     mailboxSel.addEventListener('change', () => load(false));
     const btn = document.getElementById('reload-folders');
     if (btn) btn.addEventListener('click', async () => {
       // keep what is currently chosen (also a just typed new folder) while re-reading the list
-      pickers.forEach((p) => p._sync && p._sync());
+      all().forEach((p) => p._sync && p._sync());
       btn.disabled = true; btn.textContent = '↻ Reading …';
       await load(true, true);
       btn.disabled = false; btn.textContent = '↻ Reload folders';
@@ -1236,11 +1262,20 @@ const MR = (() => {
       // 4.15: own target folder on success – empty = the rule's; hidden while the rule deletes (CSS .cl-target)
       const l7 = el('label', 'cl-target', 'Target folder on success <span class="muted">(optional – empty = the folder of the rule)</span>');
       l7.title = 'If this sub-rule matches, the mail goes to this folder instead of the target folder of the rule. With several matching sub-rules the first one with a folder counts. A folder that does not exist yet is created on first use.';
-      const tf = el('input'); tf.setAttribute('list', 'cond-folders'); tf.placeholder = 'e.g. Inbox/Backups/ACME'; tf.maxLength = 255;
-      tf.value = n.target_folder || '';
-      tf.addEventListener('input', () => { n.target_folder = tf.value.trim(); fillHead(); sync(); });
-      l7.appendChild(tf);
-      grid.appendChild(l7);
+      // the same folder picker as “Then: file the mail” (folders of the mailbox, + New folder …)
+      const onFolder = (v) => { const t = (v || '').trim(); if (t !== (n.target_folder || '')) { n.target_folder = t; fillHead(); sync(); } };
+      if (fpApi) {
+        const l7w = el('div', 'cl-target');
+        l7w.title = l7.title;
+        l7w.append(el('span', 'field-label', l7.innerHTML), fpApi.make(n.target_folder || '', onFolder, '– the folder of the rule –'));
+        grid.appendChild(l7w);
+      } else {                                       // no folder pickers on this page: type the path
+        const tf = el('input'); tf.placeholder = 'e.g. Inbox/Backups/ACME'; tf.maxLength = 255;
+        tf.value = n.target_folder || '';
+        tf.addEventListener('input', () => onFolder(tf.value));
+        l7.appendChild(tf);
+        grid.appendChild(l7);
+      }
       // own hours of the watch – only shown while the watch of the rule is switched on (CSS .cl-watch)
       const l6 = el('label', 'cl-watch', '<span>Watch: own hours <span class="muted">(empty = “Alert after” of the rule)</span></span>');
       l6.title = 'Alert after this many hours for this sub-rule – empty: “Alert after” of the rule';

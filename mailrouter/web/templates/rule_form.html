@@ -67,6 +67,8 @@
       <small>The folders below are taken from this mailbox. Need the same rule for another mailbox? Save it and use ⧉ duplicate in the rule list.</small>
     </label>
     {% if not choices %}<div class="err-text small">{% if is_admin %}No mailbox configured yet – add one under <a href="{{ url_for('settings') }}">Settings</a>.{% else %}No mailbox is assigned to your user – ask an administrator.{% endif %}</div>{% endif %}
+    <label class="mt"><span>Note <span class="muted">(optional) – shown in the rule list, e.g. what the rule is for or who asked for it</span></span>
+      <textarea name="note" rows="2" maxlength="{{ note_max }}" placeholder="e.g. backups of all customer systems – ticket 4711">{{ e.note }}</textarea></label>
     <label class="check"><input type="checkbox" name="active" {{ 'checked' if e.active }}> Rule is active</label>
   </section>
 
@@ -136,7 +138,6 @@
         <code>((1 OR 2) AND (3 OR 4)) OR 5</code>.</p>
       <div class="cond-formula">Formula: <code id="cond-formula">–</code></div>
       <div id="cond-tree" data-max-depth="{{ cond_max_depth }}" data-max-leaves="{{ cond_max_leaves }}"></div>
-      <datalist id="cond-folders"></datalist>{# 4.15: folders of the mailbox for the own target folder of a sub-rule #}
       <input type="hidden" name="condition" id="cond-json" value='{{ (e.condition or none)|tojson }}'>
       <script type="application/json" id="cond-labels">{{ {"search_in": search_in, "logic": keyword_logic, "attachment": attachment_modes}|tojson }}</script>
       <small class="muted">Sender patterns and keywords work exactly as in a simple rule; an empty field means “any”.

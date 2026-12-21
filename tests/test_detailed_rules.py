@@ -109,7 +109,7 @@ def test_form_saves_detailed_rule_and_list_shows_it(tmp_path, monkeypatch):
     edit = c.get(f"/rules/{e['id']}").get_data(as_text=True)
     assert 'name="mode" value="detailed" checked' in edit and '"op": "and"' in edit.replace("\\u0022", '"')
     lst = c.get("/rules").get_data(as_text=True)
-    assert "((1 OR 2) AND (3 OR 4)) OR 5" in lst and "Detailed" in lst
+    assert "((1 OR 2) AND (3 OR 4)) OR 5" not in lst and "detailed" in lst          # 4.16: only in the search
     assert e["mark_read"] is True and "✓ mark as read" in lst                      # mark as read when moving
     assert 'name="mark_read" checked' in edit
     # rule test

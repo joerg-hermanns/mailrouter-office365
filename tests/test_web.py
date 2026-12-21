@@ -78,7 +78,8 @@ def test_create_edit_toggle_delete_rule(client, tmp_path):
     assert e["send_mail_subject"] == e["teams_subject"] == "New: {subject}" and "recipients" not in e
 
     page = client.get("/rules").get_data(as_text=True)
-    assert "Invoices" in page and 'class="pill muted">disabled' not in page and "Other only" in page
+    assert "Invoices" in page and 'class="pill muted">disabled' not in page
+    assert "Other only" not in page and "<th>Note</th>" in page          # 4.16: the list shows the note, not the condition
     # action filter (3.24): one chip per action in use, with its count; rows carry their actions
     chips = page.split('id="action-chips"')[1].split("</div>")[0]
     assert re.findall(r'value="(\w+)"', chips) == ["send_mail", "teams"]
@@ -832,3 +833,19 @@ def test_rule_form_watch(client, tmp_path):
     assert "waiting for the first mail" in page and 'data-tags="nohits never watch"' in page
     edit = client.get(f"/rules/{e['id']}").get_data(as_text=True)
     assert 'id="watch-card"' in edit and 'name="watch_enabled" id="watch-enabled" checked' in edit
+
+
+def test_rule_note(client, tmp_path):
+    """4.16: every rule has a note – saved, shown in the rule list instead of the condition, found by the search."""
+    form = {"_csrf": client.csrf, "name": "Backups", "priority": "10", "active": "on", "senders": "*@acme.example",
+            "keywords": "[Success]", "actions": ["delete"], "delete_mode": "trash", "mailbox": "box@x.de",
+            "note": "  All customer backups\r\nticket 4711  "}
+    assert client.post("/rules/new", data=form).status_code == 302
+    e = read_entries(tmp_path / "rules.json")[0]
+    assert e["note"] == "All customer backups\nticket 4711"
+    page = client.get("/rules").get_data(as_text=True)
+    assert '<div class="rule-note">All customer backups\nticket 4711</div>' in page
+    assert "*@acme.example" not in page.split('data-search="')[0]             # the senders are not shown
+    assert 'ticket 4711' in page.split('data-search="')[1].split('"')[0]       # but the note is searchable
+    edit = client.get(f"/rules/{e['id']}").get_data(as_text=True)
+    assert 'name="note"' in edit and "ticket 4711</textarea>" in edit

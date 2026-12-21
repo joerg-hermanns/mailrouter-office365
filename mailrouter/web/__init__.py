@@ -64,7 +64,7 @@ from ..actions import get_actions
 from ..config import (EXECUTOR_NAME, EXECUTOR_TIMEOUT_MAX, EXECUTOR_TIMEOUT_MIN, format_fingerprint, parse_executor,
                       yaml_executor_names, _EMAIL, CATCH_UP_DAYS_MAX, parse_addresses, CATCH_UP_DAYS_MIN, CATCH_UP_MODES, FOLDER_DEPTH_MAX,
                       FOLDER_DEPTH_MIN, RETENTION_MAX, RETENTION_MIN, Config, ConfigError)
-from ..rules import (ATTACHMENT, COND_MAX_DEPTH, COND_MAX_LEAVES, DELETE_MODES, FLAGS, IMPORTANCE, INBOX_TABS,
+from ..rules import (ATTACHMENT, COND_MAX_DEPTH, COND_MAX_LEAVES, NOTE_MAX, DELETE_MODES, FLAGS, IMPORTANCE, INBOX_TABS,
                      KEYWORD_LOGIC, LIMIT_MAX_DEFAULT, LIMIT_MAX_MAX, LIMIT_MINUTES_DEFAULT, LIMIT_MINUTES_MAX,
                      LIMITED_ACTIONS, ACTION_TEXT_FIELDS, ACTION_TEXT_KEYS, RULE_MODES, SEARCH_IN_LABELS, SEARCH_REGEX_MAX, SEARCH_REGEX_IN_LABELS, WEEKDAYS, MailView, build_ruleset,
                      condition_leaves, describe_condition, describe_time, migrate_action_texts, migrate_numbering, new_entry, next_number,
@@ -1027,6 +1027,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
             "messagerouter_timeout": form.get("messagerouter_timeout", "0"),
             "target_folder": form.get("target_folder", ""),
             "error_folder": form.get("error_folder", ""),
+            "note": form.get("note", ""),
             "extra": form.get("extra", "").strip(),
             "mailbox": form.get("mailbox", ""),
             "delete_mode": form.get("delete_mode", "trash"),
@@ -1065,7 +1066,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                                text_defaults=(tds := text_defaults_now()),
                                limit_defaults={"max": LIMIT_MAX_DEFAULT, "minutes": LIMIT_MINUTES_DEFAULT,
                                                "max_max": LIMIT_MAX_MAX, "minutes_max": LIMIT_MINUTES_MAX},
-                               rule_modes=RULE_MODES, cond_max_depth=COND_MAX_DEPTH, cond_max_leaves=COND_MAX_LEAVES,
+                               rule_modes=RULE_MODES, cond_max_depth=COND_MAX_DEPTH, cond_max_leaves=COND_MAX_LEAVES, note_max=NOTE_MAX,
                                attachment_modes=ATTACHMENT, weekdays=WEEKDAYS, importance=IMPORTANCE, flags=FLAGS,
                                history=rh.load(rh.history_path(rules_path()), entry.get("id"), limit=50)
                                if not is_new else [], field_labels=rh.LABELS, tz=str(_tz()),
