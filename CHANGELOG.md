@@ -2,6 +2,10 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 4.16.1 – 2026-12-21
+- *Processed mails*: the column *Rule → folder* gets more room (30 % of the table, at least 200 px; was squeezed to
+  140–220 px while *Mail* took the rest) and a long folder only wraps where it does not fit. User guide picture 09.
+
 ## 4.16.0 – 2026-12-21
 - **Note per rule:** new optional field *Note* in the step *General* (up to 2000 characters, line breaks kept), e.g.
   what the rule is for or who asked for it. Part of the JSON export; an Excel/CSV import reads the column *Note*
