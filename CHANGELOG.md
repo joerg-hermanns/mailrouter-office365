@@ -2,6 +2,11 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 4.12.2 – 2026-12-21
+- Docker image now based on **Python 3.14** (`python:3.14-slim`, was 3.12): longer support (security fixes until
+  2030) and a slightly faster runtime. No change to data or configuration; the start line of the log shows the new
+  Python version. The test suite already ran on Python 3.14.
+
 ## 4.12.1 – 2026-12-21
 - Fix: `/api/prtg`, `/api/health` and the PRTG push failed with HTTP 500 (*'str' object has no attribute 'error'*)
   while the background service was running and mails had been processed – the new channel *Time since last mail*
