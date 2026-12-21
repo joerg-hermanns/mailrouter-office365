@@ -54,6 +54,8 @@
       <option value="tag:nohits">no hit in {{ stats_days }} days</option>
       <option value="tag:never">never hit</option>
       <option value="tag:failing">actions failed in {{ stats_days }} days</option>
+      <option value="tag:watch">with watch</option>
+      <option value="tag:watchalarm">watch: no mail for too long</option>
     </select>
     {% if groups|length > 1 %}
     <details class="menu-more filter-drop">
@@ -123,6 +125,8 @@
       {% if not s.get('hits') %}{% set _ = stag.append('nohits') %}{% endif %}
       {% if not s.get('total') %}{% set _ = stag.append('never') %}{% endif %}
       {% if s.get('failed') %}{% set _ = stag.append('failing') %}{% endif %}
+      {% set wv = watches.get(e.id) %}
+      {% if wv %}{% set _ = stag.append('watch') %}{% if wv.status == 'alarm' %}{% set _ = stag.append('watchalarm') %}{% endif %}{% endif %}
       {% set when = describe_time(e.days, e.time_from, e.time_to) %}
       {% set acts = e.actions or ['move'] %}{# no action: the mail is only filed – shown and filtered as "move" #}
       {% set search = [e.name, e.senders|join(' '), e.keywords|join(' '), acts|join(' '), e.target_folder,
@@ -138,6 +142,8 @@
           <a href="{{ url_for('rule_edit', rule_id=e.id) }}"><strong>{{ e.name or '(unnamed)' }}</strong></a>
           {% if not e.active %}<span class="pill muted">disabled</span>{% endif %}
           {% if probs %}<div class="err-text small">⚠ {{ probs|join('; ') }}</div>{% endif %}
+          {% if wv %}<div class="small watch-line {{ 'err-text' if wv.css == 'err' else 'muted' }}"
+            title="Watch: {{ watch_describe(e.watch) }}{{ ' · last error: ' ~ wv.last_error if wv.get('last_error') }}">{{ icons.icon('eye', 14) }} {{ wv.text }}</div>{% endif %}
         </td>
         <td class="small cond">
           {% if e.newsletter_only %}<div><span class="tag" title="only if the mail headers show a newsletter">📰 newsletters only</span></div>{% endif %}

@@ -44,6 +44,7 @@ from datetime import date, datetime, timedelta, timezone
 import requests
 
 from . import state as st
+from . import watch
 from .actions import ActionContext, get_actions
 from .actions.teams import adaptive_card, post_card
 from .config import Config, MailboxConfig
@@ -85,6 +86,8 @@ class RunStats:
     move_errors: int = 0
     mailbox_errors: int = 0
     details: list[str] = field(default_factory=list)
+    # 4.11: mailboxes the watch must not judge after this run – not readable or mails left for the next run
+    unsure_mailboxes: set[str] = field(default_factory=set)
 
     def __str__(self) -> str:
         s = (f"checked={self.checked} skipped={self.skipped} no_match={self.no_match} "
@@ -263,9 +266,15 @@ class Processor:
                 self._run_mailbox(self.box(mbx), rules, stats)
             except Exception as exc:  # a mailbox without permission must not block the others
                 stats.mailbox_errors += 1
+                stats.unsure_mailboxes.add(mbx.address.lower())
                 stats.details.append(f"✗ Mailbox {mbx.address}: {exc}")
                 log.error("[%s] Mailbox could not be processed: %s", mbx.address, exc)
         log.info("Run finished: %s", stats)
+        if not self.dry_run:
+            try:                                          # 4.11: rules that have seen no mail for too long
+                stats.details.extend(watch.check(self, rules, stats.unsure_mailboxes))
+            except Exception as exc:  # noqa: BLE001 – the watch must never break processing
+                log.exception("Watch check failed: %s", exc)
         return stats
 
     def _run_mailbox(self, box: Box, rules: RuleSet, stats: RunStats) -> None:
@@ -292,6 +301,7 @@ class Processor:
         if remaining:
             log.info("[%s] %d open mails, processing the oldest %d in this run", box.address, len(pending), limit)
             pending = pending[:limit]
+            stats.unsure_mailboxes.add(box.address.lower())     # the watch waits until all mails are processed
 
         for message_id in pending:
             stats.checked += 1
@@ -424,6 +434,12 @@ class Processor:
             stats.details.append(f"[DRY RUN] {tag} {mail.sender} | {mail.subject}{tab} -> rule '{rule.name}' "
                                  f"-> {actions_text(rule.actions)} -> {_label(target)}")
             return
+
+        if rule.watch:                                   # 4.11: the watch counts every mail the rule matched
+            try:
+                watch.record_hit(self.store, rule, mail.received)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("Watch of rule '%s' could not be updated: %s", rule.name, exc)
 
         # 4) run the actions (all must succeed); moving/deleting is the final step
         error = self._run_actions(mail, rule, box)

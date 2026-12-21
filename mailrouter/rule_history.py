@@ -44,7 +44,7 @@ LABELS = {
     "executor_ignore_errors": "ignore executor errors",
     "messagerouter_recipients": "Message Router recipients", "messagerouter_subject": "Message Router title",
     "messagerouter_message": "Message Router text", "messagerouter_severity": "Message Router severity",
-    "messagerouter_timeout": "Message Router display time",
+    "messagerouter_timeout": "Message Router display time", "watch": "watch",
 }
 
 

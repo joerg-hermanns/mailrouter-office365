@@ -112,7 +112,8 @@ Unter **Mail-Rules → Rules** siehst du alle Regeln, gruppiert nach Postfach.
 
 - Pro Regel siehst du Nummer, Name, Bedingung, Aktionen (als Symbole, der Name erscheint beim Zeigen), Zielordner und unter **Hits** die Treffer der letzten 30 Tage.
 - **Suche:** findet Name, Absender, Suchwort, Aktion, Ordner und Empfänger.
-- **Zustand:** z. B. *disabled only*, *with errors*, *no hit in 30 days*, *never hit* oder *actions failed in 30 days*.
+- **Zustand:** z. B. *disabled only*, *with errors*, *no hit in 30 days*, *never hit*, *actions failed in 30 days*, *with watch* oder *watch: no mail for too long*.
+- Regeln mit Wächter zeigen unter dem Namen ein Auge 👁 mit *last mail 3 h ago*, *waiting for the first mail* oder – rot – *no mail for 31 h* (siehe *Schritt 5: Watch*).
 - **Mailboxes ▾** und **Actions ▾** zeigen nur Regeln bestimmter Postfächer oder mit bestimmten Aktionen.
 - **+ New rule** legt eine neue Regel an, **+ Rule for this mailbox** eine Regel für genau dieses Postfach.
 - **⇅ Renumber** nummeriert die Regeln eines Postfachs neu (z. B. 10, 20, 30 …), ohne die Reihenfolge zu ändern.
@@ -240,11 +241,45 @@ Unten im Schritt **Actions** legst du fest, was **nach** den Aktionen mit der Ma
 
 Ist **delete** eingeschaltet, gibt es keinen Zielordner – die Mail wird stattdessen gelöscht. Fehlt ein Ordner, den du in Outlook angelegt hast, in der Liste, klicke auf **↻ Reload folders**.
 
-### Schritt 5: Advanced
+### Schritt 5: Watch (optional) – ausbleibende Mails bemerken
+
+Normalerweise handelt eine Regel, **wenn** eine Mail kommt. Mit dem Wächter (**Watch**) bemerkt sie auch das Gegenteil: dass eine erwartete Mail **ausbleibt**.
+
+**Beispiel:** Deine Datensicherung schickt jede Nacht eine Mail mit *[Success]* im Betreff. Eine Regel löscht diese Mails, damit sie den Posteingang nicht füllen. Schaltest du bei dieser Regel den Wächter ein, meldet MailRouter sich, wenn 26 Stunden lang keine *[Success]*-Mail mehr kam – dann ist die Sicherung ausgefallen oder fehlgeschlagen.
+
+![Schritt Watch: Alarm nach 26 Stunden, Wiederholung, Zeitfenster und Alarm-Aktionen](img/29-waechter.jpg)
+
+Schalte **Alert when no mail arrives** ein. Erst dann erscheinen die Einstellungen:
+
+| Feld | Bedeutung |
+|---|---|
+| **Alert after** | nach wie vielen Stunden ohne passende Mail alarmiert wird |
+| **Repeat every** | den Alarm alle N Stunden wiederholen, solange keine Mail kommt. 0 = nur einmal |
+| **Only alert on** | Wochentage und Uhrzeit, in denen Alarme hinausgehen (optional). Außerhalb wartet ein fälliger Alarm bis zum Beginn des Fensters. Die Stunden zählen trotzdem durchgehend. |
+| **Alert actions** | wie alarmiert wird: **send_mail**, **teams**, **webhook**, **executor** oder **messagerouter** – jede Aktion mit eigenen Empfängern, eigenem Betreff und Text |
+| **Send “back again”** | meldet über dieselben Kanäle, wenn nach einem Alarm wieder eine Mail kommt – mit eigenem Betreff und Text |
+
+In Betreff und Text kannst du diese Platzhalter verwenden: `{rule}` (Name der Regel), `{mailbox}`, `{last_seen}` (Eingang der letzten Mail), `{silent_hours}` (Stunden ohne Mail) und `{threshold}` (der Wert aus **Alert after**). Lässt du Betreff oder Text leer, schickt MailRouter einen fertigen Standardtext.
+
+> **Wichtig – die Reihenfolge der Regeln zählt:** Der Wächter sieht nur Mails, die **seine** Regel bekommt. Es gilt immer die **erste passende Regel**. Nimmt eine Regel mit niedrigerer Nummer die *[Success]*-Mails vorher weg (z. B. eine allgemeine Regel für alle Mails des Backup-Absenders), bekommt die Wächter-Regel nie eine Mail und meldet nach Ablauf der Zeit Alarm. Gib der Wächter-Regel deshalb eine niedrigere Nummer als allgemeinere Regeln und prüfe sie mit **▶ Simulate**.
+
+**So zählt der Wächter:**
+
+- Er startet mit der **ersten Mail nach dem Einschalten**. Bis dahin zeigt die Regelliste *waiting for the first mail*. So gibt es keinen Alarm, wenn die erste Sicherung erst in ein paar Tagen läuft.
+- Gezählt wird ab dem **Eingang** der letzten Mail, nicht ab der Verarbeitung. Holt MailRouter nach einer Pause liegengebliebene Mails nach, entsteht kein falscher Alarm.
+- Schaltest du den Wächter oder die Regel aus, vergisst er alles. Nach dem Wiedereinschalten wartet er wieder auf die erste Mail.
+- **Probleme von MailRouter selbst gehen vor:** Kann ein Postfach nicht gelesen werden oder liegen dort noch unverarbeitete Mails, prüft der Wächter dieses Postfach nicht. Während die Verarbeitung pausiert ist (**Pause**), gibt es keine Prüfung. Die Zeit, in der MailRouter nicht lief, zählt nicht gegen die Regel. Solche Störungen meldet die Überwachung von MailRouter selbst.
+- Scheitert ein Alarm-Kanal (z. B. Teams nicht erreichbar), versucht MailRouter es nach 15 Minuten erneut. Die anderen Kanäle laufen trotzdem.
+
+Regeln im Alarm siehst du rot in der Regelliste und auf dem Dashboard:
+
+![Regelliste mit Wächter: Alarm, letzte Mail vor 7 Stunden, wartet auf die erste Mail](img/30-waechter-liste.jpg)
+
+### Schritt 6: Advanced
 
 Zusätzliche Parameter als JSON (**Extra JSON**), z. B. eine Kopie an eine weitere Adresse: `{"cc": ["chef@firma.de"]}`. Meist bleibt das Feld leer. Einen Suchausdruck, einen eigenen Executor-Befehl oder einen Absender (`from`) außerhalb deiner Postfächer dürfen hier nur Administratoren eintragen.
 
-### Schritt 6: History
+### Schritt 7: History
 
 Hier siehst du jede Änderung an dieser Regel. Zeigst du auf ein geändertes Feld, siehst du *alt → neu*.
 
@@ -624,8 +659,13 @@ Das **Dashboard** ist die Startseite für Administratoren. Es zeigt auf einen Bl
 - die Statuszeile mit Dienst, nächstem Lauf und den aktiven Postfächern,
 - Kacheln **Processed**, **Errors** und **No matching rule** (letzte 24 Stunden, mit Vergleich der letzten 7 Tage zu den 7 Tagen davor),
 - überfällige und bald fällige Reminder,
+- **Watch:** Regeln, deren Wächter zu lange keine Mail gesehen hat (erscheint nur, wenn mindestens eine Regel einen Wächter hat),
 - Treffer pro Regel, Problemregeln, Regeln ohne Treffer und Mails ohne Regel nach Absender. Mit **+ Rule** legst du direkt eine Regel für diesen Absender an,
 - Zustand von System, Microsoft Graph, Executors und Message Router.
+
+![Dashboard-Kachel Watch mit einer Regel im Alarm](img/31-waechter-dashboard.jpg)
+
+**Überwachung mit PRTG:** Der Sensor hat zwei zusätzliche Kanäle. **Time since last mail** zeigt, wie viele Sekunden seit der letzten verarbeiteten Mail vergangen sind – egal in welchem Postfach und ob eine Regel passte. So merkst du, wenn gar keine Mails mehr ankommen. **Watch alarms** zählt die Regeln im Alarm. Beide Kanäle haben keine Grenzwerte und verändern **Health** nicht: Eine fehlende Backup-Mail ist ein Problem der Sicherung, nicht von MailRouter. Grenzwerte setzt du bei Bedarf selbst in PRTG.
 
 **Knöpfe oben rechts:**
 
@@ -673,6 +713,9 @@ Erhöhe **Similarity at least**, z. B. auf 90 oder 95 %. Prüfe den Wert vorher 
 **Deduplicate verschiebt nichts, obwohl es doppelte Mails gibt.**
 Liegen die Mails außerhalb des Zeitfensters (**Look at the last**)? Kommen sie von verschiedenen Absendern? Ist der Eintrag aktiv? Ein neuer Eintrag läuft erst nach einem Abstand automatisch. Mit **▶ Run now** startest du ihn sofort.
 
+**Der Wächter meldet Alarm, obwohl die Backup-Mail kam.**
+Prüfe mit **▶ Simulate**, welche Regel die Mail bekommt. Nimmt eine Regel mit niedrigerer Nummer sie vorher weg, sieht der Wächter sie nicht. Gib der Wächter-Regel eine niedrigere Nummer.
+
 **Ich habe eine Regel versehentlich geändert oder gelöscht.**
 **Rules → ⋯ → History**, die alte Fassung suchen, **↺ Restore**.
 
@@ -706,6 +749,8 @@ Nach 30 Fehlversuchen in 10 Minuten ist der Benutzername kurz gesperrt. Warte et
 | Limit | Höchstzahl einer Aktion pro Zeitraum |
 | Target folder / Error folder | Zielordner / Fehlerordner |
 | Hits | Treffer einer Regel |
+| Watch / Alert | Wächter, meldet ausbleibende Mails / Alarm |
+| Back again | Entwarnung: es kam wieder eine Mail |
 | Processed mails | verarbeitete Mails |
 | Process again | erneut verarbeiten |
 | Inbox check | Posteingangsprüfung |

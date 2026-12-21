@@ -174,6 +174,8 @@ class Metrics:
     executors_active: int = 0
     executors_down: int = 0
     db_size_mb: float = 0.0
+    last_mail_age: int = -1               # 4.11: seconds since MailRouter last finished a mail, -1 = none yet
+    watch_alarms: int = 0                 # 4.11: rules whose watch has seen no mail for too long (never health)
     secret_days_left: int = -1            # days until the client secret expires, -1 = unknown
     version: str = ""
     instance: str = ""
@@ -242,12 +244,29 @@ def _collect(config, store, status, config_error, now: datetime) -> Metrics:
             log.debug("monitoring: database figures not available: %s", exc)
 
     m.mailboxes_active = len(config.active_mailboxes)
+    rs = None
     try:
         rs = load_rules(config.rules_file, get_actions(), known_mailboxes=[b.address for b in config.mailboxes])
         m.rules_active, m.rules_with_errors = len(rs.rules), len(rs.errors)
     except Exception as exc:
         m.rules_with_errors = 1
         m.warnings.append(f"rules could not be read: {exc}")
+
+    # 4.11: time since the last mail and the watch alarms – own channels only, they never change the health: a
+    # missing backup mail is a problem of the backup, not of MailRouter
+    if store is not None:
+        try:
+            last = store.last_processed_at()
+            if last:
+                when = datetime.fromisoformat(last.replace("Z", "+00:00"))
+                m.last_mail_age = max(0, int((now - when.astimezone()).total_seconds()))
+            if rs is not None:
+                from . import watch as wt
+                states, floor = wt.load_states(store), store.get_meta("restart_floor") or None
+                m.watch_alarms = sum(1 for r in rs.rules if r.watch and
+                                     wt.evaluate(r.watch, states.get(r.id), now, floor).get("overdue"))
+        except Exception as exc:
+            log.debug("monitoring: watch figures not available: %s", exc)
 
     try:
         today = now.date()
@@ -379,6 +398,9 @@ def channels(m: Metrics, poll_seconds: int = 300) -> list[dict]:
         _ch("Executors not reachable", m.executors_down, limitmode=1, limitmaxerror=0,
             limiterrormsg="an executor does not answer"),
         _ch("Database size", float(m.db_size_mb), "Custom", customunit="MB"),
+        # 4.11 – without limits: set your own in PRTG if you want an alarm (e.g. no mail at all for 6 hours)
+        _ch("Time since last mail", m.last_mail_age, "TimeSeconds"),
+        _ch("Watch alarms", m.watch_alarms),
     ]
 
 

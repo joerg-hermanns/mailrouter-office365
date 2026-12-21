@@ -102,7 +102,7 @@ COLUMNS = {
     "search regex": "search_regex", "search_regex": "search_regex",
     "search regex in": "search_regex_in", "search_regex_in": "search_regex_in",
     "search regex id": "search_regex_id", "search_regex_id": "search_regex_id",
-    "limits": "limits",
+    "limits": "limits", "watch": "watch",
 }
 # 3.20: every action has its own recipients / subject / message (before, one field was shared by all actions).
 # Stored as "<action>_<field>", e.g. teams_message; the action gets them under the generic name (params_for).
@@ -133,6 +133,7 @@ HEADERS = {
     "target_folder": "Target folder", "error_folder": "Error folder", "mailbox": "Mailbox",
     "delete_mode": "Delete mode", "extra": "Extra JSON", "search_regex": "Search regex",
     "search_regex_id": "Search regex id", "search_regex_in": "Search regex in", "limits": "Limits",
+    "watch": "Watch",
 }
 
 # cell / form values that count as "switched on" (Excel and CSV only have text)
@@ -408,6 +409,7 @@ class Rule:
     importance: str = ""                                 # "" / low / normal / high
     limits: dict = field(default_factory=dict)           # action -> (max, minutes) – only switched-on limits
     action_params: dict = field(default_factory=dict)    # action -> its own recipients / subject / message
+    watch: dict | None = None                            # 4.11: watch settings if switched on (see watch.py)
 
     def params_for(self, action: str) -> dict[str, Any]:
         """The parameters an action works with: the rule's, plus its own recipients / subject / message."""
@@ -924,10 +926,15 @@ def new_entry(**overrides: Any) -> dict:
         "mode": "simple", "condition": None,
         "attachment": "any", "attachment_names": [], "days": [], "time_from": "", "time_to": "",
         "categories": [], "flag": "", "flag_days": 0, "importance": "", "search_regex": "", "search_regex_id": "",
-        "search_regex_in": "body", "limits": {},
+        "search_regex_in": "body", "limits": {}, "watch": _new_watch(),
     }
     entry.update(overrides)
     return entry
+
+
+def _new_watch() -> dict:
+    from .watch import new_watch
+    return new_watch()
 
 
 def _list_field(value: Any) -> list[str]:
@@ -1021,6 +1028,8 @@ def normalize_entry(raw: dict) -> dict:
         e["flag_days"] = raw.get("flag_days")       # reported during validation
 
     e["limits"] = normalize_limits(raw.get("limits"))
+    from .watch import normalize_watch
+    e["watch"] = normalize_watch(raw.get("watch"))
 
     extra = raw.get("extra")
     if isinstance(extra, dict):
@@ -1162,6 +1171,9 @@ def entry_to_rule(e: dict, index: int, known_actions: dict[str, Any],
         except re.error as exc:
             problems.append(f"invalid search regex '{e['search_regex']}': {exc}")
     problems.extend(limit_problems(e.get("limits") or {}))
+    from .watch import watch_problems
+    watch = e.get("watch") or {}
+    problems.extend(watch_problems(watch, known_actions))
     if e.get("search_regex_in", "body") not in SEARCH_REGEX_IN_LABELS:
         problems.append(f"search regex in '{e['search_regex_in']}' unknown (body / subject / subject+body)")
     if any(e.get(f) for f in SHARED_TEXT_FIELDS):             # an entry in the format before 3.20
@@ -1209,7 +1221,8 @@ def entry_to_rule(e: dict, index: int, known_actions: dict[str, Any],
                 categories=e["categories"], flag=e["flag"], flag_days=e["flag_days"],
                 importance=e["importance"],
                 limits={a: (lim["max"], lim["minutes"]) for a, lim in (e.get("limits") or {}).items()
-                        if lim["enabled"] and a in e["actions"]}), []
+                        if lim["enabled"] and a in e["actions"]},
+                watch=watch if watch.get("enabled") else None), []
 
 
 def build_ruleset(entries: list[dict], known_actions: dict[str, Any], fingerprint: str = "",

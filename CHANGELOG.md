@@ -2,6 +2,24 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 4.11.0 – 2026-12-21
+- **Watch** – a rule can now also report that its mails **stop coming** (e.g. the nightly “[Success]” mail of the
+  backup). New step *Watch* in the rule form, off by default: *Alert after* N hours without a matching mail, *Repeat
+  every* M hours (0 = once), optional weekdays and time window for the alerts (a due alert waits for the window), the
+  alert actions send mail, Teams, webhook, executor and Message Router with their own fields and texts, and an
+  optional *“back again”* message over the same channels when the next mail arrives. Placeholders `{rule}`,
+  `{mailbox}`, `{last_seen}`, `{silent_hours}`, `{threshold}`.
+- The watch starts with the first mail after switching it on and counts from the **received time** of the newest
+  mail, so mails processed late cause no false alarm. MailRouter's own problems win: no check for a mailbox that could
+  not be read or still has unprocessed mails, none while paused, and the time before a restart floor counts as seen.
+  Failed alert channels are retried after 15 minutes; every alert is logged as a warning.
+- Rule list: *last mail 3 h ago*, *waiting for the first mail* or, in red, *no mail for 31 h* under the rule name, and
+  the filters *with watch* / *watch: no mail for too long*. Dashboard: tile *Watch* with the rules in alarm.
+- PRTG: new channels **Time since last mail** (seconds since MailRouter last finished a mail, any mailbox) and
+  **Watch alarms** – without limits, they never change *Health*.
+- User guide (new step *Watch* with the backup example and the note that only the first matching rule counts, new
+  pictures 29–31), README and tests updated.
+
 ## 4.10.0 – 2026-12-20
 - `MAILROUTER_TRUSTED_PROXIES` also takes **host names**, e.g. the container name of the reverse proxy
   (`MAILROUTER_TRUSTED_PROXIES=caddy`). Names are resolved through Docker's internal DNS, again every 60 s and right

@@ -86,6 +86,29 @@
 {% endif %}
 {{ reprocess.banner() }}
 
+{% if watch_rows %}{% set alarms = watch_rows|selectattr('status', 'equalto', 'alarm')|list %}
+<section class="card flush {{ 'warn-box' if alarms }}" id="dash-watch">
+  <div class="group-head">
+    <h2>Watch <span class="muted group-count">
+      {% if alarms %}<span class="pill err">{{ alarms|length }} rule(s) without the expected mail</span>
+      {% else %}all {{ watch_rows|length }} watched rule(s) received their mails{% endif %}</span></h2>
+    <a class="btn small ghost" href="{{ url_for('rules_list') }}">Rules</a>
+  </div>
+  {% if alarms %}
+  <table class="table compact">
+    <tbody>
+    {% for r in alarms %}
+    <tr><td><a href="{{ url_for('rule_edit', rule_id=r.e.id) }}#watch-card"><strong>{{ r.e.name }}</strong></a>
+          <br><span class="muted small">{{ r.e.mailbox }}</span></td>
+        <td class="small err-text">{{ r.text }}{% if r.get('last_error') %}<div class="muted">last error: {{ r.last_error }}</div>{% endif %}</td>
+        <td class="fit small muted">last mail {{ r.last_seen|dt if r.last_seen else '–' }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+</section>
+{% endif %}
+
 <section class="card flush" id="dash-reminders">
   <div class="group-head">
     <h2>Reminders <span class="muted group-count">

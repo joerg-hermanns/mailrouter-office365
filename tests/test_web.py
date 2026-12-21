@@ -811,3 +811,24 @@ def test_dashboard_runs_and_system(client, app, tmp_path):
     assert "enter the expiry date as a date" in r.get_data(as_text=True)
     client.get("/settings/backup.zip")
     assert s.get_meta("last_backup_download")
+
+
+def test_rule_form_watch(client, tmp_path):
+    """4.11: the step "Watch" of the rule form is saved, checked and shown in the rule list."""
+    form = {"_csrf": client.csrf, "name": "Backup OK", "priority": "10", "active": "on", "keywords": "[Success]",
+            "actions": ["delete"], "delete_mode": "trash", "mailbox": "box@x.de",
+            "watch_enabled": "on", "watch_hours": "26", "watch_repeat_hours": "12", "watch_days": ["mon", "fri"],
+            "watch_time_from": "07:00", "watch_time_to": "18:00", "watch_actions": ["teams"]}
+    page = client.post("/rules/new", data=form).get_data(as_text=True)
+    assert "watch teams: &#39;Teams channel&#39; is empty" in page            # checked like a normal action
+    client.post("/rules/new", data={**form, "watch_teams_teams_webhook": "Sales", "watch_back": "on",
+                                    "watch_back_subject": "Back: {rule}"})
+    e = read_entries(tmp_path / "rules.json")[0]
+    w = e["watch"]
+    assert w["enabled"] and w["hours"] == 26 and w["repeat_hours"] == 12 and w["days"] == ["mon", "fri"]
+    assert w["actions"] == ["teams"] and w["params"]["teams"]["teams_webhook"] == "Sales"
+    assert w["back"] and w["back_subject"] == "Back: {rule}" and "send_mail" not in w["params"]
+    page = client.get("/rules").get_data(as_text=True)
+    assert "waiting for the first mail" in page and 'data-tags="nohits never watch"' in page
+    edit = client.get(f"/rules/{e['id']}").get_data(as_text=True)
+    assert 'id="watch-card"' in edit and 'name="watch_enabled" id="watch-enabled" checked' in edit

@@ -327,6 +327,21 @@ class StateStore:
                           "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (key, value))
         self.conn.commit()
 
+    def meta_with_prefix(self, prefix: str) -> dict[str, str]:
+        """All meta keys starting with prefix -> value (e.g. the watch states "watch:<rule id>")."""
+        return dict(self.conn.execute("SELECT key, value FROM meta WHERE substr(key, 1, ?) = ?",
+                                      (len(prefix), prefix)).fetchall())
+
+    def delete_meta(self, key: str) -> None:
+        self.conn.execute("DELETE FROM meta WHERE key = ?", (key,))
+        self.conn.commit()
+
+    def last_processed_at(self) -> str | None:
+        """updated_at of the newest mail MailRouter finished (with or without a rule) – None if there is none."""
+        row = self.conn.execute(f"SELECT MAX(updated_at) FROM messages WHERE status IN "
+                                f"('{DONE}', '{DELETED}', '{FAILED_MOVED}', '{NO_MATCH}')").fetchone()
+        return row[0] if row and row[0] else None
+
     def delete(self, message_id: str) -> None:
         """Forget one mail – it is evaluated again as if it were new."""
         self.conn.execute("DELETE FROM messages WHERE message_id = ?", (message_id,))

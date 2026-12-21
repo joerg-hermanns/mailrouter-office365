@@ -46,6 +46,7 @@ new mail ──► first matching rule of its mailbox (sender + keywords, by rul
   - [Target folder, error folder and marking](#target-folder-error-folder-and-marking)
   - [Placeholders, search regex and link](#placeholders-search-regex-and-link)
   - [Actions](#actions)
+  - [Watch: alert when expected mails do not arrive](#watch-alert-when-expected-mails-do-not-arrive)
   - [Hits, history and simulation](#hits-history-and-simulation)
   - [Focused Inbox ("Focused" / "Other")](#focused-inbox-focused--other)
   - [How the sender is determined](#how-the-sender-is-determined)
@@ -383,6 +384,29 @@ history). An import with the old field names is converted the same way.
 - **trash** (default): moved to "Deleted Items", recoverable in Outlook or via *Process again*.
 - **permanent**: no longer visible in Outlook, cannot be processed again.
 
+### Watch: alert when expected mails do not arrive
+
+A rule can also notice that its mails **stop coming** – e.g. the nightly “[Success]” mail of the backup. Step
+**Watch** of the rule form (off by default): *Alert after* N hours without a mail matching this rule, *Repeat every* M
+hours (0 = once), optionally *Only alert on* weekdays and a time window (outside it the alert waits for the window
+start; the hours count all the time), the **alert actions** `send_mail`, `teams`, `webhook`, `executor`,
+`messagerouter` (each with its own fields; everything that needs a mail is not available) and *Send “back again”*
+(own subject and text, sent over the same channels when the next mail arrives after an alert). Placeholders:
+`{rule}`, `{mailbox}`, `{last_seen}`, `{silent_hours}`, `{threshold}`, `{appinstance}`. A webhook gets
+`{"event": "watch_alert" | "watch_back", "rule", "mailbox", "last_seen", "silent_hours", "threshold_hours", "subject",
+"message"}`, an executor the key `watch` (the mail fields carry the alert texts, no `.eml`).
+
+- The hours count from the **received time** of the newest mail the rule matched – mails processed late (backlog
+  after a downtime) do not cause a false alarm. Only the **first matching rule** counts, so the watched rule must not
+  be preceded by a rule that takes the same mails.
+- The watch starts with the first mail after it was switched on (rule list: *waiting for the first mail*); switching
+  the watch or the rule off forgets it.
+- MailRouter's own problems win: no check for a mailbox that could not be read or still has unprocessed mails, none
+  while processing is paused, and the time before a restart floor (*after a downtime: only new mails / N days*)
+  counts as seen. Every alert is logged as a warning; failed channels are retried after 15 minutes.
+- The rule list shows *last mail 3 h ago* or, in red, *no mail for 30 h* (filter *watch: no mail for too long*); the
+  dashboard lists the rules in alarm; PRTG has the channel *Watch alarms* (no effect on *Health*).
+
 *Advanced* (**Extra JSON**) takes additional parameters as JSON, e.g. `{"cc": ["boss@company.com"], "html": true}`, `{"reply_all": true}`, `{"from": "noreply@company.com"}` or `{"method": "PUT", "headers": {"X-Api-Key": "…"}}`. The keys per action:
 
 | Action | Extra JSON keys |
@@ -647,7 +671,10 @@ Under *Settings → Monitoring (PRTG)*. MailRouter delivers its state in the PRT
 1. **PRTG fetches** – sensor **HTTP Data Advanced**: *Create token*, then use the URL shown, `https://<mailrouter>/api/prtg?token=…` (`&format=xml` for XML; the token can also be sent as header `X-MailRouter-Token`). If the access list is on, add the address of the PRTG probe under *Access*.
 2. **MailRouter sends** – sensor **HTTP Push Data Advanced**: create the sensor in PRTG (port 5050, HTTPS 5051), copy its identification token and enter `http://<probe>:5050/<token>` as push URL, choose the interval (30–3600 s, default 60) and tick *Send to PRTG regularly*. *Send now (test)* checks it right away; the settings page shows the last result. A failing push is logged once (until it works again), the sensor token is not written to the log. Set the sensor's "no incoming data" timeout to a few intervals.
 
-Channels: **Health** (0 = OK, 1 = warning, 2 = error – with limits, so the sensor turns yellow / red by itself), service running, paused, last run age, mails processed / deleted / without rule / failed in 24 h, mails waiting to be moved, rule hits today, errors and warnings logged in 24 h, active mailboxes, mailbox errors, active rules, rules with errors, reminders active / overdue / due in 7 days / escalated / failed, clean-up problems, executors active / not reachable, database size. The sensor message is only the state (`0`, `1` or `2`); what is wrong is listed by `/api/health` (same token, `problems` / `warnings`), the dashboard and the log.
+Channels: **Health** (0 = OK, 1 = warning, 2 = error – with limits, so the sensor turns yellow / red by itself), service running, paused, last run age, mails processed / deleted / without rule / failed in 24 h, mails waiting to be moved, rule hits today, errors and warnings logged in 24 h, active mailboxes, mailbox errors, active rules, rules with errors, reminders active / overdue / due in 7 days / escalated / failed, clean-up problems, executors active / not reachable, database size, **time since last mail** (seconds since MailRouter
+last finished a mail in any mailbox, with or without a rule – shows when no mail comes in at all) and **watch alarms**
+(rules whose [watch](#watch-alert-when-expected-mails-do-not-arrive) has seen no mail for too long). The last two
+have no limits and never change *Health* – set your own limits in PRTG if you want an alarm. The sensor message is only the state (`0`, `1` or `2`); what is wrong is listed by `/api/health` (same token, `problems` / `warnings`), the dashboard and the log.
 
 - **Error:** configuration invalid, background service not running, last run failed, no run for more than 3 × the interval (at least interval + 10 minutes), an executor not reachable, client secret expired.
 - **Warning:** paused, a mailbox could not be read, failed mails or logged errors in the last 24 h, failed reminder mails, rules with errors, rules or reminders file unreadable, clean-up problems, an executor missed a check, client secret expires soon, Message Router not reachable / not approved.

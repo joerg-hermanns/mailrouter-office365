@@ -71,6 +71,7 @@ In production MailRouter is one Docker container running `python -m mailrouter -
 | `reminders.py` | Reminder model, schedule (`is_due`, `interval`, `next_send`), rendering, `ReminderService` |
 | `reminder_templates.py` / `recipients.py` / `customers.py` | JSON lists used by reminders (templates, recipient list, customers) |
 | `cleanup.py` | Folder clean-up (delete mails older than N days per folder), once a day or by button |
+| `watch.py` | Watch (4.11): alert when a rule has seen no mail for N hours. Settings in the rule entry (`watch`), state per rule in the meta table (`watch:<id>`: received time of the last mail, alarm). `record_hit` from the processor, `check` after each run (skips mailboxes that failed or have a backlog), alerts run the normal actions with a mail-less `ActionContext` (`watch` set). `overview` for rule list and dashboard, counted by `monitoring` (*Watch alarms*) |
 | `dedup.py` | Deduplicator: groups similar mails of a folder (same sender, normalized subject/text, Jaccard on words and word pairs), keeps the newest N and moves the rest; per-entry interval, after each mail run. Web pages in `web/dedup_views.py` |
 | `search_regexes.py` | Library of named search regexes (administrators) |
 | `rule_history.py` | Append-only change history of rules (`rule_history.jsonl`), restore |

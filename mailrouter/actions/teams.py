@@ -78,10 +78,14 @@ class TeamsMessage:
             raise ActionError(f"Teams channel '{p['teams_webhook']}' is neither a URL nor configured in settings")
         title = render(p.get("subject") or "New mail: {subject}", ctx.template_vars)
         text = render(p.get("message") or "{preview}", ctx.template_vars)
-        facts = [("From", ctx.template_vars["sender_name"] + f" <{ctx.mail.sender}>"),
-                 ("Subject", ctx.mail.subject), ("Received", ctx.mail.received), ("Rule", ctx.rule.name)]
+        if ctx.watch:                                    # watch alert: there is no mail
+            facts = [("Rule", ctx.rule.name), ("Last mail", ctx.watch.get("last_seen", "")),
+                     ("Hours without mail", ctx.watch.get("silent_hours", ""))]
+        else:
+            facts = [("From", ctx.template_vars["sender_name"] + f" <{ctx.mail.sender}>"),
+                     ("Subject", ctx.mail.subject), ("Received", ctx.mail.received), ("Rule", ctx.rule.name)]
         if ctx.template_vars.get("mailbox"):
             facts.insert(0, ("Mailbox", ctx.template_vars["mailbox"]))
-        link = ctx.template_vars.get("link") if p.get("show_link", True) else None
+        link = (ctx.template_vars.get("link") or None) if p.get("show_link", True) else None
         post_card(ctx.http, url, adaptive_card(title, text, facts, link), ctx.config.http_timeout_seconds)
         return "Teams message sent"

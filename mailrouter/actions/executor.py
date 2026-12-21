@@ -336,6 +336,8 @@ class Executor:
                 "message": render(p.get("message", ""), v),
             },
         }
+        if ctx.watch:                                    # watch alert: the mail fields hold the alert texts
+            payload["watch"] = dict(ctx.watch)
         if p.get("inline"):
             payload["inline"] = p["inline"]
         if p.get("send_eml", True) not in (False, "false", "no", 0):

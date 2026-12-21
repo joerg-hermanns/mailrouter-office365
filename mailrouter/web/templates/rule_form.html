@@ -361,6 +361,106 @@
     </div>
   </section>
 
+  {# 4.11: the watch – alert when this rule has seen no mail for too long #}
+  {% set w = e.watch %}
+  <section class="card" id="watch-card" data-nav="Watch">
+    <div class="section-head">
+      <h2>Watch <span class="muted small">– optional: alert when no mail arrives</span></h2>
+    </div>
+    <div class="action-item watch-switch">
+      <label class="action-opt">
+        <input type="checkbox" name="watch_enabled" id="watch-enabled" {{ 'checked' if w.enabled }}>
+        <span class="action-ico">{{ icons.icon('eye') }}</span>
+        <span class="action-text"><strong>Alert when no mail arrives</strong><small>e.g. the nightly “[Success]” mail of the backup</small></span>
+        <span class="switch" aria-hidden="true"></span>
+      </label>
+    </div>
+    <div id="watch-body" class="stack mt {{ '' if w.enabled else 'hidden' }}">
+      <div class="flash warn small">Only the <strong>first matching rule</strong> counts: the watch sees a mail only if
+        no rule with a lower number takes it first.</div>
+      <div class="grid cols2">
+        <label>Alert after
+          <span class="inline-field"><input type="number" name="watch_hours" min="1" max="{{ watch_hours_max }}" value="{{ w.hours }}" class="inline-num"> hours without a mail</span>
+          <small>Counted from the received time of the last mail this rule matched. The watch starts with the first
+            mail after switching it on (until then: “waiting for the first mail”).</small></label>
+        <label>Repeat every
+          <span class="inline-field"><input type="number" name="watch_repeat_hours" min="0" max="{{ watch_hours_max }}" value="{{ w.repeat_hours }}" class="inline-num"> hours</span>
+          <small>while still no mail arrives · 0 = alert only once</small></label>
+      </div>
+      <div>
+        <span class="field-label">Only alert on <span class="muted">(none ticked = every day)</span></span>
+        <div class="chips">
+          {% for k, v in weekdays.items() %}<label class="chip-toggle"><input type="checkbox" name="watch_days" value="{{ k }}" {{ 'checked' if k in w.days }}> {{ v }}</label>{% endfor %}
+        </div>
+        <span class="inline-field mt">between <input type="time" name="watch_time_from" value="{{ w.time_from }}" step="60" aria-label="from">
+          and <input type="time" name="watch_time_to" value="{{ w.time_to }}" step="60" aria-label="to"></span>
+        <small class="muted">Local time ({{ tz }}). Outside this window no alert is sent – a due alert goes out when
+          the window starts. The hours count all the time.</small>
+      </div>
+
+      <div>
+        <span class="field-label">Alert actions</span>
+        <div class="action-list">
+          {% for name in watch_actions %}{% set a = actions[name] %}{% set p = w.params.get(name, {}) %}
+          <div class="action-item">
+            <label class="action-opt">
+              <input type="checkbox" name="watch_actions" value="{{ name }}" {{ 'checked' if name in w.actions }}>
+              <span class="action-ico">{{ icons.action_icon(name) }}</span>
+              <span class="action-text"><strong>{{ a.label if a.label is defined and a.label else name }}</strong><small>{{ name }}</small></span>
+              <span class="switch" aria-hidden="true"></span>
+            </label>
+            <div class="action-panel grid cols2 {{ '' if name in w.actions else 'hidden' }}" data-watch-panel="{{ name }}">
+              {% for f in watch_fields[name] %}{% set k = 'watch_' ~ name ~ '_' ~ f %}
+              {% if f == 'recipients' %}
+              <label class="span2">Recipients <input name="{{ k }}" value="{{ (p.get(f) or [])|join('; ') }}"
+                placeholder="{{ 'max@company.com; @it' if name == 'messagerouter' else 'it@company.com; backup@company.com' }}"></label>
+              {% elif f == 'subject' %}
+              <label class="span2">{{ 'Title' if name in ('teams', 'messagerouter') else 'Subject' }}
+                <input name="{{ k }}" value="{{ p.get(f) or '' }}" placeholder="{{ watch_alert_subject }}"></label>
+              {% elif f == 'message' %}
+              <label class="span2">Message <textarea name="{{ k }}" rows="3" placeholder="{{ watch_alert_message }}">{{ p.get(f) or '' }}</textarea></label>
+              {% elif f == 'teams_webhook' %}
+              <label>Teams channel <input name="{{ k }}" value="{{ p.get(f) or '' }}" list="teams-names" placeholder="name from settings or URL"></label>
+              {% elif f == 'webhook_url' %}
+              <label>Webhook <input name="{{ k }}" value="{{ p.get(f) or '' }}" list="hook-names" placeholder="name from settings or https://…"></label>
+              {% elif f == 'executor' %}
+              <label>Executor <input name="{{ k }}" value="{{ p.get(f) or '' }}" list="executor-names" placeholder="name from App-Settings → Executors"></label>
+              {% elif f == 'executor_command' %}
+              <label>Executor command <input name="{{ k }}" value="{{ p.get(f) or '' }}" placeholder="command name on the executor"></label>
+              {% elif f == 'messagerouter_severity' %}
+              <label>Severity
+                <select name="{{ k }}">{% for sv, txt in [('LOW', 'Low – blue i'), ('MEDIUM', 'Medium – yellow !'), ('HIGH', 'High – takes the focus'), ('CRITICAL', 'Critical – alarm sound, centred')] %}
+                  <option value="{{ sv }}" {{ 'selected' if (p.get(f) or 'LOW') == sv }}>{{ txt }}</option>{% endfor %}</select></label>
+              {% elif f == 'messagerouter_timeout' %}
+              <label>Display time <span class="inline-field"><input type="number" name="{{ k }}" min="0" max="604800" value="{{ p.get(f) or 0 }}" class="inline-num"> seconds</span>
+                <small>0 = until the user confirms</small></label>
+              {% endif %}
+              {% endfor %}
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+        <small class="muted">Placeholders: {% for ph in watch_placeholders %}<code>{{ '{' ~ ph ~ '}' }}</code> {% endfor %}–
+          <code>{last_seen}</code> is the received time of the last mail, <code>{silent_hours}</code> the hours without
+          a mail, <code>{threshold}</code> the hours of “Alert after”. A webhook gets them as JSON fields
+          (<code>event</code>: <code>watch_alert</code> / <code>watch_back</code>), an executor as <code>watch</code>.</small>
+      </div>
+
+      <div>
+        <label class="check"><input type="checkbox" name="watch_back" id="watch-back" {{ 'checked' if w.back }}>
+          <span><strong>Send “back again”</strong> <span class="muted">– when the next mail arrives after an alert, over the same channels</span></span></label>
+        <div id="watch-back-fields" class="grid cols2 mt {{ '' if w.back else 'hidden' }}">
+          <label class="span2">Subject / title <input name="watch_back_subject" value="{{ w.back_subject }}" placeholder="{{ watch_back_subject }}"></label>
+          <label class="span2">Message <textarea name="watch_back_message" rows="3" placeholder="{{ watch_back_message }}">{{ w.back_message }}</textarea>
+            <small><code>{last_seen}</code> is the time of the new mail, <code>{silent_hours}</code> how long there was none.</small></label>
+        </div>
+      </div>
+      <small class="muted">No alerts while MailRouter itself has a problem: when the mailbox could not be read or
+        still has unprocessed mails, and not for the time MailRouter was not running (mails from then are counted as
+        far as they are processed). While processing is paused there are no checks.</small>
+    </div>
+  </section>
+
   <details class="card" id="advanced" data-nav="Advanced" {{ 'open' if e.extra }}>
     <summary><strong>Advanced</strong> <span class="muted small">– additional parameters as JSON</span></summary>
     <label>Extra JSON <textarea name="extra" rows="3" class="mono" placeholder='{"cc": ["boss@company.com"], "html": true}'>{{ (e.extra|tojson if e.extra is mapping and e.extra else (e.extra if e.extra is string else '')) }}</textarea>

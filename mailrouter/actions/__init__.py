@@ -65,6 +65,7 @@ class ActionContext:
     config: "Config"
     template_vars: dict[str, str]
     http: Any                  # requests.Session
+    watch: dict | None = None  # 4.11: set for an alert of the watch (no real mail): event, rule, mailbox, last_seen …
 
 
 REGISTRY: dict[str, Any] = {}        # action name -> the single instance of its class

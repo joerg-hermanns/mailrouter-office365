@@ -58,6 +58,7 @@ from .. import __version__, build_date
 from .. import cleanup as fc
 from .. import dedup as dd
 from .. import state as st
+from .. import watch as wt
 from ..actions import get_actions
 from ..config import (EXECUTOR_NAME, EXECUTOR_TIMEOUT_MAX, EXECUTOR_TIMEOUT_MIN, format_fingerprint, parse_executor,
                       yaml_executor_names, _EMAIL, CATCH_UP_DAYS_MAX, parse_addresses, CATCH_UP_DAYS_MIN, CATCH_UP_MODES, FOLDER_DEPTH_MAX,
@@ -868,6 +869,14 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                 heat=dash.heatmap(s.processed_times(iso(now - timedelta(days=dash.HEATMAP_DAYS)))))
         except Exception as exc:  # noqa: BLE001
             log.warning("Dashboard: statistics could not be read: %s", exc)
+        try:                                                     # 4.11: watched rules, those in alarm first
+            visible = [e for e in load_entries() if can_see(e["mailbox"])]
+            ov = wt.overview(visible, s)
+            rows = [{"e": e, **ov[e["id"]]} for e in visible if e["id"] in ov]
+            rows.sort(key=lambda r: (r["status"] != "alarm", -(r.get("silent") or 0)))
+            out["watch_rows"] = rows
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Dashboard: watch states could not be read: %s", exc)
         try:                                                     # 3.22: runs, Graph throttling, system state
             ms = mon.settings(Config.read_overrides(config_path)) if config_path.exists() else mon.settings({})
             checks = sc.load(s)
@@ -969,7 +978,13 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         except Exception as exc:
             log.warning("Rule statistics could not be read: %s", exc)
             stats = {}
-        return render_template("rules.html", groups=groups, total=len(entries),
+        try:
+            watches = wt.overview(entries, s)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Watch states could not be read: %s", exc)
+            watches = {}
+        return render_template("rules.html", groups=groups, total=len(entries), watches=watches,
+                               watch_describe=wt.describe,
                                problems=rs.entry_errors, actions=get_actions(),
                                inbox_tabs=INBOX_TABS, describe_condition=describe_condition,
                                condition_leaves=condition_leaves, describe_time=describe_time,
@@ -1024,6 +1039,14 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
             "importance": form.get("importance", ""),
             "limits": {a: {"enabled": form.get(f"limit_{a}_on") == "on", "max": form.get(f"limit_{a}_max", ""),
                            "minutes": form.get(f"limit_{a}_minutes", "")} for a in LIMITED_ACTIONS},
+            "watch": {"enabled": form.get("watch_enabled") == "on", "hours": form.get("watch_hours", ""),
+                      "repeat_hours": form.get("watch_repeat_hours", ""), "days": form.getlist("watch_days"),
+                      "time_from": form.get("watch_time_from", ""), "time_to": form.get("watch_time_to", ""),
+                      "actions": form.getlist("watch_actions"), "back": form.get("watch_back") == "on",
+                      "back_subject": form.get("watch_back_subject", ""),
+                      "back_message": form.get("watch_back_message", ""),
+                      "params": {a: {f: form.get(f"watch_{a}_{f}", "") for f in fs}
+                                 for a, fs in wt.WATCH_FIELDS.items()}},
         })
 
     def _render_form(entry: dict, is_new: bool, problems: list[str] | None = None, readonly: bool = False,
@@ -1048,7 +1071,11 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                                webhook_names=sorted((c.webhooks if c else {}).keys()),
                                executor_names=sorted((c.executors if c else {}).keys()),
                                mr_ready=_mr_settings()["enabled"] and bool(_mr_settings()["server"]),
-                               regex_lib=regex_index(), usable_regexes=usable_regexes())
+                               regex_lib=regex_index(), usable_regexes=usable_regexes(),
+                               watch_actions=wt.WATCH_ACTIONS, watch_fields=wt.WATCH_FIELDS,
+                               watch_placeholders=wt.PLACEHOLDERS, watch_hours_max=wt.HOURS_MAX,
+                               watch_alert_subject=wt.ALERT_SUBJECT, watch_alert_message=wt.ALERT_MESSAGE,
+                               watch_back_subject=wt.BACK_SUBJECT, watch_back_message=wt.BACK_MESSAGE)
 
     @app.route("/rules/new", methods=["GET", "POST"])
     @app.route("/rules/<rule_id>", methods=["GET", "POST"])

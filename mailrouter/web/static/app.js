@@ -128,6 +128,28 @@ const MR = (() => {
     regexTest();
     regexFile();
     regexChoice();
+    watchForm();
+  }
+
+  /* rule form (4.11): the step "Watch" – its settings only while switched on, each alert action's fields only while
+     the action is ticked, the "back again" texts only while that is ticked */
+  function watchForm() {
+    const on = document.getElementById('watch-enabled');
+    if (!on) return;
+    const body = document.getElementById('watch-body');
+    const back = document.getElementById('watch-back');
+    const backFields = document.getElementById('watch-back-fields');
+    const acts = [...document.querySelectorAll('input[name=watch_actions]')];
+    const sync = () => {
+      body.classList.toggle('hidden', !on.checked);
+      if (back) backFields.classList.toggle('hidden', !back.checked);
+      acts.forEach((b) => {
+        const p = document.querySelector(`[data-watch-panel="${b.value}"]`);
+        if (p) p.classList.toggle('hidden', !b.checked);
+      });
+    };
+    [on, back, ...acts].forEach((el) => el && el.addEventListener('change', sync));
+    sync();
   }
 
   /* Rule form (3.27): the "variables" of the search regex – its named groups (?P<name>…). Shown as chips at the
@@ -1636,6 +1658,18 @@ const MR = (() => {
       }
       out.push(`<div class="sum-line"><span class="sum-key">Finally</span> ${fin}</div>`);
       out.push(`<div class="sum-line small muted"><span class="sum-key">On error</span> move to ${esc(val('error_folder') || 'the default error folder')}</div>`);
+      const wOn = form.querySelector('input[name=watch_enabled]');
+      if (wOn && wOn.checked) {
+        const wa = checked('watch_actions');
+        const rep = Number(val('watch_repeat_hours')) > 0 ? `, again every ${b(val('watch_repeat_hours') + ' h')}` : '';
+        const wd = checked('watch_days');
+        const win = (wd.length && wd.length < 7 ? ' on ' + wd.map((d) => b(d[0].toUpperCase() + d.slice(1))).join(', ') : '')
+          + (val('watch_time_from') || val('watch_time_to') ? ` between ${b(val('watch_time_from') || '00:00')} and ${b(val('watch_time_to') || '24:00')}` : '');
+        out.push(`<div class="sum-line"><span class="sum-key">Watch</span> no mail for ${b((val('watch_hours') || '?') + ' h')}: `
+          + (wa.length ? wa.map(b).join(', ') : '<span class="err-text">choose an alert action</span>')
+          + rep + (win ? ` <span class="muted">(only${win})</span>` : '')
+          + (form.querySelector('input[name=watch_back]').checked ? ' · “back again” when mail arrives' : '') + '</div>');
+      }
       box.querySelector('.sum-body').innerHTML = out.join('');
     };
     ['input', 'change', 'click'].forEach((t) => form.addEventListener(t, () => setTimeout(render, 0)));
