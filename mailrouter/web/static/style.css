@@ -42,6 +42,8 @@ ol.cond-list { margin: 2px 0 0; padding-left: 20px; }
 .cl { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--card); }
 /* 4.12: own hours of the watch – only while the watch of the rule is switched on */
 #ruleform:not(:has(#watch-enabled:checked)) .cl-watch { display: none; }
+.td-group { border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px 10px; margin: 10px 0; }   /* 4.14 settings: default texts */
+.td-group legend { font-weight: 600; padding: 0 6px; }
 .cl-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
 /* 4.13: the label is the heading; a click folds the sub-rule (collapsed: one line with a short summary) */
 .cl-toggle { all: unset; cursor: pointer; display: flex; align-items: baseline; gap: 8px; flex: 1; min-width: 0; padding: 2px 0; }

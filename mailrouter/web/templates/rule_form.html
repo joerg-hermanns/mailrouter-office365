@@ -278,10 +278,12 @@
       <label data-field="{{ k }}">Recipients <input name="{{ k }}" value="{{ e[k]|join('; ') }}" placeholder="a@company.com; b@company.com"></label>
       {% elif f == 'subject' %}
       <label data-field="{{ k }}" class="span2">{{ 'Title' if a in ('teams', 'messagerouter') else 'Subject' }}
-        <input name="{{ k }}" value="{{ e[k] }}" placeholder="{{ text_defaults.get(k) or 'New mail: {subject}' }}"></label>
+        <input name="{{ k }}" value="{{ e[k] }}" placeholder="{{ text_defaults.get(k) or 'New mail: {subject}' }}"
+          data-default="{{ text_defaults.get(k, '') }}" data-owner="action:{{ a }}"></label>
       {% else %}
       <label data-field="{{ k }}" class="span2">Message{% if text_hints[k] %} <small class="muted">– {{ text_hints[k] }}</small>{% endif %}
-        <textarea name="{{ k }}" rows="4" placeholder="{{ 'the text of the mail' if k == 'messagerouter_message' else (text_defaults.get(k) or 'From {sender_name} at {received}: {preview}') }}">{{ e[k] }}</textarea></label>
+        <textarea name="{{ k }}" rows="4" placeholder="{{ 'the text of the mail' if k == 'messagerouter_message' else (text_defaults.get(k) or 'From {sender_name} at {received}: {preview}') }}"
+          data-default="{{ text_defaults.get(k, '') }}" data-owner="action:{{ a }}">{{ e[k] }}</textarea></label>
       {% endif %}
       {% endfor %}{% endfor %}
       <label data-field="teams_webhook">Teams channel
@@ -421,9 +423,11 @@
                 placeholder="{{ 'max@company.com; @it' if name == 'messagerouter' else 'it@company.com; backup@company.com' }}"></label>
               {% elif f == 'subject' %}
               <label class="span2">{{ 'Title' if name in ('teams', 'messagerouter') else 'Subject' }}
-                <input name="{{ k }}" value="{{ p.get(f) or '' }}" placeholder="{{ watch_alert_subject }}"></label>
+                <input name="{{ k }}" value="{{ p.get(f) or '' }}" placeholder="{{ watch_alert_subject }}"
+                  data-default="{{ watch_alert_subject }}" data-owner="watch:{{ name }}"></label>
               {% elif f == 'message' %}
-              <label class="span2">Message <textarea name="{{ k }}" rows="3" placeholder="{{ watch_alert_message }}">{{ p.get(f) or '' }}</textarea></label>
+              <label class="span2">Message <textarea name="{{ k }}" rows="3" placeholder="{{ watch_alert_message }}"
+                data-default="{{ watch_alert_message }}" data-owner="watch:{{ name }}">{{ p.get(f) or '' }}</textarea></label>
               {% elif f == 'teams_webhook' %}
               <label>Teams channel <input name="{{ k }}" value="{{ p.get(f) or '' }}" list="teams-names" placeholder="name from settings or URL"></label>
               {% elif f == 'webhook_url' %}
@@ -456,8 +460,10 @@
         <label class="check"><input type="checkbox" name="watch_back" id="watch-back" {{ 'checked' if w.back }}>
           <span><strong>Send “back again”</strong> <span class="muted">– when the next mail arrives after an alert, over the same channels</span></span></label>
         <div id="watch-back-fields" class="grid cols2 mt {{ '' if w.back else 'hidden' }}">
-          <label class="span2">Subject / title <input name="watch_back_subject" value="{{ w.back_subject }}" placeholder="{{ watch_back_subject }}"></label>
-          <label class="span2">Message <textarea name="watch_back_message" rows="3" placeholder="{{ watch_back_message }}">{{ w.back_message }}</textarea>
+          <label class="span2">Subject / title <input name="watch_back_subject" value="{{ w.back_subject }}" placeholder="{{ watch_back_subject }}"
+            data-default="{{ watch_back_subject }}" data-owner="back"></label>
+          <label class="span2">Message <textarea name="watch_back_message" rows="3" placeholder="{{ watch_back_message }}"
+            data-default="{{ watch_back_message }}" data-owner="back">{{ w.back_message }}</textarea>
             <small><code>{last_seen}</code> is the time of the new mail, <code>{silent_hours}</code> how long there was none.</small></label>
         </div>
       </div>

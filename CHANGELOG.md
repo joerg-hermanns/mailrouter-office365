@@ -2,6 +2,19 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 4.14.0 – 2026-12-21
+- **Default texts as real text:** switching an action on in a rule fills its empty *Subject* / *Message* fields
+  with the default text – to be changed instead of typed anew (before, it was only a grey suggestion). The same for
+  the alert texts of the watch and the “back again” texts.
+- New **Settings → Default texts** (administrators): subject and message of send_mail, forward, reply, teams,
+  webhook, executor and messagerouter and the watch texts, all placeholders allowed; a changed text shows the
+  built-in one below it, *Reset to built-in texts* restores them. Stored in `settings.json` (`text_defaults`, only
+  what differs). Existing rules keep their texts.
+- An empty field at run time uses the current default (Teams title and text, send_mail message, Message Router
+  title, watch texts); the optional texts stay empty as before. *send_mail* now has the built-in subject
+  “New mail: {subject}” as its default.
+- User guide (*Standardtexte der Aktionen*, new picture 33), README and tests updated.
+
 ## 4.13.0 – 2026-12-21
 - **Label per sub-rule** for all actions: the field *Watch label* of 4.12 is now **Label** and always available. New
   placeholder **`{match_label}`** in every action (send mail, forward, reply, Teams, webhook, executor,

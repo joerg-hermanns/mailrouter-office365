@@ -395,6 +395,10 @@ def run(base: str, user: str, password: str, data: Path, only: set[str]) -> None
             b.go(f"{base}/settings#dedup-defaults")
             b.settle(0.5)
             b.shot("28-dedup-vorgaben", "#dedup-defaults", pad=12)
+        if want("33-standardtexte"):                     # 4.14: Settings → Default texts
+            b.go(f"{base}/settings#texts")
+            b.settle(0.5)
+            b.shot("33-standardtexte", "#text-defaults", pad=12)
         if any(want(n) for n in ("29-waechter", "30-waechter-liste", "31-waechter-dashboard", "32-waechter-teilregeln")):
             seed_watch(data)                            # 4.11: the watch – form step, rule list, dashboard tile
             if want("29-waechter"):

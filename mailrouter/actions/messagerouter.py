@@ -16,6 +16,7 @@ from pathlib import Path
 
 from .. import messagerouter as mr
 from ..config import Config
+from .. import text_defaults as td
 from ..templating import render
 from . import ActionContext, ActionError, register
 
@@ -90,7 +91,7 @@ class MessageRouterPopup:
             raise ActionError("Message Router is switched off (Settings → Message Router)")
         to = [render(t, ctx.template_vars).strip() for t in p.get("recipients") or []]
         to = [t for t in to if t]
-        title = render(p.get("subject") or "{subject}", ctx.template_vars)
+        title = render(td.text(ctx.config, "messagerouter_subject", p.get("subject")), ctx.template_vars)
         if (p.get("message") or "").strip():                 # own text: formatting (markup) allowed
             text, fmt = render(p["message"], ctx.template_vars, escape=defuse_markup), "markup"
         else:                                                # the mail's text, shown unchanged

@@ -111,10 +111,7 @@ ACTION_TEXT_FIELDS = {"send_mail": ("recipients", "subject", "message"), "forwar
                       "executor": ("message",), "messagerouter": ("recipients", "subject", "message")}
 SHARED_TEXT_FIELDS = ("recipients", "subject", "message")          # the former shared fields (old files, imports)
 ACTION_TEXT_KEYS = [f"{a}_{f}" for a, fs in ACTION_TEXT_FIELDS.items() for f in fs]
-# default text of each field (placeholder in the form) – what the action uses when the field is empty
-TEXT_DEFAULTS = {"send_mail_subject": "", "send_mail_message": "Automatic notification for: {subject}",
-                 "teams_subject": "New mail: {subject}", "teams_message": "{preview}",
-                 "messagerouter_subject": "{subject}", "messagerouter_message": ""}
+# 4.14: the default texts of these fields live in text_defaults.py (editable under Settings → Default texts)
 
 for _a, _fs in ACTION_TEXT_FIELDS.items():
     for _f in _fs:

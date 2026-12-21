@@ -9,6 +9,7 @@ from __future__ import annotations
 import html as _html
 
 from ..graph import GraphError, automatic_mail
+from .. import text_defaults as td
 from ..templating import render
 from . import ActionContext, ActionError, register
 
@@ -40,7 +41,7 @@ class SendMail:
         subject = render(p["subject"], ctx.template_vars)
         # an HTML mail: the values from the received mail (subject, text, sender …) as text, never as HTML –
         # otherwise every sender could put links or buttons into the notification
-        body = render(p.get("message") or "Automatic notification for: {subject}", ctx.template_vars,
+        body = render(td.text(ctx.config, "send_mail_message", p.get("message")), ctx.template_vars,
                       escape=_html.escape if p.get("html") else None)
         try:
             ctx.graph.send_mail(to, subject, body, cc=p.get("cc"), html=bool(p.get("html")),

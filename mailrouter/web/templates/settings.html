@@ -7,7 +7,7 @@
 {% if c %}
 <div data-tabs class="side-tabs">
 <nav class="tabs" aria-label="Settings sections">
-  <a href="#connection">{{ icons.icon('settings', 18) }}General</a><a href="#processing">{{ icons.icon('rules', 18) }}Processing</a><a href="#notifications">{{ icons.icon('chat', 18) }}Notifications</a><a href="#reminders">{{ icons.icon('reminders', 18) }}Reminder defaults</a><a href="#monitoring">{{ icons.icon('dashboard', 18) }}Monitoring</a><a href="#messagerouter">{{ icons.icon('mail', 18) }}Message Router</a><a href="#backup">{{ icons.icon('folder', 18) }}Backup</a>
+  <a href="#connection">{{ icons.icon('settings', 18) }}General</a><a href="#processing">{{ icons.icon('rules', 18) }}Processing</a><a href="#notifications">{{ icons.icon('chat', 18) }}Notifications</a><a href="#texts">{{ icons.icon('mail', 18) }}Default texts</a><a href="#reminders">{{ icons.icon('reminders', 18) }}Reminder defaults</a><a href="#monitoring">{{ icons.icon('dashboard', 18) }}Monitoring</a><a href="#messagerouter">{{ icons.icon('mail', 18) }}Message Router</a><a href="#backup">{{ icons.icon('folder', 18) }}Backup</a>
 </nav>
 
 <form method="post" action="{{ url_for('settings_branding') }}" enctype="multipart/form-data" data-tab="connection">
@@ -223,6 +223,43 @@
     <span class="dirty-note"></span>
     <span class="muted small">Stored in <code>settings.json</code> – overrides config.yaml.</span>
     <button class="btn primary">Save settings</button></div>
+</form>
+
+{# 4.14: default texts of the actions and of the watch – filled into a rule's empty fields when the action is switched on #}
+<form method="post" action="{{ url_for('settings_text_defaults') }}" data-tab="texts" id="textsform">
+  <input type="hidden" name="_csrf" value="{{ csrf }}">
+  <section class="card" id="text-defaults">
+    <div class="section-head">
+      <h2>Default texts of the actions</h2>
+      {% if td_custom %}<span class="pill ok">changed</span>{% else %}<span class="pill muted">built-in texts</span>{% endif %}
+    </div>
+    <p class="muted small">When you switch an action on in a rule, its empty subject and message fields are filled with
+      these texts – you change them there instead of typing them anew. Existing rules keep their own texts. A field
+      left empty in a rule uses the text from here for Teams, the message of <em>send_mail</em>, the title of the
+      Message Router and the watch; the other texts stay empty then.</p>
+    <p class="small muted">Placeholders: {% for p in td_placeholders %}<code>{{ '{' ~ p ~ '}' }}</code> {% endfor %}
+      · watch: {% for p in td_watch_placeholders %}<code>{{ '{' ~ p ~ '}' }}</code> {% endfor %}
+      · <code>[[ … ]]</code> leaves a part out when a placeholder in it is empty.</p>
+    {% for title, fields in td_groups %}
+    <fieldset class="td-group">
+      <legend>{{ title }}</legend>
+      <div class="grid cols2">
+      {% for key, label, multi in fields %}
+        <label class="span2">{{ label }}
+          {% if multi %}<textarea name="{{ key }}" rows="{{ 3 if key in td_watch else 2 }}">{{ td_texts[key] }}</textarea>
+          {% else %}<input name="{{ key }}" value="{{ td_texts[key] }}">{% endif %}
+          {% if td_texts[key] != td_builtin[key] %}<small class="muted">built-in: <code>{{ td_builtin[key] or '(empty)' }}</code></small>{% endif %}
+        </label>
+      {% endfor %}
+      </div>
+    </fieldset>
+    {% endfor %}
+    <div class="form-actions mt">
+      {% if td_custom %}<button class="btn ghost" name="action" value="reset" formnovalidate
+              data-confirm-click="Reset all default texts to the built-in ones?">Reset to built-in texts</button>{% endif %}
+      <button class="btn primary" name="action" value="save">Save default texts</button>
+    </div>
+  </section>
 </form>
 
 <form method="post" action="{{ url_for('settings_reminder_template') }}" data-tab="reminders">

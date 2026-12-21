@@ -58,6 +58,7 @@ from .. import __version__, build_date
 from .. import cleanup as fc
 from .. import dedup as dd
 from .. import state as st
+from .. import text_defaults as td
 from .. import watch as wt
 from ..actions import get_actions
 from ..config import (EXECUTOR_NAME, EXECUTOR_TIMEOUT_MAX, EXECUTOR_TIMEOUT_MIN, format_fingerprint, parse_executor,
@@ -65,7 +66,7 @@ from ..config import (EXECUTOR_NAME, EXECUTOR_TIMEOUT_MAX, EXECUTOR_TIMEOUT_MIN,
                       FOLDER_DEPTH_MIN, RETENTION_MAX, RETENTION_MIN, Config, ConfigError)
 from ..rules import (ATTACHMENT, COND_MAX_DEPTH, COND_MAX_LEAVES, DELETE_MODES, FLAGS, IMPORTANCE, INBOX_TABS,
                      KEYWORD_LOGIC, LIMIT_MAX_DEFAULT, LIMIT_MAX_MAX, LIMIT_MINUTES_DEFAULT, LIMIT_MINUTES_MAX,
-                     LIMITED_ACTIONS, ACTION_TEXT_FIELDS, ACTION_TEXT_KEYS, TEXT_DEFAULTS, RULE_MODES, SEARCH_IN_LABELS, SEARCH_REGEX_MAX, SEARCH_REGEX_IN_LABELS, WEEKDAYS, MailView, build_ruleset,
+                     LIMITED_ACTIONS, ACTION_TEXT_FIELDS, ACTION_TEXT_KEYS, RULE_MODES, SEARCH_IN_LABELS, SEARCH_REGEX_MAX, SEARCH_REGEX_IN_LABELS, WEEKDAYS, MailView, build_ruleset,
                      condition_leaves, describe_condition, describe_time, migrate_action_texts, migrate_numbering, new_entry, next_number,
                      normalize_entry, read_entries, read_table_entries, save_entries, entry_regex_risks, extra_dict)
 from ..graph import folder_aliases, same_folder
@@ -1061,7 +1062,7 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                                inbox_tabs=INBOX_TABS, delete_modes=DELETE_MODES, placeholders=PLACEHOLDERS,
                                search_regex_in=SEARCH_REGEX_IN_LABELS, search_regex_max=SEARCH_REGEX_MAX,
                                limited_actions=LIMITED_ACTIONS, action_text_fields=ACTION_TEXT_FIELDS,
-                               text_defaults=TEXT_DEFAULTS,
+                               text_defaults=(tds := text_defaults_now()),
                                limit_defaults={"max": LIMIT_MAX_DEFAULT, "minutes": LIMIT_MINUTES_DEFAULT,
                                                "max_max": LIMIT_MAX_MAX, "minutes_max": LIMIT_MINUTES_MAX},
                                rule_modes=RULE_MODES, cond_max_depth=COND_MAX_DEPTH, cond_max_leaves=COND_MAX_LEAVES,
@@ -1075,8 +1076,9 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                                regex_lib=regex_index(), usable_regexes=usable_regexes(),
                                watch_actions=wt.WATCH_ACTIONS, watch_fields=wt.WATCH_FIELDS,
                                watch_placeholders=wt.PLACEHOLDERS, watch_hours_max=wt.HOURS_MAX,
-                               watch_alert_subject=wt.ALERT_SUBJECT, watch_alert_message=wt.ALERT_MESSAGE,
-                               watch_back_subject=wt.BACK_SUBJECT, watch_back_message=wt.BACK_MESSAGE)
+                               watch_alert_subject=tds["watch_alert_subject"],
+                               watch_alert_message=tds["watch_alert_message"],
+                               watch_back_subject=tds["watch_back_subject"], watch_back_message=tds["watch_back_message"])
 
     @app.route("/rules/new", methods=["GET", "POST"])
     @app.route("/rules/<rule_id>", methods=["GET", "POST"])
@@ -1560,6 +1562,36 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
         return {"start": rm.DEFAULT_START, "steps": [{"before": b, "every": n} for b, n in rm.DEFAULT_STEPS],
                 "custom": False}
 
+    def text_defaults_now() -> dict:
+        """4.14: the default texts of the actions and the watch (Settings → Default texts; built-in if not set)."""
+        try:
+            raw = (Config.read_overrides(config_path) if config_path.exists() else {}).get(td.SETTINGS_KEY)
+        except Exception:
+            raw = None
+        return td.normalize(raw)
+
+    @app.post("/settings/text-defaults")
+    @admin_required
+    def settings_text_defaults():
+        """Administrators: the default texts of the actions and the watch alerts. Own form on the settings page (tab
+        Default texts); settings.json keeps only the texts that differ from the built-in ones."""
+        overrides = Config.read_overrides(config_path) if config_path.exists() else {}
+        me = current_user()["username"]
+        if request.form.get("action") == "reset":
+            overrides.pop(td.SETTINGS_KEY, None)
+            msg = "Default texts reset to the built-in ones."
+        else:
+            diff = td.changed({k: request.form.get(k, "") for k in td.BUILTIN})
+            if diff:
+                overrides[td.SETTINGS_KEY] = diff
+            else:
+                overrides.pop(td.SETTINGS_KEY, None)
+            msg = "Default texts saved. Existing rules keep their own texts."
+        Config.write_overrides(config_path, overrides)
+        log.info("Default texts %s by %s", "reset" if request.form.get("action") == "reset" else "changed", me)
+        flash(msg, "ok")
+        return redirect(url_for("settings") + "#texts")
+
     def dedup_defaults() -> dict:
         """Defaults for new deduplicate entries (Settings → Processing; built-in values if not set)."""
         try:
@@ -1841,6 +1873,9 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                                instructions_max=rm.INSTRUCTIONS_MAX, app_name_max=branding.NAME_MAX,
                                all_templates=sorted(rt.load(templates_file()), key=rt.sort_key),
                                rs=reminder_schedule(), dd_defaults=dedup_defaults(), dd=dd,
+                               td_groups=td.GROUPS, td_texts=(tdn := text_defaults_now()), td_builtin=td.BUILTIN,
+                               td_custom=bool(td.changed(tdn)), td_watch=td.WATCH_KEYS,
+                               td_placeholders=PLACEHOLDERS, td_watch_placeholders=wt.PLACEHOLDERS,
                                dd_custom=bool(overrides.get(dd.SETTINGS_KEY)),
                                wording_cases=rm.WORDING_CASES, wording_custom=rm.wording_custom(),
                                wording_max=rm.WORDING_MAX, wording_english=rm.wording_english(),

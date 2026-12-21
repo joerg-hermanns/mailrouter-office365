@@ -129,6 +129,32 @@ const MR = (() => {
     regexFile();
     regexChoice();
     watchForm();
+    defaultTexts();
+  }
+
+  /* rule form (4.14): an empty subject / message field gets its default text (Settings → Default texts) as real
+     text as soon as its action is switched on – data-default holds the text, data-owner what switches it on:
+     "action:<name>", "watch:<name>" (watch on + alert action) or "back" (watch on + “back again”) */
+  function defaultTexts() {
+    const fields = [...document.querySelectorAll('[data-default]')].filter((f) => f.dataset.default);
+    if (!fields.length) return;
+    const ticked = (sel) => { const b = document.querySelector(sel); return !!(b && b.checked); };
+    const active = (owner) => {
+      const [kind, name] = owner.split(':');
+      if (kind === 'action') return ticked(`input[name=actions][value="${name}"]`);
+      if (kind === 'watch') return ticked('#watch-enabled') && ticked(`input[name=watch_actions][value="${name}"]`);
+      if (kind === 'back') return ticked('#watch-enabled') && ticked('#watch-back');
+      return false;
+    };
+    const fill = () => fields.forEach((f) => {
+      if (!f.value && !f.dataset.filled && active(f.dataset.owner || '')) {
+        f.value = f.dataset.default;
+        f.dataset.filled = '1';           // once – a field the user empties stays empty
+      }
+    });
+    document.querySelectorAll('input[name=actions], input[name=watch_actions], #watch-enabled, #watch-back')
+      .forEach((b) => b.addEventListener('change', fill));
+    fill();
   }
 
   /* rule form (4.11): the step "Watch" – its settings only while switched on, each alert action's fields only while

@@ -37,6 +37,7 @@ import logging
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
+from . import text_defaults as td
 
 if TYPE_CHECKING:
     from .processor import Processor
@@ -55,12 +56,10 @@ WATCH_FIELDS = {
     "messagerouter": ("recipients", "subject", "message", "messagerouter_severity", "messagerouter_timeout"),
 }
 PLACEHOLDERS = ["rule", "match_label", "mailbox", "last_seen", "silent_hours", "threshold", "appinstance"]
-ALERT_SUBJECT = "No mail for {silent_hours} h: {rule}[[ – {match_label}]]"
-ALERT_MESSAGE = ("Rule \"{rule}\"[[ – {match_label}]] ({mailbox}) has not received a mail since {last_seen} – "
-                 "{silent_hours} hours (alert after {threshold} hours).")
-BACK_SUBJECT = "Mail arrived again: {rule}[[ – {match_label}]]"
-BACK_MESSAGE = ("Rule \"{rule}\"[[ – {match_label}]] ({mailbox}) received a mail again ({last_seen}) after "
-                "{silent_hours} hours without mail.")
+# the built-in texts (4.14: editable under Settings → Default texts, text_defaults.py)
+from .text_defaults import BUILTIN as _TD  # noqa: E402
+ALERT_SUBJECT, ALERT_MESSAGE = _TD["watch_alert_subject"], _TD["watch_alert_message"]
+BACK_SUBJECT, BACK_MESSAGE = _TD["watch_back_subject"], _TD["watch_back_message"]
 HOURS_DEFAULT = 24
 HOURS_MAX = 8760                      # one year
 RETRY_MINUTES = 15                    # all alert actions failed: next try
@@ -463,10 +462,11 @@ def _send(proc: "Processor", rule: "Rule", t: dict, st: dict, kind: str, silent:
             continue
         p = action_params(w, name)
         if kind == "back":
-            p["subject"], p["message"] = w.get("back_subject") or BACK_SUBJECT, w.get("back_message") or BACK_MESSAGE
+            p["subject"] = td.text(proc.config, "watch_back_subject", w.get("back_subject"))
+            p["message"] = td.text(proc.config, "watch_back_message", w.get("back_message"))
         else:
-            p["subject"] = p.get("subject") or ALERT_SUBJECT
-            p["message"] = p.get("message") or ALERT_MESSAGE
+            p["subject"] = td.text(proc.config, "watch_alert_subject", p.get("subject"))
+            p["message"] = td.text(proc.config, "watch_alert_message", p.get("message"))
         subject, text = render(p["subject"], v), render(p["message"], v)
         mail = MailView(id="", sender="", sender_name="", subject=subject, body=text,
                         received=st.get("last_seen") or "", raw={})

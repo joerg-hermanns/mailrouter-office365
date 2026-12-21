@@ -198,6 +198,8 @@ Hier legst du fest, **was mit der Mail passiert**. Jede Aktion ist eine Karte mi
 | **messagerouter** | ein Pop-up auf Windows-Rechnern anzeigen |
 | **webhook** | die Mail-Daten an ein anderes System schicken (z. B. Ticketsystem) |
 | **executor** | einen Befehl auf einem Windows- oder Linux-Rechner ausführen |
+
+Schaltest du eine Aktion ein, trägt MailRouter in ihre leeren Felder **Subject** und **Message** den Standardtext ein, z. B. *New mail: {subject}* bei Teams. Du änderst ihn direkt, statt ihn neu zu tippen. Die Standardtexte legen Administratoren unter **Settings → Default texts** fest (siehe *Einstellungen*).
 | **delete** | die Mail löschen statt verschieben (in *Gelöschte Elemente* oder endgültig) – erst, wenn alle anderen Aktionen geklappt haben |
 
 Mehrere Aktionen lassen sich kombinieren, z. B. **teams** + **forward**. Schaltest du **keine** Aktion ein, wird die Mail nur abgelegt (siehe *Then: file the mail* unten).
@@ -264,7 +266,7 @@ Schalte **Alert when no mail arrives** ein. Erst dann erscheinen die Einstellung
 | **Alert actions** | wie alarmiert wird: **send_mail**, **teams**, **webhook**, **executor** oder **messagerouter** – jede Aktion mit eigenen Empfängern, eigenem Betreff und Text |
 | **Send “back again”** | meldet über dieselben Kanäle, wenn nach einem Alarm wieder eine Mail kommt – mit eigenem Betreff und Text |
 
-In Betreff und Text kannst du diese Platzhalter verwenden: `{rule}` (Name der Regel), `{match_label}` (Label der Teilregel, siehe unten – leer, wenn die Regel als Ganzes überwacht wird), `{mailbox}`, `{last_seen}` (Eingang der letzten Mail), `{silent_hours}` (Stunden ohne Mail) und `{threshold}` (der Wert aus **Alert after**). Lässt du Betreff oder Text leer, schickt MailRouter einen fertigen Standardtext.
+In Betreff und Text kannst du diese Platzhalter verwenden: `{rule}` (Name der Regel), `{match_label}` (Label der Teilregel, siehe unten – leer, wenn die Regel als Ganzes überwacht wird), `{mailbox}`, `{last_seen}` (Eingang der letzten Mail), `{silent_hours}` (Stunden ohne Mail) und `{threshold}` (der Wert aus **Alert after**). Beim Einschalten trägt MailRouter die Standardtexte aus **Settings → Default texts** ein; lässt du ein Feld leer, nimmt MailRouter beim Senden ebenfalls den Standardtext.
 
 > **Wichtig – die Reihenfolge der Regeln zählt:** Der Wächter sieht nur Mails, die **seine** Regel bekommt. Es gilt immer die **erste passende Regel**. Nimmt eine Regel mit niedrigerer Nummer die *[Success]*-Mails vorher weg (z. B. eine allgemeine Regel für alle Mails des Backup-Absenders), bekommt die Wächter-Regel nie eine Mail und meldet nach Ablauf der Zeit Alarm. Gib der Wächter-Regel deshalb eine niedrigere Nummer als allgemeinere Regeln und prüfe sie mit **▶ Simulate**.
 
@@ -704,11 +706,21 @@ Unter **App-Settings** finden Administratoren die Verwaltung:
 
 | Seite | Inhalt |
 |---|---|
-| **Settings** | Abschnitte *General* (Name, Logo, Verbindung, Postfächer), *Processing*, *Notifications*, *Reminder defaults*, *Monitoring*, *Message Router*, *Backup* |
+| **Settings** | Abschnitte *General* (Name, Logo, Verbindung, Postfächer), *Processing*, *Notifications*, *Default texts*, *Reminder defaults*, *Monitoring*, *Message Router*, *Backup* |
 | **Logs** | Protokoll in Echtzeit, mit Filter und Download |
 | **Users** | Benutzer anlegen, Rolle und Postfächer zuweisen |
 | **Access** | aus welchen Netzen MailRouter erreichbar ist |
 | **Executors** | Windows- oder Linux-Rechner, auf denen Regeln Befehle ausführen |
+
+### Standardtexte der Aktionen
+
+Unter **Settings → Default texts** legen Administratoren Betreff und Text fest, die MailRouter in eine Regel einträgt, sobald dort eine Aktion eingeschaltet wird: für **send_mail**, **forward**, **reply**, **teams**, **webhook**, **executor** und **messagerouter** sowie für die Alarme des Wächters (*Watch – alert* und *Watch – back again*). Alle Platzhalter sind erlaubt, z. B. `Backup OK: {match_label}`.
+
+![Standardtexte der Aktionen in den Einstellungen](img/33-standardtexte.jpg)
+
+- Vorhandene Regeln behalten ihre eigenen Texte. Ein geänderter Standardtext gilt für Felder, die du ab jetzt füllst.
+- Lässt du in einer Regel ein Feld leer, nimmt MailRouter beim Senden den Standardtext – bei Teams, beim Text von **send_mail**, beim Titel des Message Routers und beim Wächter. Die übrigen Texte (z. B. beim Weiterleiten) bleiben dann leer.
+- Eine geänderte Vorgabe zeigt darunter den eingebauten Text. **Reset to built-in texts** stellt alle eingebauten Texte wieder her.
 
 Unter **Settings → Reminder defaults** legen Administratoren fest, mit welcher Vorlage, welchen Standard-Anweisungen und welchem Versandplan neue Reminder starten, sowie den Wortlaut der Resttage und das Datumsformat von `{target}`.
 

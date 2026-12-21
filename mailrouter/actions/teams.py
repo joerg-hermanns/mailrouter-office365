@@ -9,6 +9,7 @@ from __future__ import annotations
 import requests
 
 from ..netguard import safe_error
+from .. import text_defaults as td
 from ..templating import render
 from . import ActionContext, ActionError, register
 
@@ -76,8 +77,8 @@ class TeamsMessage:
         url = resolve_url(p["teams_webhook"], ctx.config.teams_webhooks)
         if not url:
             raise ActionError(f"Teams channel '{p['teams_webhook']}' is neither a URL nor configured in settings")
-        title = render(p.get("subject") or "New mail: {subject}", ctx.template_vars)
-        text = render(p.get("message") or "{preview}", ctx.template_vars)
+        title = render(td.text(ctx.config, "teams_subject", p.get("subject")), ctx.template_vars)
+        text = render(td.text(ctx.config, "teams_message", p.get("message")), ctx.template_vars)
         if ctx.watch:                                    # watch alert: there is no mail
             lbl = ctx.watch.get("match_label", "")
             facts = [("Rule", ctx.rule.name), *([("Label", lbl)] if lbl else []),
