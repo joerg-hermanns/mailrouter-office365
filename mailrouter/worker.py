@@ -447,8 +447,11 @@ class Worker:
         """Main loop of the worker thread (see the module doc). Order per pass: requested clean-up, scheduled
         clean-up and reminders (not while paused), requested or scheduled run, PRTG push, system checks, wait."""
         self.status.running = True
-        log.info("Worker started for %s", ", ".join(m.address for m in self.config.active_mailboxes))
-        next_at = time.monotonic()                     # monotonic clock: not affected by clock / DST changes
+        # 4.17: the first scheduled run only after one interval – after a restart there is time to switch off a rule
+        # that stalls the processing (Run now still works at once). Monotonic clock: not affected by clock changes.
+        next_at = time.monotonic() + self.config.poll_interval_seconds
+        log.info("Worker started for %s – first run in %s s (interval)",
+                 ", ".join(m.address for m in self.config.active_mailboxes), self.config.poll_interval_seconds)
         while not self._stop.is_set():
             # take the requests and clear them – a button pressed meanwhile is seen in the next pass
             pending, self._pending = self._pending, None

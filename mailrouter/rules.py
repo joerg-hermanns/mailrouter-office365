@@ -65,6 +65,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import numbering
+from . import saferegex
 
 log = logging.getLogger(__name__)
 
@@ -327,7 +328,7 @@ def value_keyword_hit(k: ValueKeyword, ctx: dict[str, str]) -> bool:
     found = _norm_value(ctx.get(regex_key(k.name)) or "")
     if k.mode == "re":
         try:
-            hit = re.search(k.value, found, re.IGNORECASE) is not None
+            hit = saferegex.search(k.value, found, re.IGNORECASE) is not None
         except re.error:
             hit = False
     elif k.mode == "wild":
@@ -515,7 +516,7 @@ def sender_matches(senders: list[str], sender: str, sender_name: str = "") -> bo
             if needle and needle == name:
                 return True
         elif p.startswith("re:"):
-            if re.search(pattern[3:], sender, re.IGNORECASE):
+            if saferegex.search(pattern[3:], sender, re.IGNORECASE):
                 return True
         elif p == "*":
             return True
@@ -553,7 +554,7 @@ def keywords_match(keywords: list[str], search_in: tuple[str, ...], logic: str, 
 def _keyword_hit(keyword: str, haystack: str) -> bool:
     """Ordinary keyword: "re:<regex>" (MULTILINE: ^ and $ per line) or a plain substring; haystack is lower case."""
     if keyword.lower().startswith("re:"):
-        return re.search(keyword[3:], haystack, re.IGNORECASE | re.MULTILINE) is not None
+        return saferegex.search(keyword[3:], haystack, re.IGNORECASE | re.MULTILINE) is not None
     return keyword.lower() in haystack
 
 
@@ -571,7 +572,7 @@ def attachments_match(mode: str, patterns: list[str], mail: "MailView") -> bool:
     names = [n.lower() for n in mail.attachment_names]
     for p in patterns:
         if p.lower().startswith("re:"):
-            if any(re.search(p[3:], n, re.IGNORECASE) for n in names):
+            if any(saferegex.search(p[3:], n, re.IGNORECASE) for n in names):
                 return True
         elif any(fnmatch.fnmatchcase(n, p.lower()) for n in names):
             return True

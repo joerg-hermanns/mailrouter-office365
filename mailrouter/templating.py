@@ -16,6 +16,7 @@ import os
 import re
 from urllib.parse import quote, urlsplit, urlunsplit
 
+from . import saferegex
 from .branding import app_name
 from .placeholder_fill import fill
 
@@ -136,7 +137,7 @@ def search_named(pattern: str, text: str) -> dict[str, str]:
         return {}
     if not rx.groupindex:
         return {}
-    m = rx.search(text or "")
+    m = saferegex.search(pattern or "", text or "", SEARCH_FLAGS)     # 4.17: with a time limit
     return {n: ((m.group(n) or "").strip() if m else "") for n in sorted(rx.groupindex, key=rx.groupindex.get)}
 
 

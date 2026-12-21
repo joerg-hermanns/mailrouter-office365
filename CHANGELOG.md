@@ -2,6 +2,20 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 4.17.0 – 2026-12-21
+- **Time limit for regexes:** every regex that runs on a mail – search regex (also from the regex library), `re:`
+  senders, keywords and attachment names, value keywords – is stopped after 2 s. It then counts as "no match" (its
+  `{regex-…}` values stay empty), the mail is processed further (e.g. by the next rule) and *Processed mails* shows
+  “regular expression stopped after 2 s …” at the mail; the log has it as an error. Before, a regex with
+  catastrophic backtracking (e.g. many `.*?` in a row with `(?s)`, on a mail where a later part is missing) kept the
+  worker at 100 % CPU and stopped the processing of all mailboxes. New dependency: `regex` (rebuild the image).
+- **Regex test warns about slow patterns:** *Test* shows **slow** if a pattern is fast on the sample but takes over
+  1 s when the sample is cut off (75 / 50 / 25 %, as if a later part were missing) – with the hint to use atomic
+  groups `(?>…)`. A pattern that already takes over 2 s on the sample is reported as “Too slow”.
+- **First run only after one interval:** after a start the worker waits `poll_interval_seconds` before it reads the
+  mailboxes – time to switch off a rule that causes trouble. *Run now* still runs at once.
+- User guide, README, ARCHITECTURE and tests updated (new `tests/test_saferegex.py`).
+
 ## 4.16.1 – 2026-12-21
 - *Processed mails*: the column *Rule → folder* gets more room (30 % of the table, at least 200 px; was squeezed to
   140–220 px while *Mail* took the rest) and a long folder only wraps where it does not fit. User guide picture 09.

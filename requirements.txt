@@ -8,3 +8,4 @@ Markdown>=3.5
 tzdata>=2024.1
 olefile>=0.47
 cryptography>=44.0.1
+regex>=2024.11.6

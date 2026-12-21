@@ -231,6 +231,8 @@ Unten in den meisten Aktionen kannst du ein **Limit** setzen, z. B. höchstens 1
 Gut zu wissen:
 
 - Suchmuster mit `re:` und verschachtelten Wiederholungen wie `(a+)+` lehnt MailRouter beim Speichern ab. Solche Muster können die Verarbeitung aller Postfächer minutenlang blockieren.
+- Jedes Suchmuster darf pro Mail höchstens **2 Sekunden** rechnen. Braucht es länger, bricht MailRouter es ab: Es zählt dann als „passt nicht“, seine Werte bleiben leer, und die Mail wird normal weiterverarbeitet, z. B. von der nächsten Regel. Unter **Processed mails** steht bei der Mail rot *regular expression stopped after 2 s …*.
+- **Test** im Suchausdruck warnt mit **slow**, wenn das Muster zwar an deinem Beispiel schnell ist, aber sehr langsam wird, sobald ein späterer Teil der Mail fehlt. Typische Ursache sind viele `.*?` hintereinander. Abhilfe: Jeden Teil in eine atomare Gruppe `(?>…)` setzen, dann sucht das Muster für einen gefundenen Teil nicht noch einmal die ganze Mail ab.
 - Nur Administratoren dürfen Webhooks oder Teams-Kanäle mit Adressen im eigenen Netz verwenden.
 
 #### Then: file the mail
@@ -695,7 +697,7 @@ Das **Dashboard** ist die Startseite für Administratoren. Es zeigt auf einen Bl
 
 | Knopf | Wirkung |
 |---|---|
-| **Run now** | startet sofort einen Lauf, statt auf den nächsten zu warten |
+| **Run now** | startet sofort einen Lauf, statt auf den nächsten zu warten. Nach dem Start von MailRouter kommt der erste Lauf erst nach einem Intervall – Zeit, um notfalls eine Regel abzuschalten. |
 | **Pause** / **Resume** | hält die Verarbeitung an – auch Reminder, Aufräumen und Deduplicate – bzw. setzt sie fort |
 | **⋯ → Dry run** | liest die Postfächer und zeigt, was passieren würde. Es wird nichts verändert. |
 | **⋯ → ↻ Reload folders** | liest die Ordner neu ein, z. B. nachdem du in Outlook einen Ordner angelegt hast |
@@ -755,6 +757,9 @@ Prüfe mit **▶ Simulate**, welche Regel die Mail bekommt. Nimmt eine Regel mit
 
 **Beim Speichern meldet MailRouter ein Problem mit meinem Suchmuster.**
 Muster mit verschachtelten Wiederholungen wie `(a+)+` sind nicht erlaubt. Vereinfache das Muster.
+
+**Eine Regel hängt, MailRouter braucht 100 % CPU.**
+Seit 4.17 bricht MailRouter jedes Suchmuster nach 2 Sekunden ab. Unter **Processed mails** steht dann bei der Mail *regular expression stopped …*. Prüfe das Muster mit **Test** und achte auf die Warnung **slow**. Nach einem Neustart wartet MailRouter außerdem erst ein volles Intervall, bevor es die Postfächer liest. In dieser Zeit kannst du eine Regel abschalten, die Probleme macht.
 
 **Die Erinnerungsmail soll sofort raus.**
 Im Reminder oder in der Reminder-Liste **✉ Send now** klicken.

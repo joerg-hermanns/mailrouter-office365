@@ -73,6 +73,7 @@ from ..graph import folder_aliases, same_folder
 from ..netguard import internal_target
 from ..regexguard import check as regex_check
 from .. import numbering
+from .. import saferegex
 from .. import rule_history as rh
 from ..templating import PLACEHOLDERS, SEARCH_FLAGS, search_named
 from .. import access as acc
@@ -1238,8 +1239,11 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
             regex_check(pattern)                         # nested repetitions could block this request thread
         except re.error as exc:
             return jsonify(error=f"Invalid regular expression: {exc}", values=[])
-        m = re.search(pattern, text, SEARCH_FLAGS)
-        return jsonify(error=None, matched=m is not None,
+        try:                                             # 4.17: with the time limit of the mail processing
+            m = saferegex.search(pattern, text, SEARCH_FLAGS, raise_timeout=True)
+        except saferegex.RegexTimeout as exc:
+            return jsonify(error=f"Too slow: {exc}", values=[])
+        return jsonify(error=None, matched=m is not None, warning=saferegex.slow_probe(pattern, text, SEARCH_FLAGS),
                        named=list(search_named(pattern, text).items()))   # list: keeps the order of the groups
 
     REGEX_FILE_MAX = 30 * 1024 * 1024

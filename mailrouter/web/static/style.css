@@ -44,6 +44,7 @@ ol.cond-list { margin: 2px 0 0; padding-left: 20px; }
 #ruleform:not(:has(#watch-enabled:checked)) .cl-watch { display: none; }
 /* 4.15: own target folder of a sub-rule – not while the rule deletes the mail */
 #ruleform:has(input[name=actions][value=delete]:checked) .cl-target { display: none; }
+.regex-slow { margin-top: 8px; line-height: 1.45; }   /* 4.17: regex test – slow on an incomplete mail */
 .rule-note { white-space: pre-line; overflow-wrap: anywhere; max-width: 42ch; }   /* 4.16: note in the rule list */
 .td-group { border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px 10px; margin: 10px 0; }   /* 4.14 settings: default texts */
 .td-group legend { font-weight: 600; padding: 0 6px; }

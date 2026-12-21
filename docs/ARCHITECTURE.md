@@ -30,6 +30,7 @@ In production MailRouter is one Docker container running `python -m mailrouter -
  │        ├─ folder clean-up if due              (cleanup.FolderCleaner)                │
  │        ├─ reminders every 60 s + status mail  (reminders.ReminderService)            │
  │        ├─ mail run every poll_interval_seconds (processor.Processor.run_once)        │
+ │        │    (the first one only one interval after the start – 4.17)                  │
  │        │    └─ then due deduplication entries   (dedup.Deduplicator)                  │
  │        ├─ PRTG push if due                    (monitoring.Pusher)                    │
  │        └─ daily system checks ──► short-lived thread "system-checks"                 │
@@ -88,6 +89,7 @@ In production MailRouter is one Docker container running `python -m mailrouter -
 | `messagerouter.py` | Client side of the Message Router UDP protocol (Windows pop-ups) and its connection check |
 | `netguard.py` | `internal_target()` (SSRF guard for webhooks), `safe_error()` (error text without URL/keys) |
 | `regexguard.py` | Rejects regexes prone to catastrophic backtracking (ReDoS) |
+| `saferegex.py` | Regexes on mail texts with a 2 s time limit (module `regex`); timeouts per mail; slow-pattern probe of the regex test |
 | `mailtext.py` | Subject/text of an uploaded `.eml` – to try a search regex in the rule form |
 | `branding.py` | App name, logo, favicon (module-level state, set by `Config.load` / `create_app`) |
 | `logtext.py` | `PlainFormatter` – plain ASCII-ish log lines |

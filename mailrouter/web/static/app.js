@@ -426,14 +426,16 @@ const MR = (() => {
       try {
         const r = await post(btn.dataset.url, { pattern, text, subject, where });
         if (r.error) { out.innerHTML = `<span class="pill err">error</span> ${esc(r.error)}`; return; }
-        if (!r.matched) { out.innerHTML = '<span class="pill warn">no match</span> all placeholders stay empty'; return; }
+        // 4.17: fast on the sample, but slow on an incomplete mail – shown below the result
+        const warn = r.warning ? `<div class="regex-slow"><span class="pill warn">slow</span> ${esc(r.warning)}</div>` : '';
+        if (!r.matched) { out.innerHTML = '<span class="pill warn">no match</span> all placeholders stay empty' + warn; return; }
         if (!(r.named || []).length) {
           out.innerHTML = '<span class="pill warn">match, but no named group</span> only named groups '
-            + '<code>(?P&lt;name&gt;…)</code> fill placeholders <code>{regex-name}</code>';
+            + '<code>(?P&lt;name&gt;…)</code> fill placeholders <code>{regex-name}</code>' + warn;
           return;
         }
         const row = (name, v) => `<tr><td><code>{${esc(name)}}</code></td><td>${v === '' ? '<em class="muted">empty</em>' : esc(v)}</td></tr>`;
-        out.innerHTML = '<table class="regex-result">' + r.named.map(([n, v]) => row(`regex-${n}`, v)).join('') + '</table>';
+        out.innerHTML = '<table class="regex-result">' + r.named.map(([n, v]) => row(`regex-${n}`, v)).join('') + '</table>' + warn;
       } catch (e) { out.textContent = 'Test failed: ' + e; }
     });
   }

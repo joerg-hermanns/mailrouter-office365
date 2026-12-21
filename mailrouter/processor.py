@@ -43,6 +43,7 @@ from datetime import date, datetime, timedelta, timezone
 
 import requests
 
+from . import saferegex
 from . import state as st
 from . import watch
 from .actions import ActionContext, get_actions
@@ -373,6 +374,7 @@ class Processor:
                  fresh_since: str | None = None) -> None:
         """Steps b) to f) of the module doc for one mail. fresh_since: start of a running full scan – results
         older than that are ignored. Side effects (not in a dry run): actions, Graph changes, state store."""
+        saferegex.reset_timeouts()                       # 4.17: regexes stopped by the time limit for this mail
         prev = self.store.get(mail.id)
         if prev and prev["status"] == st.ERROR:
             prev = None  # an earlier unexpected error – just try again
@@ -419,9 +421,9 @@ class Processor:
             if box.unmatched:
                 # stored only once the move worked (in _finish): if it fails, nothing is stored, so the next run
                 # looks at the mail again and retries the move – a stored NO_MATCH would be skipped for good
-                self._finish(box, mail, box.unmatched, st.NO_MATCH, stats, meta=meta)
+                self._finish(box, mail, box.unmatched, st.NO_MATCH, stats, meta=meta, error=self._regex_note())
             else:
-                self.store.set(mail.id, st.NO_MATCH, **meta)
+                self.store.set(mail.id, st.NO_MATCH, error=self._regex_note(), **meta)
             return
 
         target = (st.DELETE_HARD if rule.delete_mode == "permanent" else st.DELETE_SOFT) if rule.deletes \
@@ -460,18 +462,28 @@ class Processor:
                 except Exception as exc:  # noqa: BLE001 – never fail the rule because of this
                     log.warning("[%s]   changing the mail (%s) failed: %s", box.address, describe_changes(changes), exc)
             self.store.set(mail.id, st.ACTION_OK, rule=rule.name, target=target, match_label=labels, **meta)
-            self._finish(box, mail, target, st.DONE, stats)
+            self._finish(box, mail, target, st.DONE, stats, error=self._regex_note())
             stats.success += 1
             limited = f" (limit reached, skipped: {', '.join(self._limited)})" if self._limited else ""
             stats.details.append(f"✓ {shown}: {tag} {mail.sender} | {mail.subject} -> {_label(target)}{limited}")
         else:
             err_folder = rule.error_folder or box.error
+            error = self._regex_note(error)
             self.store.set(mail.id, st.ACTION_FAILED, rule=rule.name, target=err_folder, error=error,
                            match_label=labels, **meta)
             self._finish(box, mail, err_folder, st.FAILED_MOVED, stats, error=error)
             stats.failed += 1
             stats.details.append(f"✗ {shown}: {tag} {mail.sender} | {mail.subject} -> {err_folder}: {error}")
             self._notify_error(mail, rule, error, box)
+
+    @staticmethod
+    def _regex_note(error: str | None = None) -> str | None:
+        """4.17: the error text plus the regexes stopped by the time limit while this mail was processed (shown in
+        Processed mails, also for a mail that was otherwise handled fine); None if there is nothing."""
+        stopped = saferegex.last_timeouts()
+        if not stopped:
+            return error
+        return "; ".join(([error] if error else []) + stopped)
 
     def _run_actions(self, mail: MailView, rule: Rule, box: Box) -> str | None:
         """Run the rule's actions in order; stop at the first failure. Returns None on success, else the error text
