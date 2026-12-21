@@ -355,6 +355,7 @@ Unter **Mail-Rules → Processed mails** steht jede Mail, die MailRouter bearbei
 | **Ignored – sent by MailRouter** | Mail stammt von MailRouter selbst und wird nicht verarbeitet |
 
 - **Open ↗** öffnet die Mail in Outlook im Web, dort wo sie jetzt liegt.
+- **Text** zeigt den Text der Mail genau so, wie die Regeln ihn sehen. Outlook liefert MailRouter eine Textfassung der Mail, keinen HTML-Code. Hat die Regel einen Suchausdruck, steht darüber, welche Werte er in diesem Text findet – oder **no match**, wenn er nichts findet. Tabulatoren sind als ⇥ markiert, Zeilenenden als ␍. Mit **Copy** übernimmst du den Text und probierst deinen Suchausdruck daran mit **Test** aus. Das dürfen Administratoren und Power user.
 - **⟳ Process again** schiebt eine Mail (Fehler, ohne Regel oder in *Gelöschte Elemente*) zurück in den Posteingang. Beim nächsten Lauf wird sie neu verarbeitet. Das ist sinnvoll, nachdem du die Ursache behoben oder eine passende Regel angelegt hast. Das dürfen Administratoren und Power user.
 
 ## Inbox check
@@ -760,6 +761,9 @@ Muster mit verschachtelten Wiederholungen wie `(a+)+` sind nicht erlaubt. Verein
 
 **Eine Regel hängt, MailRouter braucht 100 % CPU.**
 Seit 4.17 bricht MailRouter jedes Suchmuster nach 2 Sekunden ab. Unter **Processed mails** steht dann bei der Mail *regular expression stopped …*. Prüfe das Muster mit **Test** und achte auf die Warnung **slow**. Nach einem Neustart wartet MailRouter außerdem erst ein volles Intervall, bevor es die Postfächer liest. In dieser Zeit kannst du eine Regel abschalten, die Probleme macht.
+
+**Der Test im Suchausdruck findet die Werte, aber in den Aktionen bleiben `{regex-…}` leer.**
+Der Test arbeitet mit deinem Beispieltext. MailRouter durchsucht aber die Textfassung, die Outlook liefert – sie kann anders aussehen als der HTML-Code oder eine kopierte Mail, z. B. stehen Bezeichnung und Wert in einer Zeile oder ein Feld fehlt. Klicke unter **Processed mails** bei der Mail auf **Text**: Du siehst den echten Text und welche Werte der Suchausdruck darin findet. Kopiere den Text mit **Copy** in den Test und passe das Muster an.
 
 **Die Erinnerungsmail soll sofort raus.**
 Im Reminder oder in der Reminder-Liste **✉ Send now** klicken.

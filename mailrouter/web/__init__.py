@@ -1380,6 +1380,25 @@ def create_app(config_path: str | Path, worker=None, config_error: str | None = 
                                pages=max(1, (total + per_page - 1) // per_page), status=status, q=text or "",
                                hard_delete=st.DELETE_HARD)
 
+    @app.get("/messages/<path:message_id>/text")
+    @writer_required
+    def message_text(message_id: str):
+        """4.17.1: the text of a processed mail as the rules see it, plus what the search regex of its rule finds in
+        it (JSON for the dialog in Processed mails). Writers only, plus can_edit of the mail's mailbox – the text is
+        read live from the mailbox."""
+        s = store()
+        rec = s.get(message_id) if s else None
+        if not rec:
+            abort(404)
+        if not can_edit(rec.get("mailbox")):
+            abort(403)
+        if worker is None:
+            return jsonify(error="The background service is not running.")
+        try:
+            return jsonify(error=None, **worker.mail_text(rec["mailbox"], message_id, rec.get("rule")))
+        except Exception as exc:  # noqa: BLE001 – e.g. the mail was deleted meanwhile
+            return jsonify(error=f"The mail could not be read: {exc}")
+
     @app.post("/messages/<path:message_id>/requeue")
     @writer_required
     def message_requeue(message_id: str):

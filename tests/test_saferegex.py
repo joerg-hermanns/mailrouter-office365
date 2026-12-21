@@ -124,3 +124,33 @@ def test_worker_waits_one_interval_before_the_first_run(tmp_path, monkeypatch):
         assert w.status.last and fake.folder["m1"] == "Target"
     finally:
         w.stop()
+
+
+def test_processed_mail_text_shows_what_the_regex_sees(tmp_path, monkeypatch):
+    """4.17.1: Processed mails → Text: the text of the mail as the rules see it and the values of the rule's search
+    regex in it – also when they stay empty (here: label and value only separated by a space)."""
+    import mailrouter.worker as worker_mod
+    from mailrouter.web import create_app
+    from test_mailrouter import FakeGraph, mail
+    from test_web import csrf_of
+    monkeypatch.setenv("MAILROUTER_WEB_PASSWORD", "secret")
+    fake = FakeGraph([mail(body="Cynet\r\nAlert#\t978\r\nHost Name\twerk3-nb\r\n", id_="m1"),
+                      mail(body="Cynet\r\nAlert# 979\r\nHost Name werk4\r\n", id_="m2")])
+    monkeypatch.setattr(worker_mod, "GraphClient", lambda *a, **k: fake)
+    (tmp_path / "config.yaml").write_text(
+        "graph: {tenant_id: t, client_id: c, client_secret: s}\nmailbox: b@x.de\n"
+        "process_since: 2026-01-01T00:00:00Z\nfolders: {source: inbox, error: Errors}\nlogging: {file: null}\n")
+    save_entries(tmp_path / "rules.json", [new_entry(
+        name="Cynet", senders=["*"], target_folder="Alerts", mailbox="b@x.de",
+        search_regex=r"(?s)[>\n]\s*Alert#(?>.*?(?<=[>\n\t])[ \t]*(?P<id>\d+))(?>.*?[>\n]\s*Host Name.*?(?<=[>\n\t])[ \t]*(?P<host>\S+))")])
+    w = worker_mod.Worker(tmp_path / "config.yaml")
+    w.run_now()
+    c = create_app(tmp_path / "config.yaml", worker=w).test_client()
+    c.post("/login", data={"username": "admin", "password": "secret", "_csrf": csrf_of(c)})
+    assert 'data-mail-text="/messages/m1/text"' in c.get("/messages").get_data(as_text=True)
+    r = c.get("/messages/m1/text").get_json()
+    assert r["error"] is None and r["rule"] == "Cynet" and "Alert#\t978" in r["body"]
+    assert r["regex"]["matched"] is True and r["regex"]["values"] == [["id", "978"], ["host", "werk3-nb"]]
+    r = c.get("/messages/m2/text").get_json()
+    assert r["regex"]["matched"] is False and r["regex"]["values"] == [["id", ""], ["host", ""]]
+    assert c.get("/messages/unknown/text").status_code == 404

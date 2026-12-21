@@ -656,6 +656,28 @@ class Processor:
             rows.append(row)
         return {"mailbox": box.address, "folder": box.source, "rows": rows, "rule_errors": rules.errors}
 
+    def mail_text(self, mailbox: str, message_id: str, rule_name: str | None = None) -> dict:
+        """4.17.1, Processed mails → "Text": the text of a mail exactly as the rules see it (Graph's text version,
+        read live wherever the mail is now) and – if the rule that handled it has a search regex – the values the
+        regex finds in it, with the time it took. Changes nothing."""
+        import time as _time
+        from .templating import search_named, search_text
+        box = self.box(self.config.mailbox_config(mailbox))
+        mail = MailView.from_graph(box.graph.get_message(message_id))
+        out = {"subject": mail.subject, "sender": mail.sender, "body": mail.body, "rule": rule_name, "regex": None}
+        rule = next((r for r in self.reload_rules().rules
+                     if r.name == rule_name and (r.mailbox or "").lower() == box.address.lower()), None)
+        pattern = str(rule.params.get("search_regex") or "") if rule else ""
+        if pattern:
+            where = str(rule.params.get("search_regex_in") or "body")
+            saferegex.reset_timeouts()
+            started = _time.monotonic()
+            values = search_named(pattern, search_text(mail, where))
+            out["regex"] = {"where": where, "values": list(values.items()),
+                            "matched": any(values.values()), "seconds": round(_time.monotonic() - started, 3),
+                            "timeout": "; ".join(saferegex.last_timeouts()) or None}
+        return out
+
     def _notify_error(self, mail: MailView, rule: Rule, error: str, box: Box) -> None:
         """Teams card about a failed action to error_notification_webhook (a URL or the name of a configured
         Teams webhook) – if one is set. Failures here are only logged."""

@@ -402,6 +402,46 @@ const MR = (() => {
     return render;
   }
 
+  /* Processed mails (4.17.1): "Text" shows the mail's text as the rules see it and what the search regex of its rule
+     finds in it – to find out why {regex-…} values stay empty although the regex test with a sample works. */
+  function mailText() {
+    const dlg = document.getElementById('mail-text-dialog');
+    if (!dlg) return;
+    const out = document.getElementById('mail-text-out');
+    document.addEventListener('click', async (ev) => {
+      const btn = ev.target.closest('[data-mail-text]');
+      if (!btn) return;
+      ev.preventDefault();
+      out.textContent = 'Reading the mail …';
+      dlg.showModal();
+      try {
+        const r = await (await fetch(btn.dataset.mailText, { headers: { Accept: 'application/json' } })).json();
+        if (r.error) { out.innerHTML = `<span class="pill err">error</span> ${esc(r.error)}`; return; }
+        let html = '';
+        if (r.regex) {
+          const g = r.regex;
+          const state = g.timeout ? `<span class="pill err">stopped</span> ${esc(g.timeout)}`
+            : g.matched ? `<span class="pill ok">found</span> in ${Math.round(g.seconds * 1000)} ms`
+            : '<span class="pill warn">no match</span> the search regex finds nothing in this text – all {regex-…} stay empty';
+          const row = ([n, v]) => `<tr><td><code>{regex-${esc(n)}}</code></td><td>${v === '' ? '<em class="muted">empty</em>' : esc(v)}</td></tr>`;
+          html += `<h3>Search regex of the rule “${esc(r.rule || '')}” <span class="muted small">(searched in: ${esc(g.where)})</span></h3>`
+            + `<p>${state}</p>` + (g.values.length ? `<table class="regex-result">${g.values.map(row).join('')}</table>` : '');
+        } else if (r.rule) {
+          html += `<p class="muted">The rule “${esc(r.rule)}” has no search regex.</p>`;
+        }
+        // control characters made visible: tabs and line ends decide whether patterns like [>\n] or \t match
+        const shown = esc(r.body || '').replace(/\t/g, '<span class="ws">⇥</span>\t').replace(/\r/g, '<span class="ws">␍</span>');
+        html += `<h3>Text <span class="muted small">(${(r.body || '').length} characters; ⇥ = tab, ␍ = carriage return)</span>`
+          + ' <button type="button" class="btn small ghost" id="mail-text-copy">Copy</button></h3>'
+          + `<div class="muted small">Subject: ${esc(r.subject || '')}</div><pre class="mail-text-body">${shown}</pre>`;
+        out.innerHTML = html;
+        document.getElementById('mail-text-copy').addEventListener('click', (e) => {
+          navigator.clipboard.writeText(r.body || '').then(() => { e.target.textContent = 'Copied'; });
+        });
+      } catch (e) { out.textContent = 'Not possible: ' + e; }
+    });
+  }
+
   /* Rule form: try the search regex on a sample text – shows what {regex-name} (named groups)
      would contain */
   function regexTest() {
@@ -2172,7 +2212,7 @@ const MR = (() => {
 
   // the page-specific entry points, called by the templates as MR.<name>(…)
   return { senderDetails, pollStatus, ruleForm, folderPickers, dedupForm, loadFolders, ruleTest, logViewer, settingsPage,
-           ruleFilter, regexTest, regexFile, reminderForm, templateForm, visibilityUsers, conditionEditor, executorsPage, executorForm, tableSearch };
+           ruleFilter, regexTest, regexFile, mailText, reminderForm, templateForm, visibilityUsers, conditionEditor, executorsPage, executorForm, tableSearch };
 })();
 
 // ------------------------------------------------------------------------------------- global listeners

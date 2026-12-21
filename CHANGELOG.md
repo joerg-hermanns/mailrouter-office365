@@ -2,6 +2,14 @@
 
 Version scheme: small change → last digit, medium change → middle digit, big change → first digit.
 
+## 4.17.1 – 2026-12-21
+- **Processed mails → Text:** shows the text of a mail exactly as the rules see it (the text version Outlook gives
+  MailRouter, read live; tabs and carriage returns marked, with a Copy button) and – if the rule that handled it has
+  a search regex – the values the regex finds in it, “no match” or the timeout. Helps when the regex test finds the
+  values but `{regex-…}` stay empty in the actions: the sample in the test is often HTML or a copied mail, not the
+  real text. Administrators and power users with edit rights on the mailbox.
+- User guide (troubleshooting: regex test works, values empty), README and tests updated.
+
 ## 4.17.0 – 2026-12-21
 - **Time limit for regexes:** every regex that runs on a mail – search regex (also from the regex library), `re:`
   senders, keywords and attachment names, value keywords – is stopped after 2 s. It then counts as "no match" (its

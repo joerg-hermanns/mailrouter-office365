@@ -58,6 +58,10 @@
         {% if is_admin %}<a class="btn small ghost" title="Show all link variants for this mail and choose the one that works"
            href="{{ url_for('open_mail', mailbox=r.mailbox|lower, message_id=r.message_id, test=1) }}">Link test</a>{% endif %}
         {% endif %}
+        {% if can_edit(r.mailbox) and r.mailbox and r.target != hard_delete %}
+        <button type="button" class="btn small ghost" data-mail-text="{{ url_for('message_text', message_id=r.message_id) }}"
+                title="Show the text of this mail as the rules see it – and what the search regex of the rule finds in it">Text</button>
+        {% endif %}
         {% if can_edit(r.mailbox) and (r.status in ('failed_moved', 'no_match', 'action_failed', 'error') or (r.status == 'deleted' and r.target != hard_delete)) %}
         <form method="post" action="{{ url_for('message_requeue', message_id=r.message_id) }}"
               onsubmit="return confirm('Process this mail again? It is moved back to the source folder and checked against the rules in the next run.')">
@@ -81,4 +85,12 @@
   {% if page < pages %}<a class="btn small" href="{{ url_for('messages', status=status, q=q, mailbox=mailbox, page=page+1) }}">Older ›</a>{% else %}<span class="btn small" aria-disabled="true">Older ›</span>{% endif %}
 </div>
 {% endif %}
+
+<dialog id="mail-text-dialog" class="card wide-dialog">
+  <div class="section-head"><h2>Text of the mail</h2></div>
+  <p class="muted small">Exactly the text the rules and the search regex look at (the text version Outlook gives MailRouter),
+    read live from the mailbox. Copy it into <em>Try it on a sample text</em> of the regex to test with the real text.</p>
+  <div id="mail-text-out" class="small">…</div>
+</dialog>
 {% endblock %}
+{% block scripts %}<script>MR.mailText();</script>{% endblock %}

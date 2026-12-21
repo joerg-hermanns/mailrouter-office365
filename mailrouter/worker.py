@@ -400,6 +400,11 @@ class Worker:
         with self._lock:
             return self.processor.simulate(mailbox, top)
 
+    def mail_text(self, mailbox: str, message_id: str, rule_name: str | None = None) -> dict:
+        """Processed mails → Text (4.17.1): see processor.Processor.mail_text."""
+        with self._lock:
+            return self.processor.mail_text(mailbox, message_id, rule_name)
+
     def requeue(self, message_id: str) -> None:
         with self._lock:
             self.processor.requeue(message_id)
